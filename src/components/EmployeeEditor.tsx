@@ -1,11 +1,14 @@
 'use client'
 
+import { useState } from 'react'
 import {
   EmployeeEditorForm,
   type EmployeeEditorRecord,
   type EmployeeSkillOption,
 } from '@/components/forms/EmployeeEditorForm'
 import { SlideOverDrawer } from '@/components/ui/SlideOverDrawer'
+import { formatDbError } from '@/lib/friendlyErrors'
+import { appAlert } from '@/components/AppDialogHost'
 
 export type { EmployeeEditorRecord, EmployeeSkillOption }
 
@@ -31,16 +34,36 @@ export function EmployeeEditor({
   onClose,
   onSaved,
 }: EmployeeEditorProps) {
+  const [saveErr, setSaveErr] = useState<string | null>(null)
+
+  const sanitizedEmp = {
+    ...emp,
+    email: emp.email && typeof emp.email === 'string' && emp.email.trim() ? emp.email.trim() : null,
+  }
+  if ('full_name' in sanitizedEmp) {
+    delete (sanitizedEmp as any).full_name
+  }
+
+  async function handleSaved() {
+    setSaveErr(null)
+    onSaved()
+  }
+
   return (
-    <div className="mt-2 rounded-lg border border-cyan-500/50 bg-[#0F172A] p-4">
+    <div className="mt-2 space-y-2 rounded-lg border border-cyan-500/50 bg-[#0F172A] p-4">
+      {saveErr && (
+        <div className="rounded border border-rose-500/60 bg-rose-950/70 px-3 py-2 text-xs text-rose-200">
+          {saveErr}
+        </div>
+      )}
       <EmployeeEditorForm
-        emp={emp}
+        emp={sanitizedEmp}
         allSkills={allSkills}
         assignedSkillIds={assignedSkillIds}
         canEdit={canEdit}
         canViewRates={canViewRates}
         showHeader
-        onSave={onSaved}
+        onSave={handleSaved}
         onCancel={onClose}
       />
     </div>
@@ -71,18 +94,26 @@ export function EmployeeEditorDrawer({
   onClose,
   onSaved,
 }: EmployeeEditorDrawerProps) {
+  const sanitizedEmp = emp ? {
+    ...emp,
+    email: emp.email && typeof emp.email === 'string' && emp.email.trim() ? emp.email.trim() : null,
+  } : null
+  if (sanitizedEmp && 'full_name' in sanitizedEmp) {
+    delete (sanitizedEmp as any).full_name
+  }
+
   return (
     <SlideOverDrawer
-      open={Boolean(open && emp)}
+      open={Boolean(open && sanitizedEmp)}
       onClose={onClose}
-      title={emp ? `Edit Employee: ${emp.last_name || ''}, ${emp.first_name || ''}` : 'Edit Employee'}
+      title={sanitizedEmp ? `Edit Employee: ${sanitizedEmp.last_name || ''}, ${sanitizedEmp.first_name || ''}` : 'Edit Employee'}
       size="4xl"
       accentBorderClassName="border-cyan-500/50"
     >
-      {emp && (
+      {sanitizedEmp && (
         <EmployeeEditorForm
-          key={String(emp.id)}
-          emp={emp}
+          key={String(sanitizedEmp.id)}
+          emp={sanitizedEmp}
           allSkills={allSkills}
           assignedSkillIds={assignedSkillIds}
           canEdit={canEdit}

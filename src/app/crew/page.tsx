@@ -10,6 +10,8 @@ import { useSkillEditPermission } from '@/lib/useSkillEditPermission'
 import { useCanManageSkills } from '@/lib/useUserRole'
 import type { TableRow } from '@/lib/supabase'
 import { Eye, EyeOff } from 'lucide-react'
+import { formatDbError } from '@/lib/friendlyErrors'
+import { appAlert } from '@/components/AppDialogHost'
 
 type StatusLevel = 'ALL' | 'MEMBER' | 'WR' | '911' | 'INACTIVE'
 type SortBy = 'NAME' | 'SEN' | 'MEMBER'
@@ -96,12 +98,21 @@ export default function EmployeesPage() {
   async function toggleNotify(emp: EmployeeEditorRecord) {
     const next = emp.notify_enabled === false
     setCrew((prev) => prev.map((c) => (String(c.id) === String(emp.id) ? { ...c, notify_enabled: next } : c)))
-    await supabase.from('crew_members').update({ notify_enabled: next }).eq('id', emp.id)
+    const { error } = await supabase.from('crew_members').update({ notify_enabled: next }).eq('id', emp.id)
+    if (error) {
+      const friendly = formatDbError(error)
+      await appAlert(friendly.message, { title: friendly.title })
+      load()
+    }
   }
 
   async function toggleActive(emp: EmployeeEditorRecord) {
     if (!confirm(`${emp.active === false ? 'Reactivate' : 'Deactivate'} ${emp.last_name}, ${emp.first_name}?`)) return
-    await supabase.from('crew_members').update({ active: emp.active === false }).eq('id', emp.id)
+    const { error } = await supabase.from('crew_members').update({ active: emp.active === false }).eq('id', emp.id)
+    if (error) {
+      const friendly = formatDbError(error)
+      await appAlert(friendly.message, { title: friendly.title })
+    }
     load()
   }
 
@@ -153,7 +164,7 @@ export default function EmployeesPage() {
         first_name: nFirst.trim(),
         last_name: nLast.trim(),
         phone: nPhone.trim() || null,
-        email: nEmail.trim() || null,
+        email: nEmail.trim() ? nEmail.trim() : null,
         city: nCity.trim() || null,
         sen_number: nSen.trim() ? Number(nSen.trim()) : null,
         roster_classification: nTier.trim().toUpperCase(),
@@ -168,7 +179,9 @@ export default function EmployeesPage() {
 
     if (insErr || !insData) {
       setSavingWorker(false)
-      setFormErr(`Could not create employee: ${insErr?.message || 'Unknown error'}`)
+      const friendly = formatDbError(insErr)
+      setFormErr(friendly.message)
+      await appAlert(friendly.message, { title: friendly.title })
       return
     }
 
@@ -183,7 +196,9 @@ export default function EmployeesPage() {
       )
       if (skillErr) {
         setSavingWorker(false)
-        setFormErr(`Employee created, but saving skills failed: ${skillErr.message}`)
+        const friendly = formatDbError(skillErr)
+        setFormErr(friendly.message)
+        await appAlert(friendly.message, { title: friendly.title })
         return
       }
     }
