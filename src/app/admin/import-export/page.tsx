@@ -19,7 +19,7 @@ export default function AdminImportExportPage() {
   const active = STEPS.find(s => s.id === step) || STEPS[3];
 
   return (
-    <div className="p-4 max-w-5xl mx-auto space-y-4 text-slate-100">
+    <div className="p-4 max-w-6xl mx-auto space-y-4 text-slate-100">
       <AdminSubNav />
       <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 space-y-4">
         <div>

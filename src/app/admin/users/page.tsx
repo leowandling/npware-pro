@@ -566,11 +566,11 @@ export default function AdminUsersSecurityPage() {
       <AdminSubNav />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="flex items-center gap-2">
           <h1 className="text-xl font-bold text-white">Users, Crew Roster &amp; Security Directory</h1>
-          <p className="text-xs text-slate-400">
-            Unified directory combining full crew roster members and auth profiles with granular permission controls.
-          </p>
+          <HelpTip title="Users, Crew Roster & Security Directory">
+            Controls login roles, CBA committee access, Full-SSN report visibility, and self-serve password resets across the entire local crew roster.
+          </HelpTip>
         </div>
         {msg && (
           <span className="rounded border border-emerald-500/40 bg-emerald-950/80 px-3 py-1 font-semibold text-emerald-300">
@@ -593,25 +593,40 @@ export default function AdminUsersSecurityPage() {
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <div className="rounded-lg border border-rose-500/30 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-rose-300">Admins</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.ADMIN}</div>
+        <div className="rounded-lg border border-rose-500/30 bg-[#1E293B] p-3 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-rose-300 flex items-center justify-between">
+            <span>Admins</span>
+            <HelpTip title="Admins Metric">Full system control, org settings, rate sheets, financial formulas, and security audit logs.</HelpTip>
+          </div>
+          <div className="text-2xl font-black text-white">{counts.ADMIN}</div>
         </div>
-        <div className="rounded-lg border border-cyan-500/30 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-cyan-300">Dispatchers</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.DISPATCHER}</div>
+        <div className="rounded-lg border border-cyan-500/30 bg-[#1E293B] p-3 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-cyan-300 flex items-center justify-between">
+            <span>Dispatchers</span>
+            <HelpTip title="Dispatchers Metric">Manage labor calls, call assignments, candidate ranking, and phone sheets.</HelpTip>
+          </div>
+          <div className="text-2xl font-black text-white">{counts.DISPATCHER}</div>
         </div>
-        <div className="rounded-lg border border-amber-500/30 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-amber-300">Stewards</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.STEWARD}</div>
+        <div className="rounded-lg border border-amber-500/30 bg-[#1E293B] p-3 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-amber-300 flex items-center justify-between">
+            <span>Stewards</span>
+            <HelpTip title="Stewards Metric">Reconcile show-floor hours, overtime, meal penalties, and generate ABI/ADP payroll exports.</HelpTip>
+          </div>
+          <div className="text-2xl font-black text-white">{counts.STEWARD}</div>
         </div>
-        <div className="rounded-lg border border-slate-700 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-slate-300">Crew / Techs</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.CREW}</div>
+        <div className="rounded-lg border border-slate-700 bg-[#1E293B] p-3 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-slate-300 flex items-center justify-between">
+            <span>Crew / Techs</span>
+            <HelpTip title="Crew / Techs Metric">Ranked union members eligible for dispatch calls and technician portal access.</HelpTip>
+          </div>
+          <div className="text-2xl font-black text-white">{counts.CREW}</div>
         </div>
-        <div className="rounded-lg border border-emerald-500/30 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-emerald-300">Active Logins</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.ACTIVE_LOGINS} / {unifiedUsers.length}</div>
+        <div className="rounded-lg border border-emerald-500/30 bg-[#1E293B] p-3 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-emerald-300 flex items-center justify-between">
+            <span>Active Logins</span>
+            <HelpTip title="Active Logins Metric">Number of roster members with active Supabase authentication login accounts.</HelpTip>
+          </div>
+          <div className="text-2xl font-black text-white">{counts.ACTIVE_LOGINS} / {unifiedUsers.length}</div>
         </div>
       </div>
 
@@ -642,6 +657,7 @@ export default function AdminUsersSecurityPage() {
               className="h-4 w-4 accent-cyan-400"
             />
             <span>Enforce L4-Masked SSN Default (***-**-1234) in Standard UI &amp; Reports</span>
+            <HelpTip title="Masking Enforcement">Toggles default SSN L4 masking across the entire local database.</HelpTip>
           </label>
         </div>
       </div>
@@ -649,13 +665,19 @@ export default function AdminUsersSecurityPage() {
       {/* Smart Type-Ahead Employee / User Combobox Assignment */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-emerald-300">Assign Role &amp; Permissions to Employee / User</h2>
+          <h2 className="text-sm font-bold text-emerald-300 flex items-center gap-1.5">
+            Assign Role &amp; Permissions to Employee / User
+            <HelpTip title="Role Assignment">Provision or update login roles, committee privileges, and SSN report permissions for any roster member.</HelpTip>
+          </h2>
           <span className="text-[11px] text-slate-400">Search roster with type-ahead ranked matching</span>
         </div>
 
         <form onSubmit={handleAssignUserPermissions} className="grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-6 space-y-1.5 relative" ref={comboboxRef}>
-            <label className="block text-[11px] font-bold text-slate-300">Employee / User Search</label>
+            <label className="block text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              Employee / User Search
+              <HelpTip title="Employee Combobox Search">Instant ranked search by last name, first name, email, or seniority number. Use arrow keys to navigate suggestions and Enter to select.</HelpTip>
+            </label>
             <div className="relative">
               <input
                 type="text"
@@ -751,7 +773,10 @@ export default function AdminUsersSecurityPage() {
           </div>
 
           <div className="md:col-span-3 space-y-1.5">
-            <label className="block text-[11px] font-bold text-slate-300">Assigned Role</label>
+            <label className="block text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              Assigned Role
+              <HelpTip title="Assigned Role Levels">ADMIN (full system access), DISPATCHER (dispatch management), STEWARD (floor reconciliation & payroll), CREW (standard technician portal), EMPLOYER (employer portal).</HelpTip>
+            </label>
             <select
               value={assignRole}
               onChange={(e) => setAssignRole(e.target.value as ExtendedRole)}
@@ -766,7 +791,10 @@ export default function AdminUsersSecurityPage() {
           </div>
 
           <div className="md:col-span-3 space-y-1.5">
-            <label className="block text-[11px] font-bold text-slate-300">CBA Committee Access</label>
+            <label className="block text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              CBA Committee Access
+              <HelpTip title="CBA Committee Member">Grants authorization to view confidential Master CBA contract documents, annual increases, and Ask Your CBA copilot workflows.</HelpTip>
+            </label>
             <label className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-200 cursor-pointer h-[38px]">
               <input
                 type="checkbox"
@@ -787,6 +815,7 @@ export default function AdminUsersSecurityPage() {
                 className="accent-rose-400 h-4 w-4"
               />
               <span>Grant Full-SSN Report Access on Assignment</span>
+              <HelpTip title="Full-SSN Report Access">Enables the Full SSN reveal toggle on authorized Payroll &amp; ABI Reports while keeping standard UI views masked to L4.</HelpTip>
             </label>
             <button
               type="submit"
@@ -802,18 +831,28 @@ export default function AdminUsersSecurityPage() {
       {/* Security Directory & Crew Roster Table */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-amber-300">
-            Security Directory &amp; Crew Roster ({filteredUsers.length} of {unifiedUsers.length})
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-amber-300">
+              Security Directory &amp; Crew Roster ({filteredUsers.length} of {unifiedUsers.length})
+            </h2>
+            <HelpTip title="Security Directory">Comprehensive directory of all system accounts and roster members with inline role management and security audit actions.</HelpTip>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filter by name, email, or role..."
-              className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filter by name, email, or role..."
+                className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              <HelpTip title="Directory Search">Filter roster records instantly by keyword matching name, email, or role.</HelpTip>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1">
+                <span className="text-[11px] text-slate-400">Roles:</span>
+                <HelpTip title="Role Filters">Filter directory list by security privilege tier (All, Elevated, Admin, Dispatcher, Steward, Crew, Employer).</HelpTip>
+              </div>
               {(['ALL', 'ELEVATED', 'ADMIN', 'DISPATCHER', 'STEWARD', 'CREW', 'EMPLOYER'] as const).map((tab) => (
                 <button
                   key={tab}
@@ -836,11 +875,36 @@ export default function AdminUsersSecurityPage() {
           <table className="w-full text-left">
             <thead className="bg-slate-900 text-[11px] uppercase text-slate-400">
               <tr>
-                <th className="p-2.5">Account Status</th>
-                <th className="p-2.5">Name (Last, First)</th>
-                <th className="p-2.5">Email</th>
-                <th className="p-2.5">List / Sen#</th>
-                <th className="p-2.5">Role</th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Account Status</span>
+                    <HelpTip title="Account Status">Indicates whether the roster member has an active Supabase Auth login account or exists as a crew roster entry only.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Name (Last, First)</span>
+                    <HelpTip title="Crew Member Name">Sorted alphabetically by Last Name, First Name.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Email</span>
+                    <HelpTip title="Email Address">Primary login and notification email address.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>List / Sen#</span>
+                    <HelpTip title="Seniority Number">Union referral list tier and seniority number used for dispatch ranking.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Role</span>
+                    <HelpTip title="Inline Role Selector">Change user access level instantly. Protected by 2-admin minimum safeguard against administrative lockout.</HelpTip>
+                  </span>
+                </th>
                 <th className="p-2.5">
                   <span className="inline-flex items-center gap-1">
                     <span>Committee</span>
@@ -850,9 +914,24 @@ export default function AdminUsersSecurityPage() {
                     />
                   </span>
                 </th>
-                <th className="p-2.5">Full SSN Report</th>
-                <th className="p-2.5">Masked SSN</th>
-                <th className="p-2.5 text-right">Action</th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Full SSN Report</span>
+                    <HelpTip title="Full SSN Report Permission">Toggles authorization to reveal full social security numbers on confidential payroll and tax reports.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Masked SSN</span>
+                    <HelpTip title="Masked SSN Preview">Default L4 masked social security number (***-**-1234) displayed in standard UI views.</HelpTip>
+                  </span>
+                </th>
+                <th className="p-2.5 text-right">
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <HelpTip title="Security Actions">Send self-serve password reset recovery link or SMS code, or revoke elevated permissions back to standard Crew.</HelpTip>
+                    <span>Action</span>
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 bg-slate-950/60">
@@ -958,15 +1037,20 @@ export default function AdminUsersSecurityPage() {
                           disabled={isBusy || (!u.email && !u.phone)}
                           onClick={() => void handleSendReset(u)}
                           className="rounded border border-cyan-500/40 bg-cyan-950/50 px-2.5 py-1 font-semibold text-cyan-200 hover:bg-cyan-900 disabled:opacity-50"
-                          title={u.email || u.phone ? `Send password reset via ${u.preferred_contact_method === 'sms' || u.preferred_contact_method === 'phone' ? 'SMS' : 'Email'}` : 'No contact info'}
+                          title={
+                            u.email || u.phone
+                              ? `Send self-serve password recovery link or SMS code via ${u.preferred_contact_method === 'sms' || u.preferred_contact_method === 'phone' ? 'SMS' : 'Email'} without exposing passwords to admins`
+                              : 'No contact info'
+                          }
                         >
-                          Send Reset
+                          Send Reset Password
                         </button>
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleResetRole(u)}
                           className="rounded border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900 disabled:opacity-50"
+                          title="Revoke elevated permissions and committee access, resetting role to standard Crew"
                         >
                           Reset Role
                         </button>
@@ -982,7 +1066,12 @@ export default function AdminUsersSecurityPage() {
 
       {/* Recent Security Audit Log */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-2.5">
-        <h2 className="text-sm font-bold text-slate-200">Recent Security &amp; Permission Audit Log</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold text-slate-200">Recent Security &amp; Permission Audit Log</h2>
+          <HelpTip title="Security & Permission Audit Log">
+            Every role change, SSN permission grant, password reset trigger, and org policy update is permanently logged here for union governance, compliance, and Trustee audits.
+          </HelpTip>
+        </div>
         {auditLogs.length === 0 ? (
           <div className="rounded border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-slate-400">
             No security or permission changes logged yet.

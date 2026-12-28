@@ -26,6 +26,7 @@ export interface EmployeeEditorRecord {
   cs_notes?: string | null
   is_overhire?: boolean | null
   is_committee_member?: boolean | null
+  roster_classification?: string | null
   notify_enabled?: boolean | null
   available_911?: boolean | null
   active?: boolean | null
@@ -45,6 +46,43 @@ export interface EmployeeSkillOption {
   id: string | number
   skill_name: string
   skill_code?: string | null
+}
+
+export interface RosterClassificationOption {
+  code: string
+  label: string
+}
+
+const FALLBACK_ROSTER_CLASSIFICATIONS: RosterClassificationOption[] = [
+  { code: 'member', label: 'Member' },
+  { code: 'apprentice', label: 'Apprentice' },
+  { code: 'sister_local', label: 'Sister Local' },
+  { code: 'overhire', label: 'Overhire' },
+  { code: 'probationary', label: 'Probationary' },
+  { code: 'do_not_dispatch', label: 'Do Not Dispatch' },
+]
+
+function normalizeRosterClassification(val: string | null | undefined): string | null {
+  if (!val) return null
+  const cleaned = String(val).trim().toLowerCase()
+  if (!cleaned) return null
+  const mapping: Record<string, string> = {
+    member: 'member',
+    apprentice: 'apprentice',
+    sister_local: 'sister_local',
+    'sister local': 'sister_local',
+    overhire: 'overhire',
+    probationary: 'probationary',
+    do_not_dispatch: 'do_not_dispatch',
+    'do not dispatch': 'do_not_dispatch',
+    dnd: 'do_not_dispatch',
+    m: 'member',
+    o: 'overhire',
+  }
+  if (mapping[cleaned]) return mapping[cleaned]
+  const validCodes = ['member', 'apprentice', 'sister_local', 'overhire', 'probationary', 'do_not_dispatch']
+  if (validCodes.includes(cleaned)) return cleaned
+  return 'member'
 }
 
 export interface EmployeeEditorFormProps {
@@ -82,6 +120,11 @@ export function EmployeeEditorForm({
   const [sen, setSen] = useState(emp.sen_number ?? '')
   const [doh, setDoh] = useState(emp.doh || '')
   const [csNotes, setCsNotes] = useState(emp.cs_notes || '')
+  const initialRoster = emp.roster_classification
+    ? String(emp.roster_classification).trim().toLowerCase()
+    : (emp.is_overhire ? 'overhire' : 'member')
+  const [rosterClass, setRosterClass] = useState<string>(initialRoster)
+  const [rosterOptions, setRosterOptions] = useState<RosterClassificationOption[]>(FALLBACK_ROSTER_CLASSIFICATIONS)
   const [isMember, setIsMember] = useState(!emp.is_overhire)
   const [isCommitteeMember, setIsCommitteeMember] = useState(Boolean(emp.is_committee_member))
   const [notify, setNotify] = useState(emp.notify_enabled !== false)
@@ -115,6 +158,17 @@ export function EmployeeEditorForm({
   useEffect(() => {
     let mounted = true
     supabase
+      .from('lookup_roster_classifications')
+      .select('code, label, sort_order')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+      .then(({ data }) => {
+        if (mounted && data && data.length > 0) {
+          setRosterOptions(data.map((d) => ({ code: d.code, label: d.label })))
+        }
+      })
+
+    supabase
       .from('employee_skills')
       .select('skill_id')
       .eq('employee_id', emp.id)
@@ -141,6 +195,9 @@ export function EmployeeEditorForm({
     setSaving(true)
 
     if (effectiveCanEdit) {
+      const normalizedRoster = normalizeRosterClassification(rosterClass)
+      const isUnion = normalizedRoster === 'member' || normalizedRoster === 'apprentice' || normalizedRoster === 'sister_local' || normalizedRoster === 'probationary'
+
       const { error: empErr } = await supabase
         .from('crew_members')
         .update({
@@ -151,10 +208,10 @@ export function EmployeeEditorForm({
           sen_number: sen === '' ? null : Number(sen),
           doh: doh || null,
           cs_notes: csNotes.trim() || null,
-          is_overhire: !isMember,
+          is_overhire: !isUnion,
           is_committee_member: isCommitteeMember,
-          roster_classification: isMember ? 'MEMBER' : 'OVERHIRE',
-          home_local_code: isMember ? 'MEMBER' : null,
+          roster_classification: normalizedRoster,
+          home_local_code: isUnion ? '134' : null,
           notify_enabled: notify,
           available_911: avail911,
           active,
@@ -320,7 +377,7 @@ export function EmployeeEditorForm({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
             <input
               disabled={!effectiveCanEdit}
               value={csNotes}
@@ -328,16 +385,27 @@ export function EmployeeEditorForm({
               placeholder="Crew / Dispatch Notes (e.g., DND, Venue Badge ID...)"
               className="rounded border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-amber-200 disabled:opacity-60"
             />
+            <div className="flex flex-col gap-1">
+              <select
+                disabled={!effectiveCanEdit}
+                value={rosterClass}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setRosterClass(val)
+                  const isUnion = val === 'member' || val === 'apprentice' || val === 'sister_local' || val === 'probationary'
+                  setIsMember(isUnion)
+                }}
+                aria-label="Roster Classification"
+                className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white disabled:opacity-60 [color-scheme:dark]"
+              >
+                {rosterOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="flex flex-wrap items-center gap-4 px-1">
-              <label className="flex items-center gap-1.5 font-semibold text-cyan-300">
-                <input
-                  disabled={!effectiveCanEdit}
-                  type="checkbox"
-                  checked={isMember}
-                  onChange={(e) => setIsMember(e.target.checked)}
-                />{' '}
-                Union Member
-              </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-amber-200">
                 <input
                   disabled={!effectiveCanEdit}

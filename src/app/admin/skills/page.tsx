@@ -4,6 +4,7 @@ import AdminSubNav from '@/components/AdminSubNav';
 import { appConfirm, appToast } from '@/components/AppDialogHost';
 import { HelpBubble } from '@/components/HelpBubble';
 import { normalizeAliasKey } from '@/lib/parserCore';
+import Link from 'next/link';
 import {
   buildCanonicalSkillCode,
   buildVenueEmployerPrefixList,
@@ -83,8 +84,6 @@ export default function AdminSkillsPage() {
     title: string;
     warning: SkillPrefixWarning;
   } | null>(null);
-  const [addingAliasForId, setAddingAliasForId] = useState<number | null>(null);
-  const [aliasDraft, setAliasDraft] = useState('');
   const [msg, setMsg] = useState('');
   const [msgTone, setMsgTone] = useState<'ok' | 'warn' | 'err'>('ok');
 
@@ -598,52 +597,6 @@ export default function AdminSkillsPage() {
     showNotice(`Deleted "${title}" from Skills & Positions.`, 'ok');
   };
 
-  const handleAddAlias = async (row: PositionRow) => {
-    const cleanText = aliasDraft.trim().replace(/\s+/g, ' ');
-    const norm = normalizeAliasKey(cleanText);
-    if (!cleanText || !norm) return;
-
-    const existing = aliases.find((a) => a.alias_normalized === norm);
-    if (existing) {
-      showNotice(
-        `Alias "${cleanText}" is already mapped to "${existing.canonical_skill_name}".`,
-        'warn'
-      );
-      return;
-    }
-
-    const linked = findLinkedSkill(row);
-    const { data, error } = await sb
-      .from('skill_aliases')
-      .insert({
-        alias_text: cleanText,
-        alias_normalized: norm,
-        canonical_skill_name: row.position_title,
-        position_id: row.id,
-        skill_id: linked?.id ?? row.skill_id ?? null,
-      })
-      .select()
-      .single();
-
-    if (error || !data) {
-      showNotice('Could not add alias: ' + (error?.message || 'Unknown error'), 'err');
-      return;
-    }
-    setAliases((prev) => [...prev, data as AliasRow]);
-    setAliasDraft('');
-    setAddingAliasForId(null);
-    showNotice(`Mapped call-sheet alias "${cleanText}" → "${row.position_title}".`, 'ok');
-  };
-
-  const handleRemoveAlias = async (alias: AliasRow) => {
-    const { error } = await sb.from('skill_aliases').delete().eq('id', alias.id);
-    if (error) {
-      showNotice('Could not remove alias: ' + error.message, 'err');
-      return;
-    }
-    setAliases((prev) => prev.filter((a) => a.id !== alias.id));
-  };
-
   const exportCsv = () => {
     const hdr = ['ID', 'Code', 'Canonical Skill', 'Department', 'Default Level', 'Call-Sheet Aliases'];
     const lines = shown.map((r) => {
@@ -891,6 +844,14 @@ export default function AdminSkillsPage() {
                 text="Verifies that every skill, default pay level (1–30), and position record matches across Rate Sheets, Call-Sheet AI Intake, and Dispatch."
               />
             </div>
+
+            <Link
+              href="/admin/skill-aliases"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-950/60 px-3 py-1.5 font-bold text-cyan-200 hover:bg-cyan-900 transition"
+            >
+              <Tag className="h-3.5 w-3.5" />
+              <span>Skill Aliases &rarr;</span>
+            </Link>
 
             <button
               type="button"
@@ -1334,62 +1295,14 @@ export default function AdminSkillsPage() {
                             >
                               <Tag className="h-2.5 w-2.5 opacity-70" />
                               <span>{al.alias_text}</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleRemoveAlias(al)}
-                                aria-label={`Remove alias ${al.alias_text}`}
-                                className="rounded-full hover:text-rose-300"
-                              >
-                                <X className="h-2.5 w-2.5" />
-                              </button>
                             </span>
                           ))}
-
-                          {addingAliasForId === r.id ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void handleAddAlias(r);
-                              }}
-                              className="inline-flex items-center gap-1"
-                            >
-                              <input
-                                autoFocus
-                                value={aliasDraft}
-                                onChange={(e) => setAliasDraft(e.target.value)}
-                                placeholder="e.g., FOH Sound"
-                                className="w-28 rounded border border-cyan-400 bg-slate-950 px-1.5 py-0.5 text-[11px] text-white focus:outline-none"
-                              />
-                              <button
-                                type="submit"
-                                className="rounded bg-cyan-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 hover:bg-cyan-300"
-                              >
-                                Add
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAddingAliasForId(null);
-                                  setAliasDraft('');
-                                }}
-                                className="rounded bg-slate-800 px-1 py-0.5 text-[10px] text-slate-300"
-                              >
-                                &times;
-                              </button>
-                            </form>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingAliasForId(r.id);
-                                setAliasDraft('');
-                              }}
-                              className="inline-flex items-center gap-0.5 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:border-cyan-400/60 hover:text-cyan-200"
-                            >
-                              <Plus className="h-2.5 w-2.5" />
-                              <span>Alias</span>
-                            </button>
-                          )}
+                          <Link
+                            href="/admin/skill-aliases"
+                            className="inline-flex items-center gap-0.5 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-semibold text-cyan-400 hover:underline"
+                          >
+                            <span>Manage &rarr;</span>
+                          </Link>
                         </div>
                       </td>
                       <td className="p-2 align-top pt-2.5 text-right">
