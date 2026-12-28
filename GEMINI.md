@@ -197,3 +197,6 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 ## Email Server & Go-Live Checklist
 - Admin Email Server settings live in org_settings (email_provider, email_from_name, email_from_address, email_reply_to, esend_api_key, smtp_host, smtp_port, smtp_user, smtp_password, smtp_secure) and /api/send-email.
 - **Go-Live Note:** When ready for production, copy the union local's custom SMTP credentials into **Supabase Dashboard -> Project Settings -> Authentication -> SMTP Settings** (and verify SPF/DKIM/DMARC records) so self-serve password resets and auth emails deliver reliably without sandbox rate limits.
+## Email Server & Go-Live Checklist
+- Admin Email Server settings live in org_settings (email_provider, email_from_name, email_from_address, email_reply_to, esend_api_key, smtp_host, smtp_port, smtp_user, smtp_password, smtp_secure) and /api/send-email.
+- **Go-Live Note:** When ready for production, copy the union local's custom SMTP credentials into **Supabase Dashboard -> Project Settings -> Authentication -> SMTP Settings** (and verify SPF/DKIM/DMARC records) so self-serve password resets and auth emails deliver reliably without sandbox rate limits.
