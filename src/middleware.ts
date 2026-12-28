@@ -105,32 +105,23 @@ export async function middleware(req: NextRequest) {
     }
 
     const userId = userData.user.id
+    const userEmail = userData.user.email || ''
     const appRole = userData.user.app_metadata?.role
     let role = appRole ? String(appRole).toLowerCase().trim() : null
 
-    if (!role) {
-      const { data: profile } = await sb
-        .from('profiles')
+    if (role !== 'admin') {
+      const { data: crew } = await sb
+        .from('crew_members')
         .select('role')
-        .eq('id', userId)
+        .or(`auth_user_id.eq.${userId},email.ilike.${userEmail || 'none'}`)
         .maybeSingle()
 
-      if (profile?.role) {
-        role = String(profile.role).toLowerCase().trim()
-      } else {
-        const { data: crew } = await sb
-          .from('crew_members')
-          .select('role')
-          .eq('auth_user_id', userId)
-          .maybeSingle()
-
-        if (crew?.role) {
-          role = String(crew.role).toLowerCase().trim()
-        }
+      if (crew?.role) {
+        role = String(crew.role).toLowerCase().trim()
       }
     }
 
-    if (role !== 'admin') {
+    if (role !== 'admin' && String(appRole).toLowerCase().trim() !== 'admin') {
       return NextResponse.redirect(new URL('/dispatch?error=admin_only', req.url))
     }
   }

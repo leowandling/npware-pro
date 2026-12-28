@@ -19,9 +19,8 @@ type ExtendedRole = AppRole | 'EMPLOYER'
 const ROLE_OPTIONS: readonly ExtendedRole[] = ['ADMIN', 'DISPATCHER', 'STEWARD', 'CREW', 'EMPLOYER'] as const
 
 interface UnifiedUserRow {
-  id: string // crew_members.id or profile id
+  id: string
   crew_member_id: string | null
-  profile_id: string | null
   auth_user_id: string | null
   first_name: string
   last_name: string
@@ -34,8 +33,6 @@ interface UnifiedUserRow {
   is_committee_member: boolean
   last4_ssn: string | null
   active: boolean | null
-  has_profile: boolean
-  profile_data?: any
 }
 
 interface SecurityAuditDetails {
@@ -110,36 +107,6 @@ async function fetchAllCrewMembers(client: typeof sb) {
   return { data: allRows, error: lastError }
 }
 
-async function fetchAllProfiles(client: typeof sb) {
-  try {
-    let allRows: any[] = []
-    let from = 0
-    const pageSize = 1000
-    let keepFetching = true
-
-    while (keepFetching) {
-      const { data, error } = await client
-        .from('profiles')
-        .select('*')
-        .range(from, from + pageSize - 1)
-
-      if (error || !data || data.length === 0) {
-        keepFetching = false
-        break
-      }
-      allRows = allRows.concat(data)
-      if (data.length < pageSize) {
-        keepFetching = false
-      } else {
-        from += pageSize
-      }
-    }
-    return allRows
-  } catch {
-    return []
-  }
-}
-
 export default function AdminUsersSecurityPage() {
   const perms = useUserPermissions(sb)
   const [org, setOrg] = useState<TableRow<'org_settings'> | null>(null)
@@ -172,10 +139,9 @@ export default function AdminUsersSecurityPage() {
 
   const loadData = async () => {
     setErrMsg(null)
-    const [orgRes, crewRes, profileRows, logRes] = await Promise.all([
+    const [orgRes, crewRes, logRes] = await Promise.all([
       sb.from('org_settings').select('*').limit(1).maybeSingle(),
       fetchAllCrewMembers(sb),
-      fetchAllProfiles(sb),
       sb
         .from('security_audit_logs')
         .select('id, action, details, created_at, actor_crew_id, target_crew_id')
@@ -189,42 +155,16 @@ export default function AdminUsersSecurityPage() {
     }
 
     const crewRows = crewRes.data || []
-
-    const profileMapByCrewId = new Map<string, any>()
-    const profileMapByEmail = new Map<string, any>()
-    const profileMapById = new Map<string, any>()
-
-    for (const p of profileRows) {
-      if (p.crew_member_id) profileMapByCrewId.set(String(p.crew_member_id), p)
-      if (p.email) profileMapByEmail.set(String(p.email).toLowerCase().trim(), p)
-      if (p.id) profileMapById.set(String(p.id), p)
-    }
-
     const merged: UnifiedUserRow[] = []
-    const matchedProfileIds = new Set<string>()
 
     for (const c of crewRows) {
       const cId = String(c.id)
-      const cEmail = c.email ? String(c.email).toLowerCase().trim() : ''
-      const cAuthId = c.auth_user_id ? String(c.auth_user_id) : ''
-
-      let matchedProfile = profileMapByCrewId.get(cId) || (cAuthId ? profileMapById.get(cAuthId) : null) || (cEmail ? profileMapByEmail.get(cEmail) : null)
-
-      if (matchedProfile && matchedProfile.id) {
-        matchedProfileIds.add(String(matchedProfile.id))
-      }
-
-      const hasProfile = Boolean(matchedProfile)
-      const roleStr = String(matchedProfile?.role || c.role || 'CREW').toUpperCase() as ExtendedRole
+      const roleStr = String(c.role || 'CREW').toUpperCase() as ExtendedRole
 
       let lastName = c.last_name ? String(c.last_name).trim() : ''
       let firstName = c.first_name ? String(c.first_name).trim() : ''
       if (!lastName && !firstName) {
-        if (c.full_name) {
-          const parts = String(c.full_name).trim().split(/\s+/)
-          lastName = parts.pop() || ''
-          firstName = parts.join(' ') || ''
-        } else if (c.email) {
+        if (c.email) {
           lastName = String(c.email)
           firstName = ''
         } else {
@@ -236,44 +176,18 @@ export default function AdminUsersSecurityPage() {
       merged.push({
         id: cId,
         crew_member_id: cId,
-        profile_id: matchedProfile?.id || null,
-        auth_user_id: c.auth_user_id || matchedProfile?.id || null,
+        auth_user_id: c.auth_user_id || null,
         first_name: firstName,
         last_name: lastName,
-        email: c.email || matchedProfile?.email || null,
-        phone: c.phone || matchedProfile?.phone || null,
-        preferred_contact_method: c.preferred_contact_method || matchedProfile?.preferred_contact_method || null,
+        email: c.email || null,
+        phone: c.phone || null,
+        preferred_contact_method: c.preferred_contact_method || null,
         sen_number: c.sen_number != null ? Number(c.sen_number) : null,
         role: roleStr,
-        can_view_full_ssn: parseBoolean(c.can_view_full_ssn ?? matchedProfile?.can_view_full_ssn),
-        is_committee_member: parseBoolean(c.is_committee_member ?? matchedProfile?.is_committee_member),
+        can_view_full_ssn: parseBoolean(c.can_view_full_ssn),
+        is_committee_member: parseBoolean(c.is_committee_member),
         last4_ssn: c.last4_ssn || null,
         active: c.active !== false,
-        has_profile: hasProfile,
-        profile_data: matchedProfile || null,
-      })
-    }
-
-    for (const p of profileRows) {
-      if (matchedProfileIds.has(String(p.id))) continue
-      merged.push({
-        id: String(p.id),
-        crew_member_id: p.crew_member_id ? String(p.crew_member_id) : null,
-        profile_id: String(p.id),
-        auth_user_id: String(p.id),
-        first_name: p.first_name || 'Auth',
-        last_name: p.last_name || 'User',
-        email: p.email || null,
-        phone: p.phone || null,
-        preferred_contact_method: p.preferred_contact_method || null,
-        sen_number: null,
-        role: String(p.role || 'CREW').toUpperCase() as ExtendedRole,
-        can_view_full_ssn: parseBoolean(p.can_view_full_ssn),
-        is_committee_member: parseBoolean(p.is_committee_member),
-        last4_ssn: null,
-        active: true,
-        has_profile: true,
-        profile_data: p,
       })
     }
 
@@ -404,32 +318,6 @@ export default function AdminUsersSecurityPage() {
       }
     }
 
-    if (selectedUser.profile_id || selectedUser.auth_user_id) {
-      const profileTargetId = selectedUser.profile_id || selectedUser.auth_user_id
-      try {
-        await sb.from('profiles').update({
-          role: assignRole,
-          can_view_full_ssn: effectiveFullSsn,
-          is_committee_member: assignCommittee,
-        }).eq('id', profileTargetId)
-      } catch {
-        // optional
-      }
-    } else {
-      try {
-        await sb.from('profiles').upsert({
-          id: crewIdToUpdate,
-          crew_member_id: crewIdToUpdate,
-          first_name: selectedUser.first_name,
-          last_name: selectedUser.last_name,
-          email: selectedUser.email,
-          role: assignRole,
-        }, { onConflict: 'id' })
-      } catch {
-        // optional
-      }
-    }
-
     setAssigning(false)
     await logSecurityAction('USER_ACCOUNT_PROVISIONED', crewIdToUpdate, {
       user_name: `${selectedUser.last_name || ''}, ${selectedUser.first_name || ''}`.trim(),
@@ -437,7 +325,6 @@ export default function AdminUsersSecurityPage() {
       email: selectedUser.email,
       can_view_full_ssn: effectiveFullSsn,
       is_committee_member: assignCommittee,
-      note: selectedUser.has_profile ? 'Updated existing profile' : 'Crew roster saved; pending Auth profile creation',
     })
 
     flash(`Successfully assigned ${assignRole} role to ${selectedUser.first_name} ${selectedUser.last_name}!`)
@@ -455,8 +342,9 @@ export default function AdminUsersSecurityPage() {
     nextCanViewFullSsn: boolean,
     nextIsCommitteeMember?: boolean
   ) {
-    const currentAdminCount = unifiedUsers.filter((u) => (u.role || 'crew').toLowerCase().trim() === 'admin').length
-    const isDemotingAdmin = (user.role || 'crew').toLowerCase().trim() === 'admin' && nextRole.toLowerCase() !== 'admin'
+    const upperNextRole = String(nextRole || 'CREW').trim().toUpperCase() as ExtendedRole
+    const currentAdminCount = unifiedUsers.filter((u) => String(u.role || 'CREW').trim().toUpperCase() === 'ADMIN').length
+    const isDemotingAdmin = String(user.role || 'CREW').trim().toUpperCase() === 'ADMIN' && upperNextRole !== 'ADMIN'
     if (isDemotingAdmin && currentAdminCount <= 2) {
       setErrMsg(
         `Cannot demote ${user.last_name}, ${user.first_name}: NPware Pro requires at least 2 active Admin accounts to prevent administrative lockout.`
@@ -464,7 +352,7 @@ export default function AdminUsersSecurityPage() {
       return
     }
 
-    const effectiveFullSsn = nextRole.toLowerCase() === 'crew' ? false : nextCanViewFullSsn
+    const effectiveFullSsn = upperNextRole === 'CREW' ? false : nextCanViewFullSsn
     const effectiveCommittee =
       nextIsCommitteeMember !== undefined
         ? nextIsCommitteeMember
@@ -472,75 +360,29 @@ export default function AdminUsersSecurityPage() {
     setBusyId(String(user.id))
     setErrMsg(null)
 
-    const crewMemberId = user.crew_member_id || (!user.has_profile ? user.id : null)
-    const profileId = user.profile_id || user.auth_user_id || (user.has_profile ? user.id : null)
+    const crewMemberId = user.crew_member_id || user.id
 
-    let updateFailed = false
+    const { error: crewErr } = await sb
+      .from('crew_members')
+      .update({
+        role: upperNextRole,
+        can_view_full_ssn: effectiveFullSsn,
+        is_committee_member: effectiveCommittee,
+      })
+      .eq('id', crewMemberId)
 
-    if (crewMemberId) {
-      const { error: crewErr } = await sb
-        .from('crew_members')
-        .update({
-          role: nextRole,
-          can_view_full_ssn: effectiveFullSsn,
-          is_committee_member: effectiveCommittee,
-        })
-        .eq('id', crewMemberId)
-
-      if (crewErr) {
-        updateFailed = true
-        setBusyId(null)
-        setErrMsg(`Could not update crew member: ${crewErr.message}`)
-        return
-      }
+    if (crewErr) {
+      setBusyId(null)
+      setErrMsg(`Could not update crew member: ${crewErr.message}`)
+      return
     }
-
-    if (profileId) {
-      const { error: profileErr } = await sb
-        .from('profiles')
-        .update({
-          role: nextRole,
-          can_view_full_ssn: effectiveFullSsn,
-          is_committee_member: effectiveCommittee,
-        })
-        .eq('id', profileId)
-
-      if (profileErr) {
-        updateFailed = true
-        setBusyId(null)
-        setErrMsg(`Could not update profile: ${profileErr.message}`)
-        return
-      }
-    } else if (user.email) {
-      const { error: profileErr } = await sb
-        .from('profiles')
-        .update({
-          role: nextRole,
-          can_view_full_ssn: effectiveFullSsn,
-          is_committee_member: effectiveCommittee,
-        })
-        .eq('email', user.email)
-
-      if (profileErr) {
-        updateFailed = true
-        setBusyId(null)
-        setErrMsg(`Could not update profile by email: ${profileErr.message}`)
-        return
-      }
-    }
-
-    if (updateFailed) return
 
     setUnifiedUsers((prev) =>
       prev.map((u) => {
-        if (
-          u.id === user.id ||
-          (user.crew_member_id && u.crew_member_id === user.crew_member_id) ||
-          (user.profile_id && u.profile_id === user.profile_id)
-        ) {
+        if (u.id === user.id || u.crew_member_id === user.crew_member_id) {
           return {
             ...u,
-            role: nextRole,
+            role: upperNextRole,
             can_view_full_ssn: effectiveFullSsn,
             is_committee_member: effectiveCommittee,
           }
@@ -550,22 +392,21 @@ export default function AdminUsersSecurityPage() {
     )
 
     setBusyId(null)
-    await logSecurityAction('USER_SECURITY_UPDATED', crewMemberId || profileId, {
+    await logSecurityAction('USER_SECURITY_UPDATED', crewMemberId, {
       user_name: `${user.last_name || ''}, ${user.first_name || ''}`.trim(),
-      previous_role: (user.role || 'crew').toLowerCase(),
-      new_role: nextRole,
+      previous_role: String(user.role || 'CREW').trim().toLowerCase(),
+      new_role: upperNextRole,
       previous_can_view_full_ssn: Boolean(user.can_view_full_ssn),
       new_can_view_full_ssn: effectiveFullSsn,
       previous_is_committee_member: Boolean(user.is_committee_member),
       new_is_committee_member: effectiveCommittee,
-      has_profile: user.has_profile,
     })
 
-    if (nextRole.toLowerCase() === 'crew' && !effectiveFullSsn && !effectiveCommittee) {
+    if (upperNextRole === 'CREW' && !effectiveFullSsn && !effectiveCommittee) {
       flash(`Successfully reset role for ${user.last_name}, ${user.first_name} to Crew.`)
     } else {
       flash(
-        `Updated ${user.last_name}, ${user.first_name} -> ${nextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
+        `Updated ${user.last_name}, ${user.first_name} -> ${upperNextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
       )
     }
     void loadData()
@@ -616,21 +457,21 @@ export default function AdminUsersSecurityPage() {
 
   const filteredUsers = useMemo(() => {
     return unifiedUsers.filter((u) => {
-      const normalizedRole = (u.role || 'crew').toLowerCase().trim()
+      const normalizedRole = String(u.role || 'CREW').trim().toUpperCase()
       const isCommittee = parseBoolean(u.is_committee_member)
-      const isElevated = ['admin', 'dispatcher', 'steward'].includes(normalizedRole) || isCommittee
-      const isEmployer = normalizedRole === 'employer'
+      const isElevated = ['ADMIN', 'DISPATCHER', 'STEWARD'].includes(normalizedRole) || isCommittee
+      const isEmployer = normalizedRole === 'EMPLOYER'
 
       if (roleFilter === 'ELEVATED') {
         if (!isElevated) return false
       } else if (roleFilter === 'ADMIN') {
-        if (normalizedRole !== 'admin') return false
+        if (normalizedRole !== 'ADMIN') return false
       } else if (roleFilter === 'DISPATCHER') {
-        if (normalizedRole !== 'dispatcher') return false
+        if (normalizedRole !== 'DISPATCHER') return false
       } else if (roleFilter === 'STEWARD') {
-        if (normalizedRole !== 'steward') return false
+        if (normalizedRole !== 'STEWARD') return false
       } else if (roleFilter === 'CREW') {
-        if (isElevated || isEmployer || normalizedRole !== 'crew') return false
+        if (isElevated || isEmployer || normalizedRole !== 'CREW') return false
       } else if (roleFilter === 'EMPLOYER') {
         if (!isEmployer) return false
       }
@@ -639,7 +480,7 @@ export default function AdminUsersSecurityPage() {
         const q = searchTerm.trim().toLowerCase()
         const name = `${u.last_name || ''}, ${u.first_name || ''}`.toLowerCase()
         const email = (u.email || '').toLowerCase()
-        const rStr = normalizedRole
+        const rStr = normalizedRole.toLowerCase()
         if (!name.includes(q) && !email.includes(q) && !rStr.includes(q)) return false
       }
       return true
@@ -649,7 +490,7 @@ export default function AdminUsersSecurityPage() {
   const counts = useMemo(() => {
     const out = { ADMIN: 0, DISPATCHER: 0, STEWARD: 0, CREW: 0, EMPLOYER: 0, FULL_SSN: 0, ACTIVE_LOGINS: 0 }
     for (const u of unifiedUsers) {
-      const r = String(u.role).toUpperCase()
+      const r = String(u.role || 'CREW').trim().toUpperCase()
       if (r === 'ADMIN') out.ADMIN++
       else if (r === 'DISPATCHER') out.DISPATCHER++
       else if (r === 'STEWARD') out.STEWARD++
@@ -657,7 +498,7 @@ export default function AdminUsersSecurityPage() {
       else out.CREW++
 
       if (u.can_view_full_ssn) out.FULL_SSN++
-      if (u.has_profile || u.auth_user_id) out.ACTIVE_LOGINS++
+      if (u.auth_user_id) out.ACTIVE_LOGINS++
     }
     return out
   }, [unifiedUsers])
@@ -978,7 +819,7 @@ export default function AdminUsersSecurityPage() {
                   return (
                     <tr key={u.id} className="hover:bg-slate-900/70">
                       <td className="p-2.5">
-                        {u.has_profile || u.auth_user_id ? (
+                        {u.auth_user_id ? (
                           <span className="rounded border border-emerald-500/40 bg-emerald-950/70 px-2 py-0.5 font-bold text-emerald-300">
                             Active Login
                           </span>

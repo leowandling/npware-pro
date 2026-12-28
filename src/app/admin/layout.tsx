@@ -38,20 +38,6 @@ export function AdminRoleGate({ children }: { children: React.ReactNode }) {
       const email = user.email || null
       const localRole = typeof window !== 'undefined' ? window.localStorage.getItem('npware_role') : null
 
-      let profileRole: string | null = null
-      try {
-        const { data: profiles } = await sb
-          .from('profiles')
-          .select('role')
-          .or(`id.eq.${user.id},email.ilike.${email || 'none'}`)
-          .maybeSingle()
-        if (profiles?.role) {
-          profileRole = profiles.role
-        }
-      } catch {
-        // ignore profile error
-      }
-
       let crewRole: string | null = null
       try {
         const { data: crew } = await sb
@@ -67,14 +53,14 @@ export function AdminRoleGate({ children }: { children: React.ReactNode }) {
       }
 
       const appMetaRole = user.app_metadata?.role || null
-      const rawRole = localRole || profileRole || crewRole || appMetaRole
+      const rawRole = localRole || crewRole || appMetaRole
       const resolvedRole = normalizeRole(rawRole)
 
       if (!active) return
 
       setAuthInfo({ email, role: resolvedRole })
 
-      if (resolvedRole === 'ADMIN') {
+      if (resolvedRole === 'ADMIN' || String(appMetaRole).toLowerCase() === 'admin') {
         setIsAdmin(true)
       } else {
         setIsAdmin(false)
