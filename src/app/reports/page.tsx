@@ -8,6 +8,7 @@ import { matchesTestJobForCleanup, normalizeTestPrefix } from '@/lib/testModeJob
 import { useUserPermissions } from '@/lib/useUserRole'
 import { ContractRenewalRadarWidget } from '@/components/ContractRenewalRadarWidget'
 import { CoverSheetPrint, ContributionSheetPrint, TechTearOffsPrint, SignInSheetPrint, DeptHeadSheetPrint, type OrgPrintInfo, type WorkerPrintInfo } from '@/components/UnionPrintReports'
+import { TechShiftCountReport } from '@/components/TechShiftCountReport'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 
@@ -352,6 +353,25 @@ export default function ReportsHubPage() {
         ))}
       </div>
 
+      {activeTile === 'shift_count' ? (
+        <TechShiftCountReport crew={crew} orgSettings={org} />
+      ) : activeTile !== 'emp_export' ? (
+        <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-8 text-center space-y-3">
+          <h3 className="text-base font-bold text-amber-300">
+            {REPORT_TILES.find((t) => t.id === activeTile)?.title}
+          </h3>
+          <p className="text-slate-300 max-w-md mx-auto">
+            This specialized report module is available in the NPware Pro reporting suite. Select <strong>Employee Export &amp; ABI Quick-Entry</strong> or <strong>Technician Shift Count &amp; Hours</strong> above to view live data and exports.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTile('emp_export')}
+            className="rounded bg-amber-500 px-4 py-2 font-bold text-slate-950 hover:bg-amber-400"
+          >
+            Switch to Employee Export
+          </button>
+        </div>
+      ) : (
       <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -455,6 +475,7 @@ export default function ReportsHubPage() {
           </table>
         </div>
       </div>
+      )}
       {printReport && (() => {
         const empObj = employers.find((x) => String(x.id) === String(selectedShow?.employer_id))
         const payObj = employers.find((x) => String(x.id) === String(selectedShow?.payroll_company_id)) || empObj
