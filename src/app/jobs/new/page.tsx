@@ -188,6 +188,14 @@ interface ParseCallsheetApiResponse {
   [key: string]: unknown
 }
 
+function getTodayLocalDate(): string {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export default function NewJobCallSheetPage() {
   const router = useRouter()
   const cbaAccess = useCbaAccess(supabase)
@@ -225,8 +233,14 @@ export default function NewJobCallSheetPage() {
   const [employerId, setEmployerId] = useState('')
   const [payrollCompanyId, setPayrollCompanyId] = useState('')
   const [venueId, setVenueId] = useState('')
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+
+  useEffect(() => {
+    const today = getTodayLocalDate()
+    setStartDate((prev) => prev || today)
+    setEndDate((prev) => prev || today)
+  }, [])
   const [notes, setNotes] = useState('')
   const [calls, setCalls] = useState<DraftCallRow[]>([])
   const [activeSilo, setActiveSilo] = useState('ALL')
@@ -414,7 +428,7 @@ export default function NewJobCallSheetPage() {
     let nextMasterId = masterContractId
     let nextAutoNote = ''
     if (nextEmpId) {
-      const todayIso = new Date().toISOString().slice(0, 10)
+      const todayIso = getTodayLocalDate()
       const empCbas = masterContracts.filter(
         (mc) => !mc.is_test && mc.employer_id && String(mc.employer_id) === String(nextEmpId)
       )
@@ -976,10 +990,10 @@ export default function NewJobCallSheetPage() {
       return nextEnabled ? applyTestPrefix(prev, testPrefix) : stripTestPrefix(prev, testPrefix)
     })
   }
-  const clearDraft = () => { const today = new Date().toISOString().slice(0, 10); setProjectName(''); setEmpJobNumber(''); setManualJobNum(false); setVenueId(''); setEmployerId(''); setPayrollCompanyId(''); setMasterContractId(''); setAutoLinkedCbaNote(''); setRateSheetId(''); setStartDate(today); setEndDate(today); setNotes(''); setCalls([])
+  const clearDraft = () => { const today = getTodayLocalDate(); setProjectName(''); setEmpJobNumber(''); setManualJobNum(false); setVenueId(''); setEmployerId(''); setPayrollCompanyId(''); setMasterContractId(''); setAutoLinkedCbaNote(''); setRateSheetId(''); setStartDate(today); setEndDate(today); setNotes(''); setCalls([])
       setExcelSheets([])
       setAcceptedSheets([]); setFile(null); setRawText(''); setParsedMsg(''); setErr(''); setNeedsReview(false) }
-  const addLine = () => setCalls([...calls, { date: startDate, start_time: '08:00', end_time: defaultEnd, phase: 'LOAD_IN', role_name: '', qty: 1, skill_id: '', position_id: '', notes: '' }])
+  const addLine = () => setCalls([...calls, { date: startDate || getTodayLocalDate(), start_time: '08:00', end_time: defaultEnd, phase: 'LOAD_IN', role_name: '', qty: 1, skill_id: '', position_id: '', notes: '' }])
   const upd = (i: number, k: keyof DraftCallRow, v: string | number | null) =>
     setCalls((prev) => prev.map((c, idx) => (idx === i ? { ...c, [k]: v } : c)))
   const openPicker = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker?.() } catch {} }
@@ -1103,11 +1117,11 @@ export default function NewJobCallSheetPage() {
       {parsedMsg && <div className="rounded border border-emerald-500/60 bg-emerald-950/60 p-2.5 font-semibold text-emerald-200">? {parsedMsg.includes('total headcount') ? parsedMsg : parsedMsg.replace(/(\d+\s+call\s+lines)/i, `$1 / ${calls.reduce((sum, c) => sum + (Number(c.qty) || 0), 0)} total headcount`)}</div>}
       <div className="grid grid-cols-1 gap-3 rounded border border-slate-800 bg-slate-900 p-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Row 1: Employer, Rate Sheet, Venue, Master CBA */}
-        <label className={`space-y-1 ${canShowMasterCba ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
-          <span className="flex items-center justify-between text-slate-300 font-semibold">
+        <div className={`space-y-1 ${canShowMasterCba ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
+          <div className="flex items-center justify-between text-slate-300 font-semibold">
             <span>1. Employer / Client ({employers.length})</span>
             <button type="button" onClick={() => setOpenNewEmp(true)} className="rounded bg-emerald-600/30 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-600/50">+ New</button>
-          </span>
+          </div>
           <select
             ref={employerRef}
             required
@@ -1119,7 +1133,7 @@ export default function NewJobCallSheetPage() {
             <option value="">-- Required: Select Employer First --</option>
             {employers.map((emp) => <option key={emp.id} value={emp.id}>{empName(emp)}</option>)}
           </select>
-        </label>
+        </div>
         <div className={`space-y-1 ${canShowMasterCba ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
           <span className="font-semibold text-amber-300 block">
             2. Active Rate Sheet * ({employerId ? activeSheets.length : 'Pick Employer first'})
@@ -1150,19 +1164,19 @@ export default function NewJobCallSheetPage() {
             </select>
           </div>
         </div>
-        <label className={`space-y-1 ${canShowMasterCba ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
-          <span className="flex items-center justify-between text-slate-400">
+        <div className={`space-y-1 ${canShowMasterCba ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
+          <div className="flex items-center justify-between text-slate-400">
             <span>3. Venue ({venues.length})</span>
             <button type="button" onClick={() => setOpenNewVen(true)} className="rounded bg-emerald-600/30 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-600/50">+ New</button>
-          </span>
+          </div>
           <select form="new-job-form" value={venueId} onChange={(e) => applyVenueSelection(e.target.value)} className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white [color-scheme:dark]">
             <option value="">Select Venue...</option>
             {venues.map((v) => <option key={v.id} value={v.id}>{venName(v)}</option>)}
           </select>
-        </label>
+        </div>
         {canShowMasterCba && (
-          <label className="space-y-1 lg:col-span-3">
-            <span className="flex items-center justify-between gap-1 text-cyan-300 font-semibold">
+          <div className="space-y-1 lg:col-span-3">
+            <div className="flex items-center justify-between gap-1 text-cyan-300 font-semibold">
               <span className="inline-flex items-center gap-1.5">
                 <span>4. Master CBA ({visibleMasterCbas.length})</span>
                 <HelpBubble
@@ -1176,7 +1190,7 @@ export default function NewJobCallSheetPage() {
                   {autoLinkedCbaNote}
                 </span>
               )}
-            </span>
+            </div>
             <select
               form="new-job-form"
               value={masterContractId}
@@ -1193,7 +1207,7 @@ export default function NewJobCallSheetPage() {
                 </option>
               ))}
             </select>
-          </label>
+          </div>
         )}
 
         {/* Row 2: Show / Event Name *, Job #, Emp Job #, Start Date *, End Date * */}
@@ -1284,7 +1298,7 @@ export default function NewJobCallSheetPage() {
             <input type="checkbox" checked={splitBySilo} onChange={(e) => setSplitBySilo(e.target.checked)} className="accent-cyan-400" />
             <span>Split Calls by Room / Silo</span>
           </label>
-            <label
+            <div
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-2 px-2.5 py-1 text-[11px] font-extrabold transition ${
                 !rateSheetId
                   ? 'cursor-not-allowed border-slate-700 bg-slate-900/60 text-slate-500 opacity-60'
@@ -1293,6 +1307,9 @@ export default function NewJobCallSheetPage() {
                     : 'border-slate-600 bg-slate-900 text-slate-200 hover:border-amber-400/70 hover:text-amber-200'
               }`}
               title="Maps standard crew calls on this show to the Rate Sheet's unified All-Hands / Level 1 rate while preserving Steward and Head Rigger exceptions"
+              onClick={() => {
+                if (rateSheetId) handleToggleAllHandsMode(!allHandsMode)
+              }}
             >
               <button
                 type="button"
@@ -1300,7 +1317,10 @@ export default function NewJobCallSheetPage() {
                 aria-checked={allHandsMode}
                 aria-label="Convert to All-Hands"
                 disabled={!rateSheetId}
-                onClick={() => handleToggleAllHandsMode(!allHandsMode)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleToggleAllHandsMode(!allHandsMode)
+                }}
                 className={`relative inline-flex h-4 w-8 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed ${
                   allHandsMode
                     ? 'border-amber-300 bg-amber-400'
@@ -1314,7 +1334,7 @@ export default function NewJobCallSheetPage() {
                 />
               </button>
               <span>Convert to All-Hands</span>
-            </label>
+            </div>
           <span className="font-mono text-slate-400">Default End-Time Lock: <strong className="text-amber-300">{defaultEnd}</strong></span>
           {skillAliases.length > 0 && <span className="text-slate-400">Skill Aliases Loaded: <strong className="text-emerald-300">{skillAliases.length}</strong></span>}
         </div>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { AlertCircle, Clock, Plus, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { buildIsoFromDateAndTime } from '@/lib/dispatchCandidates'
@@ -66,6 +66,14 @@ export interface QuickCallBuilderProps {
   isInline?: boolean
 }
 
+function getTodayLocalDate(): string {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function QuickCallBuilder({
   showId,
   contractId,
@@ -84,7 +92,7 @@ export function QuickCallBuilder({
     ? defaultCallEndTime.trim()
     : '23:59'
 
-  const [callDate, setCallDate] = useState(defaultDate || new Date().toISOString().slice(0, 10))
+  const [callDate, setCallDate] = useState(defaultDate || '')
   const [startTime, setStartTime] = useState('08:00')
   const [endTime, setEndTime] = useState(effectiveDefaultEnd)
   const [phase, setPhase] = useState('LOAD_IN')
@@ -92,6 +100,14 @@ export function QuickCallBuilder({
   const [unmatchedNotice, setUnmatchedNotice] = useState<string | null>(null)
   const [rows, setRows] = useState<CallBuilderRow[]>([])
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (defaultDate) {
+      setCallDate(defaultDate)
+    } else {
+      setCallDate((prev) => prev || getTodayLocalDate())
+    }
+  }, [defaultDate])
 
   const shorthandInputRef = useRef<HTMLInputElement>(null)
 
@@ -159,6 +175,7 @@ export function QuickCallBuilder({
     })
 
     const newRows: CallBuilderRow[] = []
+    const effectiveDate = callDate || getTodayLocalDate()
 
     // 1. Process matched positions
     for (const m of parsed.matched) {
@@ -170,7 +187,7 @@ export function QuickCallBuilder({
         qty: m.headcount,
         rate: m.base_pay_rate != null ? m.base_pay_rate.toFixed(2) : meta.rate,
         notes: '',
-        date: callDate,
+        date: effectiveDate,
         start_time: startTime,
         end_time: endTime,
         phase,
@@ -187,7 +204,7 @@ export function QuickCallBuilder({
           qty: u.headcount,
           rate: '',
           notes: u.token,
-          date: callDate,
+          date: effectiveDate,
           start_time: startTime,
           end_time: endTime,
           phase,
@@ -235,6 +252,7 @@ export function QuickCallBuilder({
   }
 
   function addEmptyRow() {
+    const effectiveDate = callDate || getTodayLocalDate()
     setRows((prev) => [
       ...prev,
       {
@@ -243,7 +261,7 @@ export function QuickCallBuilder({
         qty: 1,
         rate: '',
         notes: '',
-        date: callDate,
+        date: effectiveDate,
         start_time: startTime,
         end_time: endTime,
         phase,
@@ -257,6 +275,7 @@ export function QuickCallBuilder({
 
     setSaving(true)
     const cleanEnd = enforceDefaultEndTime(startTime, endTime.trim() || effectiveDefaultEnd, effectiveDefaultEnd)
+    const effectiveDate = callDate || getTodayLocalDate()
 
     // Mode A: onAddCalls prop (used in jobs/new draft intake)
     if (onAddCalls) {
@@ -265,7 +284,7 @@ export function QuickCallBuilder({
         .map((r) => {
           const meta = resolveRowMeta(r.skill_id, r.position_id)
           return {
-            date: r.date || callDate,
+            date: r.date || effectiveDate,
             start_time: r.start_time || startTime,
             end_time: r.end_time || cleanEnd,
             phase: r.phase || phase,
@@ -288,7 +307,7 @@ export function QuickCallBuilder({
     // Mode B: showId provided (direct Supabase database insertion in dispatch)
     if (showId) {
       const { callStartIso, callEndIso } = buildIsoFromDateAndTime(
-        callDate,
+        effectiveDate,
         startTime,
         cleanEnd,
         effectiveDefaultEnd

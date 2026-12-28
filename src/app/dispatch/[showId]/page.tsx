@@ -30,6 +30,10 @@ import { ContractAssistantDrawer } from '@/components/ContractAssistantDrawer'
 import { useCbaAccess } from '@/lib/useCbaAccess'
 import { useUserPermissions } from '@/lib/useUserRole'
 import { resolveCallLinePay, type RateEngineOverrideRef } from '@/lib/rateSheetRules'
+import {
+  syncConfirmedAssignmentsToSteward,
+  isConfirmedStatus,
+} from '@/lib/dispatchConfirmStewardSync'
 import { QuickCallBuilder } from '@/components/QuickCallBuilder'
 import { CallAssignDrawer } from '@/components/CallAssignDrawer'
 import { DispatchNotifyLogDrawer } from '@/components/DispatchNotifyLogDrawer'
@@ -736,14 +740,27 @@ function ShowDispatchInner() {
     [assignments]
   )
 
-  async function setAsgStatus(a: CallAssignmentRecord, next: 'confirmed' | 'passed' | 'day_off') {
+  const totalAssignedCount = useMemo(
+    () => assignments.filter((a) => Boolean(a.employee_id) && isActiveAssignmentStatus(a.status)).length,
+    [assignments]
+  )
+
+  const unconfirmedAssignedCount = useMemo(() => {
+    return assignments.filter((a) => {
+      if (!a.employee_id) return false
+      const st = String(a.status || '').toLowerCase()
+      return st !== 'confirmed' && st !== 'accepted' && (st === 'offered' || isActiveAssignmentStatus(a.status))
+    }).length
+  }, [assignments])
+
+  async function setAsgStatus(a: CallAssignmentRecord, next: 'confirmed' | 'passed' | 'day_off' | 'offered') {
     setErrBanner(null)
     const nowIso = new Date().toISOString()
-    const responseCode = next === 'confirmed' ? 1 : next === 'passed' ? 2 : 3
+    const responseCode = next === 'confirmed' ? 1 : next === 'passed' ? 2 : next === 'day_off' ? 3 : null
     const patch: Record<string, unknown> = {
       status: next,
       response_code: responseCode,
-      responded_at: nowIso,
+      responded_at: next === 'offered' ? null : nowIso,
       needs_reconfirmation: false,
       reconfirmation_sent_at: null,
     }
@@ -758,6 +775,162 @@ function ShowDispatchInner() {
     }
     const w = crewMap.get(String(a.employee_id))
     pushActionLog('Status Updated', `${w ? `${w.last_name}, ${w.first_name}` : 'Crew'} -> ${next.toUpperCase()}`, 'success')
+
+    if (next === 'confirmed') {
+      const updatedAssignments = assignments.map((x) => (x.id === a.id ? { ...x, ...patch } : x))
+      const syncRes = await syncConfirmedAssignmentsToSteward({
+        supabase,
+        showId,
+        showStartDate: show?.start_date,
+        rateSheetId: cid,
+        calls,
+        assignments: updatedAssignments,
+        positions: posMap,
+        overrides: posOverrides,
+        levelRates,
+        targetAssignmentIds: [a.id],
+      })
+      if (!syncRes.success) {
+        setErrBanner(`Steward grid sync warning: ${syncRes.error}`)
+      } else {
+        const techName = w ? `${w.last_name}, ${w.first_name}` : 'Tech'
+        appToast(`Confirmed ${techName} & synced to Steward Grid`)
+      }
+    }
+  }
+
+  async function handleConfirmAllAssigned() {
+    setErrBanner(null)
+    setBusyAction('confirm-all')
+    try {
+      const nowIso = new Date().toISOString()
+      const unconfirmed = assignments.filter((a) => {
+        if (!a.employee_id) return false
+        const st = String(a.status || '').toLowerCase()
+        return st !== 'confirmed' && st !== 'accepted' && (st === 'offered' || isActiveAssignmentStatus(a.status))
+      })
+
+      if (unconfirmed.length > 0) {
+        const unconfirmedIds = unconfirmed.map((a) => a.id)
+        const patch = {
+          status: 'confirmed',
+          response_code: 1,
+          responded_at: nowIso,
+          needs_reconfirmation: false,
+          reconfirmation_sent_at: null,
+        }
+
+        const { error } = await supabase
+          .from('call_assignments')
+          .update(patch)
+          .in('id', unconfirmedIds)
+
+        if (error) {
+          setErrBanner(`Confirm all error: ${error.message}`)
+          pushActionLog('Confirm All Error', error.message, 'error')
+          return
+        }
+
+        setAssignments((prev) =>
+          prev.map((x) => (unconfirmedIds.includes(x.id) ? { ...x, ...patch } : x))
+        )
+        setAllAssignments((prev) =>
+          prev.map((x) => (unconfirmedIds.includes(x.id) ? { ...x, ...patch } : x))
+        )
+      }
+
+      const allConfirmed = assignments.map((x) =>
+        unconfirmed.some((u) => u.id === x.id) ? { ...x, status: 'confirmed' } : x
+      )
+
+      const syncRes = await syncConfirmedAssignmentsToSteward({
+        supabase,
+        showId,
+        showStartDate: show?.start_date,
+        rateSheetId: cid,
+        calls,
+        assignments: allConfirmed,
+        positions: posMap,
+        overrides: posOverrides,
+        levelRates,
+      })
+
+      if (!syncRes.success) {
+        setErrBanner(`Steward grid sync warning: ${syncRes.error}`)
+        pushActionLog('Steward Sync Warning', syncRes.error || 'Failed to sync', 'warning')
+      }
+
+      const totalConfirmedNow = allConfirmed.filter((a) => isConfirmedStatus(a.status)).length
+
+      let summaryMsg = ''
+      if (unconfirmed.length > 0) {
+        summaryMsg = `Confirmed ${unconfirmed.length} assigned crew member(s). ${syncRes.summary}`
+      } else {
+        summaryMsg = `All ${totalConfirmedNow} assigned crew members are already confirmed. ${syncRes.summary}`
+      }
+
+      pushActionLog('Confirmed All Assigned', summaryMsg, 'success')
+      appToast(summaryMsg)
+      await load()
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleConfirmRow(c: DisplayDispatchRow) {
+    const cAsg = isConsolidatedGroup(c) ? c._activeAssignments : c._slotAsg
+    const unconfirmed = cAsg.filter((a) => !isConfirmedStatus(a.status))
+    if (!unconfirmed.length) {
+      appToast('All crew assigned to this call are already confirmed.')
+      return
+    }
+    setErrBanner(null)
+    setBusyAction(`confirm-row-${c._rowKey}`)
+    try {
+      const nowIso = new Date().toISOString()
+      const ids = unconfirmed.map((a) => a.id)
+      const patch = {
+        status: 'confirmed',
+        response_code: 1,
+        responded_at: nowIso,
+        needs_reconfirmation: false,
+        reconfirmation_sent_at: null,
+      }
+
+      const { error } = await supabase.from('call_assignments').update(patch).in('id', ids)
+      if (error) {
+        setErrBanner(`Row confirm error: ${error.message}`)
+        pushActionLog('Confirm Row Error', error.message, 'error')
+        return
+      }
+
+      setAssignments((prev) =>
+        prev.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x))
+      )
+      setAllAssignments((prev) =>
+        prev.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x))
+      )
+
+      const syncRes = await syncConfirmedAssignmentsToSteward({
+        supabase,
+        showId,
+        showStartDate: show?.start_date,
+        rateSheetId: cid,
+        calls,
+        assignments: assignments.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x)),
+        positions: posMap,
+        overrides: posOverrides,
+        levelRates,
+        targetAssignmentIds: ids,
+      })
+
+      const posLabel = resolvePositionLabel(c)
+      const summaryMsg = `Confirmed ${ids.length} crew on ${posLabel}. ${syncRes.summary}`
+      pushActionLog('Row Confirmed', summaryMsg, 'success')
+      appToast(summaryMsg)
+    } finally {
+      setBusyAction(null)
+    }
   }
 
   async function markReconfirmed(a: CallAssignmentRecord) {
@@ -1160,6 +1333,27 @@ function ShowDispatchInner() {
       }
 
       setAfSelectedKeys(new Set())
+      if (afStatusMode === 'confirmed') {
+        void syncConfirmedAssignmentsToSteward({
+          supabase,
+          showId,
+          showStartDate: show?.start_date,
+          rateSheetId: cid,
+          calls,
+          assignments: [
+            ...assignments,
+            ...pendingInserts.map((p) => ({
+              id: `af-${p.call_id}-${p.employee_id}`,
+              call_id: p.call_id,
+              employee_id: p.employee_id,
+              status: 'confirmed',
+            })),
+          ],
+          positions: posMap,
+          overrides: posOverrides,
+          levelRates,
+        })
+      }
       const summary = `Autofilled ${pendingInserts.length} qualified available crew as ${afStatusMode.toUpperCase()} across ${targetRows.length} row(s).`
       pushActionLog('Autofill Complete', summary, 'success')
       appToast(summary)
@@ -1386,6 +1580,28 @@ function ShowDispatchInner() {
               )
             })()}
 
+            {/* Confirm All Assigned Action Button */}
+            <button
+              type="button"
+              disabled={busyAction !== null || totalAssignedCount === 0}
+              onClick={handleConfirmAllAssigned}
+              title="Confirm all assigned and offered crew on this show in one click and sync start times & pay rates to the Steward Grid"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-extrabold shadow-md transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                unconfirmedAssignedCount > 0
+                  ? 'border border-emerald-400 bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-emerald-500/25'
+                  : 'border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 hover:bg-emerald-900/80 shadow-emerald-950/50'
+              }`}
+            >
+              <CheckCircle2 className={`h-4 w-4 shrink-0 ${unconfirmedAssignedCount > 0 ? 'text-slate-950' : 'text-emerald-400'}`} />
+              <span>
+                {busyAction === 'confirm-all'
+                  ? 'Confirming...'
+                  : unconfirmedAssignedCount > 0
+                    ? `Confirm All Assigned (${unconfirmedAssignedCount})`
+                    : 'Confirm All Assigned'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setAddingCall(!addingCall)}
@@ -1405,9 +1621,11 @@ function ShowDispatchInner() {
             <Link
               href={`/steward/${showId}`}
               prefetch={true}
-              className="rounded border border-slate-600 bg-slate-800 px-2.5 py-1 font-bold text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/60 bg-cyan-950/80 px-3 py-1 font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:bg-cyan-900 hover:text-white transition"
+              title="Open Steward Grid to enter end times, meal penalties, and reconcile payroll hours"
             >
-              Steward Hours &rarr;
+              <span>Open Steward Grid</span>
+              <span aria-hidden="true">&rarr;</span>
             </Link>
           </div>
         </div>
@@ -1818,6 +2036,7 @@ function ShowDispatchInner() {
                                 {cAsg.map((a) => {
                                   const w = crewMap.get(String(a.employee_id))
                                   const st = String(a.status || 'OFFERED').toUpperCase()
+                                  const isConfirmed = isConfirmedStatus(a.status)
                                   const needsReconf = isAssignmentNeedingReconfirmation(a)
                                   const reconfSent = isAssignmentReconfirmSent(a)
                                   return (
@@ -1828,7 +2047,9 @@ function ShowDispatchInner() {
                                           ? 'border-amber-500/80 bg-amber-950/50'
                                           : reconfSent
                                             ? 'border-cyan-500/60 bg-cyan-950/40'
-                                            : 'border-slate-700 bg-slate-900'
+                                            : isConfirmed
+                                              ? 'border-emerald-600/60 bg-emerald-950/30'
+                                              : 'border-slate-700 bg-slate-900'
                                       }`}
                                     >
                                       <span className="font-mono text-[10px] text-amber-400">
@@ -1842,15 +2063,23 @@ function ShowDispatchInner() {
                                       >
                                         {w ? `${w.last_name}, ${w.first_name}` : 'Tech'}
                                       </button>
-                                      <span
-                                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                                          st === 'CONFIRMED' || st === 'ACCEPTED'
-                                            ? 'bg-emerald-500 text-slate-950'
-                                            : 'bg-amber-500 text-slate-950'
-                                        }`}
-                                      >
-                                        {st}
-                                      </span>
+                                      {isConfirmed ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => setAsgStatus(a, 'offered')}
+                                          title="Confirmed & synced to Steward Grid — click to toggle back to Offered"
+                                          className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
+                                        >
+                                          <CheckCircle2 className="h-2.5 w-2.5" />
+                                          <span>{st}</span>
+                                        </button>
+                                      ) : (
+                                        <span
+                                          className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500 text-slate-950"
+                                        >
+                                          {st}
+                                        </span>
+                                      )}
                                       {needsReconf && (
                                         <span
                                           title={String(a.notes || 'Call time updated — needs reconfirmation')}
@@ -1879,15 +2108,16 @@ function ShowDispatchInner() {
                                           OK
                                         </button>
                                       )}
-                                      {st !== 'CONFIRMED' && st !== 'ACCEPTED' && (
+                                      {!isConfirmed && (
                                         <>
                                           <button
                                             type="button"
                                             onClick={() => setAsgStatus(a, 'confirmed')}
-                                            title="Confirm Call"
-                                            className="rounded bg-emerald-700 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-emerald-600"
+                                            title="Confirm Call and sync to Steward Grid"
+                                            className="inline-flex items-center gap-0.5 rounded bg-emerald-700 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-emerald-600 shadow-sm"
                                           >
-                                            Confirm
+                                            <CheckCircle2 className="h-2.5 w-2.5" />
+                                            <span>Confirm</span>
                                           </button>
                                           <button
                                             type="button"
@@ -2050,6 +2280,18 @@ function ShowDispatchInner() {
                                   AF
                                 </button>
                               )}
+                              {cAsg.length > 0 && cAsg.some((a) => !isConfirmedStatus(a.status)) && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction !== null}
+                                  title="Instant Confirm all assigned crew on this call and sync to Steward Grid"
+                                  onClick={() => handleConfirmRow(c)}
+                                  className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"
+                                >
+                                  <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                                  <span>Confirm Row</span>
+                                </button>
+                              )}
                             </div>
                           </td>
 
@@ -2170,6 +2412,21 @@ function ShowDispatchInner() {
                       `${incoming.length} crew marked ${(st || 'assigned').toUpperCase()} on ${modalCall.pos_title}`,
                       'success'
                     )
+                  }
+                  if (st === 'confirmed' && incoming.length) {
+                    const nextAsg = [...filterReplaced(assignments), ...incoming]
+                    void syncConfirmedAssignmentsToSteward({
+                      supabase,
+                      showId,
+                      showStartDate: show?.start_date,
+                      rateSheetId: cid,
+                      calls,
+                      assignments: nextAsg,
+                      positions: posMap,
+                      overrides: posOverrides,
+                      levelRates,
+                      targetAssignmentIds: incoming.map((x) => x.id),
+                    })
                   }
                 } else {
                   void load()
