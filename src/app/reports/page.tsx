@@ -6,6 +6,7 @@ import { calculateCustomBenefits, type CustomBenefitDefinition } from '@/lib/pay
 import { extractRawSsn, formatMaskedSsn } from '@/lib/ssnGovernance'
 import { matchesTestJobForCleanup, normalizeTestPrefix } from '@/lib/testModeJobs'
 import { useUserPermissions } from '@/lib/useUserRole'
+import { ContractRenewalRadarWidget } from '@/components/ContractRenewalRadarWidget'
 import { CoverSheetPrint, ContributionSheetPrint, TechTearOffsPrint, SignInSheetPrint, DeptHeadSheetPrint, type OrgPrintInfo, type WorkerPrintInfo } from '@/components/UnionPrintReports'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
@@ -339,7 +340,10 @@ export default function ReportsHubPage() {
 
   return (
     <div className="space-y-4 text-xs text-white">
-<div className="grid grid-cols-2 gap-2 md:grid-cols-6 print:hidden">
+      {(userPerms.isAdmin || userPerms.role === 'STEWARD' || userPerms.isCommitteeMember) && (
+        <ContractRenewalRadarWidget className="print:hidden mb-2" />
+      )}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-6 print:hidden">
         {REPORT_TILES.map((t) => (
           <button key={t.id} type="button" onClick={() => setActiveTile(t.id)} className={`rounded-lg border p-2.5 text-left transition ${activeTile === t.id ? 'border-amber-400 bg-amber-500/15' : 'border-slate-800 bg-[#1E293B] hover:border-slate-700'}`}>
             <div className="font-bold text-amber-300">{t.title}</div>
