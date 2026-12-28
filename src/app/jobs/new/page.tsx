@@ -259,7 +259,8 @@ export default function NewJobCallSheetPage() {
   const [existingTestShowCount, setExistingTestShowCount] = useState(0)
   const [quickPosModal, setQuickPosModal] = useState<{ idx: number; title: string; level: number; dept: string } | null>(null)
   const [savingPos, setSavingPos] = useState(false)
-  const [showFastBuilder, setShowFastBuilder] = useState(false)
+  const [showFastBuilder, setShowFastBuilder] = useState(true)
+  const [savedShowId, setSavedShowId] = useState<string | null>(null)
   const [ackZeroRatesKey, setAckZeroRatesKey] = useState<string | null>(null)
   useEffect(() => {
     let active = true
@@ -813,8 +814,170 @@ export default function NewJobCallSheetPage() {
     setQuickPosModal(null)
   }
 
+  function jumpToFastCallBuilder() {
+    setShowFastBuilder(true)
+    setTimeout(() => {
+      const el = document.getElementById('fast-call-builder')
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      const input = (document.getElementById('quick-call-shorthand-input') ||
+        document.querySelector('#fast-call-builder input[placeholder*="shorthand"]') ||
+        document.querySelector('#fast-call-builder input[type="text"]')) as HTMLInputElement | null
+      if (input) {
+        input.focus()
+      }
+    }, 50)
+  }
+
+  async function handleSaveAndJumpFastBuilder() {
+    if (!employerId) {
+      setErr('Please select an Employer first.')
+      employerRef.current?.focus()
+      setRateSheetAlertOpen(true)
+      return
+    }
+    if (!rateSheetId) {
+      setErr('Please select an active Rate Sheet for this Employer.')
+      rateSheetRef.current?.focus()
+      setRateSheetAlertOpen(true)
+      return
+    }
+    const finalProjectName = buildFinalProjectName(projectName, testMode, testPrefix)
+    if (!finalProjectName || !projectName.trim()) {
+      setErr('Please enter a Show / Event Name.')
+      const input = document.querySelector<HTMLInputElement>('input[placeholder="Event / Show Name"]')
+      input?.focus()
+      return
+    }
+    if (!startDate || !startDate.trim()) {
+      setErr('Job Start Date is required.')
+      return
+    }
+    if (!endDate || !endDate.trim()) {
+      setErr('Job End Date is required.')
+      return
+    }
+    if (endDate < startDate) {
+      setErr('Job End Date cannot be earlier than Job Start Date.')
+      return
+    }
+
+    if (savedShowId) {
+      jumpToFastCallBuilder()
+      setParsedMsg('✓ Show is already saved! Use Fast Call Builder below to add calls or open in Dispatch.')
+      return
+    }
+
+    setSaving(true)
+    setErr('')
+    try {
+      const { data: sh, error: sErr } = await supabase
+        .from('shows')
+        .insert({
+          project_name: finalProjectName,
+          job_number: manualJobNum && String(jobNumber ?? '') ? String(jobNumber ?? '') : null,
+          emp_job_number: String(empJobNumber ?? '') || null,
+          employer_id: employerId || null,
+          payroll_company_id: payrollCompanyId || employerId || null,
+          venue_id: venueId || null,
+          contract_id: rateSheetId || null,
+          rate_sheet_id: rateSheetId || null,
+          master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
+          start_date: startDate,
+          end_date: endDate || startDate,
+          status: 'OPEN',
+          notes: notes || null,
+        })
+        .select()
+        .single()
+
+      if (sErr || !sh) {
+        setErr(sErr?.message || 'Could not create show')
+        setSaving(false)
+        return
+      }
+
+      const activeCalls =
+        excelSheets.length > 1
+          ? calls.filter((c) => acceptedSheets.includes(String(c.silo || '').trim() || 'Main Call'))
+          : calls
+      const rowsToInsert = activeCalls
+        .filter((c) => Number(c.qty) > 0)
+        .map((c) => {
+          const dStr = /^\d{4}-\d{2}-\d{2}$/.test(String(c.date || '')) ? c.date : startDate
+          const stStr = /^\d{2}:\d{2}$/.test(String(c.start_time || '')) ? c.start_time : '08:00'
+          const etStr = enforceDefaultEndTime(stStr, c.end_time, defaultEnd || '23:59')
+          const endD =
+            etStr <= stStr
+              ? new Date(new Date(`${dStr}T00:00:00`).getTime() + 86400000).toISOString().slice(0, 10)
+              : dStr
+          const posObj = positions.find((p) => String(p.id) === String(c.position_id))
+          const sk = posObj
+            ? (posObj.skill_id ?? fuzzyMatch(skills, (x) => x.skill_name || '', posObj.position_title || ''))
+            : c.skill_id
+          const resolved = resolveCallRate(c.position_id, c.level_override ?? null)
+          const siloLabel = String(c.silo || '').trim()
+          const baseInstr = String(c.notes || c.role_name || '').trim()
+          const callInstructions =
+            siloLabel && siloLabel.toLowerCase() !== 'main call' && !baseInstr.includes(`[${siloLabel}]`)
+              ? `[${siloLabel}] ${baseInstr}`.trim()
+              : baseInstr || null
+          return {
+            show_id: sh.id,
+            rate_sheet_id: null,
+            required_skill_id: sk ? Number(sk) : null,
+            position_id: c.position_id ? Number(c.position_id) : null,
+            resolved_level: resolved.level > 0 ? resolved.level : null,
+            base_pay_rate: resolved.rate > 0 ? resolved.rate : null,
+            call_phase: c.phase || 'LOAD_IN',
+            call_start: new Date(`${dStr}T${stStr}:00`).toISOString(),
+            call_end: new Date(`${endD}T${etStr}:00`).toISOString(),
+            headcount_needed: Number(c.qty),
+            call_instructions: callInstructions,
+            dispatch_status: 'published',
+            current_wave_number: 1,
+          }
+        })
+
+      if (rowsToInsert.length) {
+        const { error: lErr } = await supabase.from('labor_calls').insert(rowsToInsert)
+        if (lErr) {
+          setErr('Show created, but labor_calls failed: ' + lErr.message)
+        }
+      }
+
+      if (isPdfFile(file)) {
+        await uploadShowPdfViaApi(supabase, sh.id, file!)
+      }
+
+      if (employerId && calls.length > 0) {
+        const nextMem = learnEmployerFormatMemory({
+          existing: employerMemory,
+          calls,
+          positions,
+          rawHeaderSnippet: rawText,
+        })
+        await supabase.from('employers').update({ format_memory_json: nextMem }).eq('id', employerId)
+      }
+
+      setSavedShowId(String(sh.id))
+      setParsedMsg(`✓ Show "${finalProjectName}" saved! Enter calls below in Fast Call Builder or open in Dispatch.`)
+      setShowFastBuilder(true)
+      jumpToFastCallBuilder()
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : 'Unexpected error saving show')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (savedShowId) {
+      router.push(`/dispatch/${savedShowId}`);
+      return;
+    }
     if (!employerId) { setErr('Please select an Employer first.'); employerRef.current?.focus(); return; }
     if (!rateSheetId) { setErr('Please select an active Rate Sheet for this Employer.'); rateSheetRef.current?.focus(); return; }
     if (!startDate || !startDate.trim()) { setErr('Job Start Date is required.'); return; }
@@ -990,9 +1153,31 @@ export default function NewJobCallSheetPage() {
       return nextEnabled ? applyTestPrefix(prev, testPrefix) : stripTestPrefix(prev, testPrefix)
     })
   }
-  const clearDraft = () => { const today = getTodayLocalDate(); setProjectName(''); setEmpJobNumber(''); setManualJobNum(false); setVenueId(''); setEmployerId(''); setPayrollCompanyId(''); setMasterContractId(''); setAutoLinkedCbaNote(''); setRateSheetId(''); setStartDate(today); setEndDate(today); setNotes(''); setCalls([])
-      setExcelSheets([])
-      setAcceptedSheets([]); setFile(null); setRawText(''); setParsedMsg(''); setErr(''); setNeedsReview(false) }
+  const clearDraft = () => {
+    const today = getTodayLocalDate()
+    setProjectName('')
+    setEmpJobNumber('')
+    setManualJobNum(false)
+    setVenueId('')
+    setEmployerId('')
+    setPayrollCompanyId('')
+    setMasterContractId('')
+    setAutoLinkedCbaNote('')
+    setRateSheetId('')
+    setStartDate(today)
+    setEndDate(today)
+    setNotes('')
+    setCalls([])
+    setExcelSheets([])
+    setAcceptedSheets([])
+    setFile(null)
+    setRawText('')
+    setParsedMsg('')
+    setErr('')
+    setNeedsReview(false)
+    setSavedShowId(null)
+    setShowFastBuilder(true)
+  }
   const addLine = () => setCalls([...calls, { date: startDate || getTodayLocalDate(), start_time: '08:00', end_time: defaultEnd, phase: 'LOAD_IN', role_name: '', qty: 1, skill_id: '', position_id: '', notes: '' }])
   const upd = (i: number, k: keyof DraftCallRow, v: string | number | null) =>
     setCalls((prev) => prev.map((c, idx) => (idx === i ? { ...c, [k]: v } : c)))
@@ -1020,6 +1205,17 @@ export default function NewJobCallSheetPage() {
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="#fast-call-builder"
+            onClick={(e) => {
+              e.preventDefault()
+              jumpToFastCallBuilder()
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-950/40 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-900/60 hover:text-white transition"
+            title="Expand Fast Call Builder and jump directly to shorthand entry"
+          >
+            <span>&darr; Jump to Fast Call Builder</span>
+          </a>
           <button
             type="button"
             onClick={() => setOpenTestCleanup(true)}
@@ -1451,13 +1647,15 @@ export default function NewJobCallSheetPage() {
             disabled={
               saving ||
               needsReview ||
-              !employerId ||
-              !rateSheetId ||
-              !startDate ||
-              !endDate ||
-              !projectName.trim() ||
-              crossCheck.unmappedCount > 0 ||
-              (crossCheck.zeroRateCount > 0 && !ackZeroRates)
+              (!savedShowId && (
+                !employerId ||
+                !rateSheetId ||
+                !startDate ||
+                !endDate ||
+                !projectName.trim() ||
+                crossCheck.unmappedCount > 0 ||
+                (crossCheck.zeroRateCount > 0 && !ackZeroRates)
+              ))
             }
             className={`rounded px-4 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-40 ${
               testMode ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'
@@ -1465,24 +1663,59 @@ export default function NewJobCallSheetPage() {
           >
             {saving
               ? 'Saving...'
-              : !employerId
-                ? 'Select Employer Above'
-                : !rateSheetId
-                  ? 'Select Rate Sheet Above'
-                  : !startDate || !endDate
-                    ? 'Enter Job Dates Above'
-                    : !projectName.trim()
-                      ? 'Enter Show Name Above'
-                      : crossCheck.unmappedCount > 0
-                        ? `Fix ${crossCheck.unmappedCount} Unmapped Role(s) First`
-                        : crossCheck.zeroRateCount > 0 && !ackZeroRates
-                          ? `Verify ${crossCheck.zeroRateCount} $0.00 Rate Row(s) Below`
-                          : needsReview
-                            ? 'Locked: Confirm Above First'
-                            : testMode
-                              ? `Create Test Show (${testPrefix}) & Open Dispatch`
-                              : 'Create Show & Open Dispatch'}
+              : savedShowId
+                ? 'Open in Dispatch \u2192'
+                : !employerId
+                  ? 'Select Employer Above'
+                  : !rateSheetId
+                    ? 'Select Rate Sheet Above'
+                    : !startDate || !endDate
+                      ? 'Enter Job Dates Above'
+                      : !projectName.trim()
+                        ? 'Enter Show Name Above'
+                        : crossCheck.unmappedCount > 0
+                          ? `Fix ${crossCheck.unmappedCount} Unmapped Role(s) First`
+                          : crossCheck.zeroRateCount > 0 && !ackZeroRates
+                            ? `Verify ${crossCheck.zeroRateCount} $0.00 Rate Row(s) Below`
+                            : needsReview
+                              ? 'Locked: Confirm Above First'
+                              : testMode
+                                ? `Create Test Show (${testPrefix}) & Open Dispatch`
+                                : 'Create Show & Open Dispatch'}
           </button>
+
+          <button
+            type="button"
+            onClick={handleSaveAndJumpFastBuilder}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-emerald-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-emerald-500/20 hover:bg-emerald-400 disabled:opacity-50 transition"
+            title="Validate mandatory job fields, save the show record to Supabase, and focus Fast Call Builder"
+          >
+            <Zap className="h-4 w-4 fill-slate-950 text-slate-950" />
+            <span>⚡ Save &amp; Fast Call Builder</span>
+          </button>
+
+          <a
+            href="#fast-call-builder"
+            onClick={(e) => {
+              e.preventDefault()
+              jumpToFastCallBuilder()
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-950/40 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-900/60 hover:text-white transition"
+            title="Expand Fast Call Builder and jump directly to shorthand entry"
+          >
+            <span>&darr; Jump to Fast Call Builder</span>
+          </a>
+
+          {savedShowId && (
+            <Link
+              href={`/dispatch/${savedShowId}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400 bg-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 shadow transition"
+            >
+              <span>Go to Dispatch &rarr;</span>
+            </Link>
+          )}
+
           <button type="button" onClick={clearDraft} className="rounded border border-rose-500/50 bg-rose-950/60 px-3 py-2 font-semibold text-rose-200 hover:bg-rose-900/70">Discard / Clear</button>
         </div>
 
@@ -1614,20 +1847,33 @@ export default function NewJobCallSheetPage() {
           </div>
 
           {showFastBuilder && (
-            <QuickCallBuilder
-              isInline
-              contractId={rateSheetId}
-              defaultDate={startDate}
-              defaultCallEndTime={defaultEnd}
-              skills={skills}
-              positions={positions}
-              levelRates={levelRates}
-              overrides={overrides}
-              onAddCalls={(newCalls) => {
-                setCalls((prev) => [...prev, ...newCalls])
-              }}
-              onClose={() => setShowFastBuilder(false)}
-            />
+            <div id="fast-call-builder">
+              <QuickCallBuilder
+                id="fast-call-builder"
+                isInline
+                showId={savedShowId || undefined}
+                contractId={rateSheetId}
+                defaultDate={startDate}
+                defaultCallEndTime={defaultEnd}
+                skills={skills}
+                positions={positions}
+                levelRates={levelRates}
+                overrides={overrides}
+                onAddCalls={
+                  !savedShowId
+                    ? (newCalls) => {
+                        setCalls((prev) => [...prev, ...newCalls])
+                      }
+                    : undefined
+                }
+                onCreated={() => {
+                  if (savedShowId) {
+                    router.push(`/dispatch/${savedShowId}`)
+                  }
+                }}
+                onClose={() => setShowFastBuilder(false)}
+              />
+            </div>
           )}
           {calls.map((c, idx) => {
             const rowSilo = String(c.silo || 'Main Call').trim() || 'Main Call'

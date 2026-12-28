@@ -168,5 +168,15 @@ describe('quickCallLineParser', () => {
       const res = appendOrIncrementRole('8 riggers, 24 hands', 'Truck Loader', mockPositions)
       expect(res).toBe('8 riggers, 24 hands, 1 Truck Loader')
     })
+
+    it('parses multi-role batch shorthand suitable for Fast Call Builder', () => {
+      const parsed = parseQuickCallLine('8 riggers, 24 hands, 8 loaders, 2 A1', mockPositions, {
+        levelRates: mockLevelRates,
+      })
+      expect(parsed.matched).toHaveLength(4)
+      expect(parsed.unmatched).toHaveLength(0)
+      const totalHeadcount = parsed.matched.reduce((sum, item) => sum + item.headcount, 0)
+      expect(totalHeadcount).toBe(42)
+    })
   })
 })

@@ -52,6 +52,7 @@ export interface CallBuilderRow {
 }
 
 export interface QuickCallBuilderProps {
+  id?: string
   showId?: string
   contractId?: string | number | null
   defaultDate?: string | null
@@ -75,6 +76,7 @@ function getTodayLocalDate(): string {
 }
 
 export function QuickCallBuilder({
+  id = 'fast-call-builder',
   showId,
   contractId,
   defaultDate,
@@ -108,6 +110,12 @@ export function QuickCallBuilder({
       setCallDate((prev) => prev || getTodayLocalDate())
     }
   }, [defaultDate])
+
+  useEffect(() => {
+    if (effectiveDefaultEnd) {
+      setEndTime((prev) => (prev === '23:59' || !prev ? effectiveDefaultEnd : prev))
+    }
+  }, [effectiveDefaultEnd])
 
   const shorthandInputRef = useRef<HTMLInputElement>(null)
 
@@ -351,6 +359,7 @@ export function QuickCallBuilder({
 
   return (
     <div
+      id={id || 'fast-call-builder'}
       className={`space-y-3 rounded-xl border border-emerald-500/50 bg-[#0F172A] p-4 text-xs text-white shadow-xl ${
         isInline ? 'mt-3' : ''
       }`}
@@ -458,6 +467,7 @@ export function QuickCallBuilder({
             </span>
             <input
               ref={shorthandInputRef}
+              id="quick-call-shorthand-input"
               type="text"
               placeholder="e.g., 8 riggers, 24 hands, 8 loaders or 4 x Audio A1, 2 V1"
               value={shorthandText}

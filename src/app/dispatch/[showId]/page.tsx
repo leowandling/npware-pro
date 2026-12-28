@@ -6,18 +6,31 @@ import { useParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import {
   AlertTriangle,
+  ArrowRight,
   BellRing,
   BookOpenCheck,
+  Building2,
+  Calendar,
+  Check,
   CheckCircle2,
   Clock,
   Copy,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   History,
+  Info,
+  Mail,
   MapPin,
+  MessageSquare,
   Pencil,
+  Phone,
+  Search,
   Send,
   Sparkles,
+  Trash2,
+  Users,
+  X,
 } from 'lucide-react'
 import {
   getShowPdfHref,
@@ -32,13 +45,17 @@ import { useUserPermissions } from '@/lib/useUserRole'
 import { resolveCallLinePay, type RateEngineOverrideRef } from '@/lib/rateSheetRules'
 import {
   syncConfirmedAssignmentsToSteward,
+  updateStewardEntriesForPositionChange,
   isConfirmedStatus,
+  isUnconfirmedAssigned,
+  INACTIVE_ASSIGNMENT_STATUSES,
 } from '@/lib/dispatchConfirmStewardSync'
 import { QuickCallBuilder } from '@/components/QuickCallBuilder'
 import { CallAssignDrawer } from '@/components/CallAssignDrawer'
 import { DispatchNotifyLogDrawer } from '@/components/DispatchNotifyLogDrawer'
 import { DispatchCallTimeModal, type CallTimeEditTarget } from '@/components/DispatchCallTimeModal'
 import { DispatchAdvanceCloneModal } from '@/components/DispatchAdvanceCloneModal'
+import { DispatchPhoneAndSignInModal } from '@/components/DispatchPhoneAndSignInView'
 import { ShowPipelineBar } from '@/components/ShowPipelineBar'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
 import { VenueMapCard, type VenueMapRecord } from '@/components/VenueMapField'
@@ -94,6 +111,7 @@ interface ShowRecord {
   contract_id?: string | number | null
   pdf_storage_path?: string | null
   pdf_file_name?: string | null
+  hts?: boolean | string | null
   [key: string]: unknown
 }
 
@@ -107,6 +125,7 @@ interface PositionRecord {
   position_title: string
   level_number?: number | null
   skill_id?: number | null
+  is_active?: boolean | null
 }
 
 interface LevelRateRecord {
@@ -127,6 +146,7 @@ interface DispatchRateSheetMeta {
 }
 
 interface OrgSettingsRecord {
+  org_name?: string | null
   default_call_end_time?: string | null
   member_label?: string | null
   enable_all_hands_toggle?: boolean | null
@@ -245,11 +265,51 @@ function ShowDispatchInner() {
   const [afSelectedKeys, setAfSelectedKeys] = useState<Set<string>>(new Set())
   const [afStatusMode, setAfStatusMode] = useState<'offered' | 'confirmed'>('offered')
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [changingPosRowKey, setChangingPosRowKey] = useState<string | null>(null)
   const [errBanner, setErrBanner] = useState<string | null>(null)
 
   const [timeEditTarget, setTimeEditTarget] = useState<CallTimeEditTarget | null>(null)
+  const [mainTab, setMainTab] = useState<'calls' | 'messages' | 'details'>('calls')
+  const [msgDateFilter, setMsgDateFilter] = useState('')
+  const [msgSortBy, setMsgSortBy] = useState<'seniority' | 'lastName' | 'status'>('seniority')
+  const [msgSearch, setMsgSearch] = useState('')
+  const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(new Set())
+  const [actionShelfCollapsed, setActionShelfCollapsed] = useState(false)
+
+  // Dispatch Call Timers & Top-Right Controls
+  const [globalTimerSeconds, setGlobalTimerSeconds] = useState(0)
+  const [jobTimerSeconds, setJobTimerSeconds] = useState(0)
+  const [autofillMetric, setAutofillMetric] = useState<'seniority' | 'low_hours' | 'participation' | 'continuity'>('seniority')
+  const [autofillEnabled, setAutofillEnabled] = useState(true)
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setGlobalTimerSeconds((s) => s + 1)
+      setJobTimerSeconds((s) => s + 1)
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const formatTimer = useCallback((totalSeconds: number) => {
+    const h = Math.floor(totalSeconds / 3600)
+    const m = Math.floor((totalSeconds % 3600) / 60)
+    const s = totalSeconds % 60
+    return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':')
+  }, [])
+
+  const [batchNotifyModalOpen, setBatchNotifyModalOpen] = useState(false)
+  const [batchNotifyTargetAsg, setBatchNotifyTargetAsg] = useState<CallAssignmentRecord | null>(null)
+  const [batchNotifyAudience, setBatchNotifyAudience] = useState<'unconfirmed' | 'all' | 'custom' | 'single'>('unconfirmed')
+  const [batchNotifySelectedEmpIds, setBatchNotifySelectedEmpIds] = useState<Set<string>>(new Set())
+  const [batchNotifyChannel, setBatchNotifyChannel] = useState<'auto' | 'push' | 'sms' | 'email'>('auto')
+  const [batchNotifyType, setBatchNotifyType] = useState<'work_call' | 'time_change' | 'general'>('work_call')
+  const [batchNotifySubject, setBatchNotifySubject] = useState('')
+  const [batchNotifyMessage, setBatchNotifyMessage] = useState('')
+  const [batchNotifySending, setBatchNotifySending] = useState(false)
+
   const [notifyChannel, setNotifyChannel] = useState<'auto' | 'push' | 'sms' | 'email'>('auto')
   const [notifyLogOpen, setNotifyLogOpen] = useState(false)
+  const [phoneSheetOpen, setPhoneSheetOpen] = useState(false)
   const [advCloneOpen, setAdvCloneOpen] = useState(false)
   const [advCloneDefaultDay, setAdvCloneDefaultDay] = useState('')
   const [showVenueMap, setShowVenueMap] = useState(false)
@@ -302,7 +362,7 @@ function ShowDispatchInner() {
       supabase
         .from('shows')
         .select(
-          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))'
+          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))'
         )
         .eq('id', showId)
         .single(),
@@ -318,17 +378,17 @@ function ShowDispatchInner() {
         const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
         return (data || []) as SkillRecord[]
       }),
-      getSessionCached<PositionRecord[]>('np_dispatch_positions_v2', async () => {
+      getSessionCached<PositionRecord[]>('np_dispatch_positions_v3', async () => {
         const { data } = await supabase
           .from('positions')
-          .select('id, position_title, level_number, skill_id')
+          .select('id, position_title, level_number, skill_id, is_active')
           .order('position_title')
         return (data || []) as PositionRecord[]
       }),
       getSessionCached<OrgSettingsRecord | null>('np_dispatch_org_v1', async () => {
         const { data } = await supabase
           .from('org_settings')
-          .select('default_call_end_time, member_label, enable_all_hands_toggle')
+          .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name')
           .limit(1)
           .maybeSingle()
         return (data || null) as OrgSettingsRecord | null
@@ -654,6 +714,10 @@ function ShowDispatchInner() {
 
   const skillMap = useMemo(() => new Map(skills.map((s) => [Number(s.id), s.skill_name])), [skills])
   const posMap = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions])
+  const activePositions = useMemo(
+    () => positions.filter((p) => p.is_active !== false),
+    [positions]
+  )
   const crewMap = useMemo(() => new Map(crew.map((c) => [String(c.id), c])), [crew])
   const callMap = useMemo(() => new Map(calls.map((c) => [String(c.id), c])), [calls])
 
@@ -741,22 +805,79 @@ function ShowDispatchInner() {
   )
 
   const totalAssignedCount = useMemo(
-    () => assignments.filter((a) => Boolean(a.employee_id) && isActiveAssignmentStatus(a.status)).length,
+    () =>
+      assignments.filter(
+        (a) =>
+          Boolean(a.employee_id) &&
+          !INACTIVE_ASSIGNMENT_STATUSES.has(String(a.status || '').trim().toUpperCase())
+      ).length,
     [assignments]
   )
 
+  const derivedStewardName = useMemo(() => {
+    if (show?.owner_steward_id) {
+      const w = crewMap.get(String(show.owner_steward_id))
+      if (w) return `${w.last_name}, ${w.first_name}`
+    }
+    const stewardCall = calls.find((c) => {
+      const pos = posMap.get(Number(c.position_id))?.position_title || ''
+      const sk = skillMap.get(Number(c.required_skill_id)) || ''
+      return /steward/i.test(pos) || /steward/i.test(sk)
+    })
+    if (stewardCall) {
+      const asg = assignments.find(
+        (a) => String(a.call_id) === String(stewardCall.id) && a.employee_id
+      )
+      if (asg) {
+        const w = crewMap.get(String(asg.employee_id))
+        if (w) return `${w.last_name}, ${w.first_name}`
+      }
+    }
+    return null
+  }, [show?.owner_steward_id, calls, assignments, crewMap, posMap, skillMap])
+
+  const hasHts = useMemo(() => {
+    if (!show) return false
+    const s = show as Record<string, unknown>
+    if (s.hts === true || s.hts === 'Yes' || s.has_hts === true || s.is_hts === true) return true
+    const notesStr = `${s.dispatch_notes || ''} ${s.notes || ''}`
+    return /hts\s*[:=]?\s*yes/i.test(notesStr)
+  }, [show])
+
+  const handleUpdateAssignmentNotes = useCallback(
+    async (assignmentId: string | number, notes: string) => {
+      setAssignments((prev) =>
+        prev.map((x) => (String(x.id) === String(assignmentId) ? { ...x, notes } : x))
+      )
+      setAllAssignments((prev) =>
+        prev.map((x) => (String(x.id) === String(assignmentId) ? { ...x, notes } : x))
+      )
+      const { error } = await supabase
+        .from('call_assignments')
+        .update({ notes })
+        .eq('id', assignmentId)
+      if (error) {
+        setErrBanner(`Note update error: ${error.message}`)
+        pushActionLog('Note Update Failed', error.message, 'error')
+      } else {
+        pushActionLog('Note Updated', 'Saved assignment note', 'info')
+      }
+    },
+    []
+  )
+
   const unconfirmedAssignedCount = useMemo(() => {
-    return assignments.filter((a) => {
-      if (!a.employee_id) return false
-      const st = String(a.status || '').toLowerCase()
-      return st !== 'confirmed' && st !== 'accepted' && (st === 'offered' || isActiveAssignmentStatus(a.status))
-    }).length
+    return assignments.filter((a) => isUnconfirmedAssigned(a)).length
   }, [assignments])
 
-  async function setAsgStatus(a: CallAssignmentRecord, next: 'confirmed' | 'passed' | 'day_off' | 'offered') {
+  async function setAsgStatus(
+    a: CallAssignmentRecord,
+    next: 'confirmed' | 'passed' | 'declined' | 'day_off' | 'offered'
+  ) {
     setErrBanner(null)
     const nowIso = new Date().toISOString()
-    const responseCode = next === 'confirmed' ? 1 : next === 'passed' ? 2 : next === 'day_off' ? 3 : null
+    const responseCode =
+      next === 'confirmed' ? 1 : next === 'passed' ? 2 : next === 'day_off' || next === 'declined' ? 3 : null
     const patch: Record<string, unknown> = {
       status: next,
       response_code: responseCode,
@@ -764,8 +885,8 @@ function ShowDispatchInner() {
       needs_reconfirmation: false,
       reconfirmation_sent_at: null,
     }
-    setAssignments((prev) => prev.map((x) => (x.id === a.id ? { ...x, ...patch } : x)))
-    setAllAssignments((prev) => prev.map((x) => (x.id === a.id ? { ...x, ...patch } : x)))
+    setAssignments((prev) => prev.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x)))
+    setAllAssignments((prev) => prev.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x)))
     const { error } = await supabase.from('call_assignments').update(patch).eq('id', a.id)
     if (error) {
       setErrBanner(`Status update error: ${error.message}`)
@@ -777,7 +898,7 @@ function ShowDispatchInner() {
     pushActionLog('Status Updated', `${w ? `${w.last_name}, ${w.first_name}` : 'Crew'} -> ${next.toUpperCase()}`, 'success')
 
     if (next === 'confirmed') {
-      const updatedAssignments = assignments.map((x) => (x.id === a.id ? { ...x, ...patch } : x))
+      const updatedAssignments = assignments.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x))
       const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
@@ -794,7 +915,7 @@ function ShowDispatchInner() {
         setErrBanner(`Steward grid sync warning: ${syncRes.error}`)
       } else {
         const techName = w ? `${w.last_name}, ${w.first_name}` : 'Tech'
-        appToast(`Confirmed ${techName} & synced to Steward Grid`)
+        appToast(`Confirmed ${techName} & synced to Steward Grid. ${syncRes.summary}`)
       }
     }
   }
@@ -804,14 +925,11 @@ function ShowDispatchInner() {
     setBusyAction('confirm-all')
     try {
       const nowIso = new Date().toISOString()
-      const unconfirmed = assignments.filter((a) => {
-        if (!a.employee_id) return false
-        const st = String(a.status || '').toLowerCase()
-        return st !== 'confirmed' && st !== 'accepted' && (st === 'offered' || isActiveAssignmentStatus(a.status))
-      })
+      const unconfirmed = assignments.filter((a) => isUnconfirmedAssigned(a))
 
       if (unconfirmed.length > 0) {
         const unconfirmedIds = unconfirmed.map((a) => a.id)
+        const unconfirmedIdSet = new Set(unconfirmedIds.map((id) => String(id)))
         const patch = {
           status: 'confirmed',
           response_code: 1,
@@ -832,15 +950,16 @@ function ShowDispatchInner() {
         }
 
         setAssignments((prev) =>
-          prev.map((x) => (unconfirmedIds.includes(x.id) ? { ...x, ...patch } : x))
+          prev.map((x) => (unconfirmedIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
         )
         setAllAssignments((prev) =>
-          prev.map((x) => (unconfirmedIds.includes(x.id) ? { ...x, ...patch } : x))
+          prev.map((x) => (unconfirmedIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
         )
       }
 
+      const unconfirmedIdSet = new Set(unconfirmed.map((a) => String(a.id)))
       const allConfirmed = assignments.map((x) =>
-        unconfirmed.some((u) => u.id === x.id) ? { ...x, status: 'confirmed' } : x
+        unconfirmedIdSet.has(String(x.id)) ? { ...x, status: 'confirmed' } : x
       )
 
       const syncRes = await syncConfirmedAssignmentsToSteward({
@@ -864,9 +983,9 @@ function ShowDispatchInner() {
 
       let summaryMsg = ''
       if (unconfirmed.length > 0) {
-        summaryMsg = `Confirmed ${unconfirmed.length} assigned crew member(s). ${syncRes.summary}`
+        summaryMsg = `Confirmed ${unconfirmed.length} assigned crew member${unconfirmed.length === 1 ? '' : 's'}. ${syncRes.summary}`
       } else {
-        summaryMsg = `All ${totalConfirmedNow} assigned crew members are already confirmed. ${syncRes.summary}`
+        summaryMsg = `All ${totalConfirmedNow} assigned crew member${totalConfirmedNow === 1 ? '' : 's'} are already confirmed. ${syncRes.summary}`
       }
 
       pushActionLog('Confirmed All Assigned', summaryMsg, 'success')
@@ -879,7 +998,7 @@ function ShowDispatchInner() {
 
   async function handleConfirmRow(c: DisplayDispatchRow) {
     const cAsg = isConsolidatedGroup(c) ? c._activeAssignments : c._slotAsg
-    const unconfirmed = cAsg.filter((a) => !isConfirmedStatus(a.status))
+    const unconfirmed = cAsg.filter((a) => isUnconfirmedAssigned(a))
     if (!unconfirmed.length) {
       appToast('All crew assigned to this call are already confirmed.')
       return
@@ -889,6 +1008,7 @@ function ShowDispatchInner() {
     try {
       const nowIso = new Date().toISOString()
       const ids = unconfirmed.map((a) => a.id)
+      const idSet = new Set(ids.map((id) => String(id)))
       const patch = {
         status: 'confirmed',
         response_code: 1,
@@ -905,19 +1025,20 @@ function ShowDispatchInner() {
       }
 
       setAssignments((prev) =>
-        prev.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x))
+        prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
       )
       setAllAssignments((prev) =>
-        prev.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x))
+        prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
       )
 
+      const updatedAssignments = assignments.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
       const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
         showStartDate: show?.start_date,
         rateSheetId: cid,
         calls,
-        assignments: assignments.map((x) => (ids.includes(x.id) ? { ...x, ...patch } : x)),
+        assignments: updatedAssignments,
         positions: posMap,
         overrides: posOverrides,
         levelRates,
@@ -957,19 +1078,674 @@ function ShowDispatchInner() {
     const w = crewMap.get(String(a.employee_id))
     const label = w ? `${w.last_name}, ${w.first_name}` : 'this crew member'
     const isConf = ['CONFIRMED', 'ACCEPTED'].includes(String(a.status || '').toUpperCase())
-    if (isConf && !(await appConfirm(`Clear confirmed assignment for ${label}?`, 'Clear Assignment', 'Clear'))) return
+    if (isConf && !(await appConfirm(`Clear confirmed assignment for ${label} and set back to Pending / Offered?`, 'Clear Assignment', 'Move to Pending'))) return
+    await setAsgStatus(a, 'offered')
+    pushActionLog('Cleared to Pending', `Set ${label} to Pending / Offered on ${resolvePositionLabel(callMap.get(String(a.call_id)))}`, 'warning')
+  }
+
+  async function removeAssignmentCompletely(a: CallAssignmentRecord) {
+    const w = crewMap.get(String(a.employee_id))
+    const label = w ? `${w.last_name}, ${w.first_name}` : 'this crew member'
+    if (!(await appConfirm(`Permanently delete assignment record for ${label}?`, 'Remove Completely', 'Delete Assignment'))) return
     setErrBanner(null)
     const aid = a.id
     setAssignments((prev) => prev.filter((x) => x.id !== aid))
     setAllAssignments((prev) => prev.filter((x) => x.id !== aid))
     const { error } = await supabase.from('call_assignments').delete().eq('id', aid)
     if (error) {
-      setErrBanner(`Clear assign error: ${error.message}`)
-      pushActionLog('Clear Assign Failed', error.message, 'error')
+      setErrBanner(`Remove assignment error: ${error.message}`)
+      pushActionLog('Remove Failed', error.message, 'error')
       await load()
       return
     }
-    pushActionLog('Cleared Assignment', `Removed ${label} from ${resolvePositionLabel(callMap.get(String(a.call_id)))}`, 'warning')
+    pushActionLog('Removed Assignment', `Deleted assignment record for ${label} from ${resolvePositionLabel(callMap.get(String(a.call_id)))}`, 'warning')
+  }
+
+  const handleCallPositionChange = useCallback(
+    async (row: DisplayDispatchRow, nextPosId: number) => {
+      const newPos = posMap.get(nextPosId) || positions.find((p) => Number(p.id) === nextPosId)
+      if (!newPos) return
+
+      const targetIds =
+        row._groupedCallIds && row._groupedCallIds.length > 0
+          ? row._groupedCallIds
+          : [String(row.id)]
+
+      setChangingPosRowKey(row._rowKey)
+      setErrBanner(null)
+
+      try {
+        const ovr = posOverrides.find((o) => Number(o.position_id) === nextPosId)
+
+        const resolvedPay = resolveCallLinePay({
+          position: newPos,
+          override: ovr || null,
+          levelRates,
+          rateSheetId: cid || null,
+          manualLevelOverride: null,
+        })
+
+        const nextLvl = resolvedPay.levelNumber || newPos.level_number || 1
+        const nextRate = resolvedPay.basePayRate > 0 ? resolvedPay.basePayRate : null
+        const nextShowCallRate = resolvedPay.showCallRate || 0
+        const nextPosTitle = newPos.position_title
+        const nextSkillId =
+          newPos.skill_id ??
+          skills.find((s) => s.skill_name.trim().toLowerCase() === nextPosTitle.trim().toLowerCase())
+            ?.id ??
+          null
+
+        // 1. Update local state immediately
+        setCalls((prev) =>
+          prev.map((c) =>
+            targetIds.includes(String(c.id))
+              ? {
+                  ...c,
+                  position_id: nextPosId,
+                  archived_position_title: nextPosTitle,
+                  resolved_level: nextLvl,
+                  base_pay_rate: nextRate,
+                  ...(nextSkillId != null ? { required_skill_id: Number(nextSkillId) } : {}),
+                }
+              : c
+          )
+        )
+
+        // 2. Persist to labor_calls in Supabase
+        const callPatch: {
+          position_id: number
+          archived_position_title: string
+          resolved_level: number
+          base_pay_rate: number | null
+          required_skill_id?: number | null
+        } = {
+          position_id: nextPosId,
+          archived_position_title: nextPosTitle,
+          resolved_level: nextLvl,
+          base_pay_rate: nextRate,
+        }
+        if (nextSkillId != null) {
+          callPatch.required_skill_id = Number(nextSkillId)
+        }
+
+        const { error: callErr } = await supabase
+          .from('labor_calls')
+          .update(callPatch)
+          .in('id', targetIds)
+
+        if (callErr) {
+          setErrBanner(`Position update error: ${callErr.message}`)
+          pushActionLog('Position Update Failed', callErr.message, 'error')
+          void load()
+          return
+        }
+
+        // 3. Update any matching steward_time_entries rows (without overwriting entered hours)
+        const stewardRes = await updateStewardEntriesForPositionChange({
+          supabase,
+          showId,
+          callIds: targetIds,
+          calls,
+          assignments,
+          newPositionId: nextPosId,
+          newPositionTitle: nextPosTitle,
+          newLevelNumber: nextLvl,
+          newBaseRate: nextRate || 0,
+          newShowCallRate: nextShowCallRate,
+        })
+
+        if (!stewardRes.success) {
+          setErrBanner(`Steward sync warning: ${stewardRes.error}`)
+          pushActionLog(
+            'Steward Sync Warning',
+            stewardRes.error || 'Failed to update steward time entries',
+            'warning'
+          )
+        }
+
+        // 4. Log position change to the Action Log
+        const rateDisplay = nextRate != null ? `$${nextRate.toFixed(2)}/hr` : '$0.00/hr'
+        const stewardMsg =
+          stewardRes.updatedCount > 0
+            ? ` (${stewardRes.updatedCount} steward time entr${stewardRes.updatedCount === 1 ? 'y' : 'ies'} updated)`
+            : ''
+        pushActionLog(
+          'Position Changed',
+          `${targetIds.length > 1 ? `${targetIds.length} calls` : 'Call'} position updated to ${nextPosTitle} [Level ${nextLvl}, ${rateDisplay}]${stewardMsg}`,
+          'success'
+        )
+      } finally {
+        setChangingPosRowKey(null)
+      }
+    },
+    [
+      posMap,
+      positions,
+      posOverrides,
+      levelRates,
+      cid,
+      skills,
+      showId,
+      calls,
+      assignments,
+      pushActionLog,
+      load,
+    ]
+  )
+
+  interface MessageSheetItem {
+    assignment: CallAssignmentRecord
+    call: LaborCallRecord | null
+    worker: CrewMemberRecord | null
+    dateKey: string
+    startTime: string
+    endTime: string
+    positionLabel: string
+    lastName: string
+    firstName: string
+    fullName: string
+    senNumber: number | null
+    isConfirmed: boolean
+    status: string
+    phone: string
+    email: string
+    channelKind: 'WEB_PUSH' | 'EMAIL' | 'PHONE_SMS' | 'NONE'
+    channelLabel: string
+    channelBadgeClass: string
+  }
+
+  const allMessageItems = useMemo((): MessageSheetItem[] => {
+    return assignments
+      .filter((a) => Boolean(a.employee_id))
+      .map((a) => {
+        const call = callMap.get(String(a.call_id)) || null
+        const worker = crewMap.get(String(a.employee_id)) || null
+        const dateKey = call?.call_start
+          ? toLocalDateKey(call.call_start)
+          : show?.start_date
+            ? toLocalDateKey(show.start_date)
+            : 'UNSCHEDULED'
+        const startTime = call ? formatTimeDisplay(call.call_start, '08:00') : '08:00'
+        const endTime = call
+          ? formatTimeDisplay(call.call_end, defaultCallEndTime)
+          : defaultCallEndTime
+        const positionLabel = resolvePositionLabel(call)
+        const lastName = worker?.last_name || ''
+        const firstName = worker?.first_name || ''
+        const fullName =
+          worker?.full_name || (lastName ? `${lastName}, ${firstName}`.trim() : 'Unassigned Tech')
+        const senNumber = worker?.sen_number ?? null
+        const isConfirmed = isConfirmedStatus(a.status)
+        const status = String(a.status || 'offered').toLowerCase()
+        const phone = worker?.phone || ''
+        const email = worker?.email || ''
+        const chInfo = worker ? resolvePreferredContactChannel(worker) : null
+        const channelKind: 'WEB_PUSH' | 'EMAIL' | 'PHONE_SMS' | 'NONE' = chInfo ? chInfo.kind : 'PHONE_SMS'
+        const channelLabel = chInfo ? chInfo.label : 'Phone / SMS'
+        const channelBadgeClass =
+          channelKind === 'WEB_PUSH'
+            ? 'border-cyan-500/40 bg-cyan-950/70 text-cyan-200'
+            : channelKind === 'EMAIL'
+              ? 'border-indigo-400/40 bg-indigo-950/70 text-indigo-200'
+              : channelKind === 'NONE'
+                ? 'border-slate-600 bg-slate-800 text-slate-400'
+                : 'border-teal-500/40 bg-teal-950/70 text-teal-200'
+
+        return {
+          assignment: a,
+          call,
+          worker,
+          dateKey,
+          startTime,
+          endTime,
+          positionLabel,
+          lastName,
+          firstName,
+          fullName,
+          senNumber,
+          isConfirmed,
+          status,
+          phone,
+          email,
+          channelKind,
+          channelLabel,
+          channelBadgeClass,
+        }
+      })
+  }, [assignments, callMap, crewMap, show?.start_date, defaultCallEndTime, resolvePositionLabel])
+
+  const activeQueueItems = useMemo((): MessageSheetItem[] => {
+    return allMessageItems.filter((item) => {
+      const a = item.assignment
+      // If flagged for time-change reconfirmation, ALWAYS in active shelf
+      if (isAssignmentNeedingReconfirmation(a)) return true
+      // If confirmed, passed, declined, day_off, or inactive => exclude from active shelf
+      if (item.isConfirmed) return false
+      const raw = item.status.toLowerCase()
+      if (raw === 'passed' || raw === 'declined' || raw === 'day_off') return false
+      if (INACTIVE_ASSIGNMENT_STATUSES.has(raw.toUpperCase())) return false
+      // Eligible active queue statuses: offered, assigned, pending, blank
+      return true
+    })
+  }, [allMessageItems])
+
+  const filteredMessageItems = useMemo(() => {
+    let list = [...activeQueueItems]
+
+    if (msgDateFilter) {
+      list = list.filter((item) => item.dateKey === msgDateFilter)
+    }
+
+    const q = msgSearch.trim().toLowerCase()
+    if (q) {
+      list = list.filter((item) => {
+        return (
+          item.lastName.toLowerCase().includes(q) ||
+          item.firstName.toLowerCase().includes(q) ||
+          item.fullName.toLowerCase().includes(q) ||
+          item.email.toLowerCase().includes(q) ||
+          item.phone.toLowerCase().includes(q) ||
+          item.positionLabel.toLowerCase().includes(q) ||
+          (item.senNumber !== null && String(item.senNumber).includes(q))
+        )
+      })
+    }
+
+    if (msgSortBy === 'seniority') {
+      list.sort((a, b) => {
+        const senA = a.senNumber != null ? Number(a.senNumber) : 999999
+        const senB = b.senNumber != null ? Number(b.senNumber) : 999999
+        if (senA !== senB) return senA - senB
+        return a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName)
+      })
+    } else if (msgSortBy === 'status') {
+      list.sort((a, b) => {
+        const getRank = (item: MessageSheetItem) => {
+          if (isAssignmentNeedingReconfirmation(item.assignment)) return 0
+          if (item.status === 'offered') return 1
+          if (item.status === 'assigned') return 2
+          return 3
+        }
+        const diff = getRank(a) - getRank(b)
+        if (diff !== 0) return diff
+        return a.lastName.localeCompare(b.lastName)
+      })
+    } else {
+      list.sort((a, b) => {
+        const cmp = a.lastName.localeCompare(b.lastName)
+        if (cmp !== 0) return cmp
+        return a.firstName.localeCompare(b.firstName)
+      })
+    }
+
+    return list
+  }, [activeQueueItems, msgDateFilter, msgSearch, msgSortBy])
+
+  const messageDays = useMemo(() => {
+    const daySet = new Set<string>()
+    filteredMessageItems.forEach((item) => daySet.add(item.dateKey))
+    return Array.from(daySet).sort()
+  }, [filteredMessageItems])
+
+  function formatMessageCellDate(d: string): string {
+    if (!d || d === 'UNSCHEDULED') return 'TBA'
+    const parts = d.slice(0, 10).split('-')
+    if (parts.length === 3) {
+      const [y, m, day] = parts
+      return `${m}-${day}-${y.slice(2)}`
+    }
+    return d
+  }
+
+  function formatMessageDayHeader(d: string): string {
+    if (!d || d === 'UNSCHEDULED') return 'Unscheduled Calls'
+    try {
+      const dt = new Date(`${d}T12:00:00`)
+      return dt.toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    } catch {
+      return d
+    }
+  }
+
+  async function handleToggleDayConfirm(dayItems: MessageSheetItem[]) {
+    const eligible = dayItems.filter(
+      (item) => !['cancelled', 'withdrawn', 'dismissed'].includes(item.status)
+    )
+    if (!eligible.length) return
+
+    const unconfirmed = eligible.filter((item) => !item.isConfirmed)
+    const allAreConfirmed = unconfirmed.length === 0
+
+    setErrBanner(null)
+    setBusyAction('toggle-day-confirm')
+
+    try {
+      if (allAreConfirmed) {
+        const ids = eligible.map((item) => item.assignment.id)
+        const idSet = new Set(ids.map((id) => String(id)))
+        const patch = { status: 'offered', responded_at: null, response_code: null }
+        setAssignments((prev) =>
+          prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+        )
+        setAllAssignments((prev) =>
+          prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+        )
+        const { error } = await supabase.from('call_assignments').update(patch).in('id', ids)
+        if (error) {
+          setErrBanner(`Unconfirm error: ${error.message}`)
+          pushActionLog('Unconfirm Error', error.message, 'error')
+          await load()
+          return
+        }
+        pushActionLog('Status Reset', `Reset ${ids.length} crew assignment(s) to Offered`, 'info')
+        appToast(`Reset ${ids.length} crew assignment(s) to Offered`)
+      } else {
+        const targetIds = unconfirmed.map((item) => item.assignment.id)
+        const targetIdSet = new Set(targetIds.map((id) => String(id)))
+        const nowIso = new Date().toISOString()
+        const patch = {
+          status: 'confirmed',
+          response_code: 1,
+          responded_at: nowIso,
+          needs_reconfirmation: false,
+          reconfirmation_sent_at: null,
+        }
+        setAssignments((prev) =>
+          prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+        )
+        setAllAssignments((prev) =>
+          prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+        )
+        const { error } = await supabase.from('call_assignments').update(patch).in('id', targetIds)
+        if (error) {
+          setErrBanner(`Confirm error: ${error.message}`)
+          pushActionLog('Confirm Error', error.message, 'error')
+          await load()
+          return
+        }
+
+        const updatedAssignments = assignments.map((x) =>
+          targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x
+        )
+        const syncRes = await syncConfirmedAssignmentsToSteward({
+          supabase,
+          showId,
+          showStartDate: show?.start_date,
+          rateSheetId: cid,
+          calls,
+          assignments: updatedAssignments,
+          positions: posMap,
+          overrides: posOverrides,
+          levelRates,
+          targetAssignmentIds: targetIds,
+        })
+
+        const summaryMsg = `Confirmed ${targetIds.length} assigned crew member${
+          targetIds.length === 1 ? '' : 's'
+        }. ${syncRes.summary}`
+        pushActionLog('Confirmed Assigned', summaryMsg, 'success')
+        appToast(summaryMsg)
+      }
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleConfirmQueueItems(itemsToConfirm: MessageSheetItem[]) {
+    if (!itemsToConfirm.length) return
+    setBusyAction('confirm-queue')
+    setErrBanner(null)
+    try {
+      const nowIso = new Date().toISOString()
+      const targetIds = itemsToConfirm.map((item) => item.assignment.id)
+      const targetIdSet = new Set(targetIds.map((id) => String(id)))
+      const patch = {
+        status: 'confirmed',
+        response_code: 1,
+        responded_at: nowIso,
+        needs_reconfirmation: false,
+        reconfirmation_sent_at: null,
+      }
+
+      const { error } = await supabase.from('call_assignments').update(patch).in('id', targetIds)
+      if (error) {
+        setErrBanner(`Confirm error: ${error.message}`)
+        pushActionLog('Confirm Error', error.message, 'error')
+        return
+      }
+
+      const updatedAssignments = assignments.map((x) =>
+        targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x
+      )
+      setAssignments(updatedAssignments)
+      setAllAssignments((prev) =>
+        prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+      )
+
+      const syncRes = await syncConfirmedAssignmentsToSteward({
+        supabase,
+        showId,
+        showStartDate: show?.start_date,
+        rateSheetId: cid,
+        calls,
+        assignments: updatedAssignments,
+        positions: posMap,
+        overrides: posOverrides,
+        levelRates,
+        targetAssignmentIds: targetIds,
+      })
+
+      if (!syncRes.success) {
+        setErrBanner(`Steward grid sync warning: ${syncRes.error}`)
+      }
+
+      const summaryMsg = `Confirmed ${targetIds.length} assigned crew member${
+        targetIds.length === 1 ? '' : 's'
+      } & synced to Steward Grid. ${syncRes.summary}`
+      pushActionLog('Confirmed Queue Assignments', summaryMsg, 'success')
+      appToast(summaryMsg)
+
+      setSelectedQueueIds((prev) => {
+        const next = new Set(prev)
+        targetIds.forEach((id) => next.delete(String(id)))
+        return next
+      })
+      await load()
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleToggleRowConfirm(item: MessageSheetItem) {
+    const nextStatus = item.isConfirmed ? 'offered' : 'confirmed'
+    await setAsgStatus(item.assignment, nextStatus)
+  }
+
+  function openBatchNotify(
+    targetAssignment?: CallAssignmentRecord | null,
+    preselectedEmpIds?: string[]
+  ) {
+    if (targetAssignment) {
+      setBatchNotifyTargetAsg(targetAssignment)
+      setBatchNotifyAudience('single')
+      const w = crewMap.get(String(targetAssignment.employee_id))
+      const c = callMap.get(String(targetAssignment.call_id))
+      const pos = resolvePositionLabel(c)
+      const dateStr = c ? toLocalDateKey(c.call_start) : ''
+      const startT = c ? formatTimeDisplay(c.call_start, '08:00') : '08:00'
+      const endT = c ? formatTimeDisplay(c.call_end, defaultCallEndTime) : defaultCallEndTime
+      setBatchNotifySubject(`Work Call Offer: ${show?.project_name || 'Show'} - ${pos}`)
+      setBatchNotifyMessage(
+        `Hi ${w?.first_name || 'there'}, you have a work call for ${show?.project_name || 'Show'} as ${pos} on ${dateStr} from ${startT} to ${endT} at ${venue?.venue_name || 'the venue'}. Please reply to confirm your call.`
+      )
+    } else if (preselectedEmpIds && preselectedEmpIds.length > 0) {
+      setBatchNotifyTargetAsg(null)
+      setBatchNotifyAudience('custom')
+      setBatchNotifySelectedEmpIds(new Set(preselectedEmpIds))
+      setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
+      setBatchNotifyMessage(
+        `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
+      )
+    } else {
+      setBatchNotifyTargetAsg(null)
+      const unconfCount = activeQueueItems.length
+      setBatchNotifyAudience(unconfCount > 0 ? 'unconfirmed' : 'all')
+      setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
+      setBatchNotifyMessage(
+        `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
+      )
+    }
+    setBatchNotifyChannel('auto')
+    setBatchNotifyType('work_call')
+    if (!preselectedEmpIds || preselectedEmpIds.length === 0) {
+      setBatchNotifySelectedEmpIds(new Set(allMessageItems.map((m) => String(m.assignment.employee_id))))
+    }
+    setBatchNotifyModalOpen(true)
+  }
+
+  const batchNotifyRecipients = useMemo((): MessageSheetItem[] => {
+    if (batchNotifyAudience === 'single' && batchNotifyTargetAsg) {
+      const found = allMessageItems.find(
+        (m) => String(m.assignment.id) === String(batchNotifyTargetAsg.id)
+      )
+      return found ? [found] : []
+    }
+    if (batchNotifyAudience === 'unconfirmed') {
+      return allMessageItems.filter((m) => !m.isConfirmed)
+    }
+    if (batchNotifyAudience === 'custom') {
+      return allMessageItems.filter((m) =>
+        batchNotifySelectedEmpIds.has(String(m.assignment.employee_id))
+      )
+    }
+    return allMessageItems
+  }, [allMessageItems, batchNotifyAudience, batchNotifyTargetAsg, batchNotifySelectedEmpIds])
+
+  async function handleSendBatchNotify(recipientItems: MessageSheetItem[]) {
+    if (!recipientItems.length) return
+    setBatchNotifySending(true)
+    setErrBanner(null)
+    try {
+      const nowIso = new Date().toISOString()
+      const notifRows: Array<{
+        show_id: string
+        call_id: string | number
+        employee_id: string | number
+        channel: 'push' | 'sms' | 'email'
+        notification_type: string
+        recipient_address: string | null
+        message_body: string
+        delivery_status: 'sent'
+      }> = recipientItems.map((item) => {
+        const resolvedChannel =
+          batchNotifyChannel === 'auto'
+            ? mapContactChannelToDbChannel(
+                item.worker ? resolvePreferredContactChannel(item.worker).kind : 'PHONE_SMS'
+              )
+            : batchNotifyChannel
+
+        const recipientAddress =
+          resolvedChannel === 'email'
+            ? item.worker?.email || null
+            : resolvedChannel === 'sms'
+              ? item.worker?.phone || null
+              : item.worker?.auth_user_id || String(item.worker?.id || '')
+
+        return {
+          show_id: showId,
+          call_id: item.assignment.call_id,
+          employee_id: item.assignment.employee_id,
+          channel: resolvedChannel,
+          notification_type: batchNotifyType,
+          recipient_address: recipientAddress,
+          message_body: batchNotifyMessage.trim(),
+          delivery_status: 'sent',
+        }
+      })
+
+      const { data: insertedNotifs, error: notifErr } = await supabase
+        .from('dispatch_notifications')
+        .insert(notifRows)
+        .select(
+          'id, show_id, call_id, employee_id, channel, notification_type, recipient_address, message_body, delivery_status, created_at, sent_by'
+        )
+
+      if (notifErr) {
+        console.warn('dispatch_notifications insert warning:', notifErr.message)
+      }
+
+      try {
+        await supabase.from('notification_logs').insert(
+          notifRows.map((r) => ({
+            ...r,
+            created_at: nowIso,
+          }))
+        )
+      } catch {
+        // Fallback if table not migrated yet
+      }
+
+      try {
+        await supabase.from('security_audit_logs').insert({
+          event_type: 'DISPATCH_BATCH_NOTIFY',
+          target_resource: `show:${showId}`,
+          details: {
+            recipient_count: notifRows.length,
+            channel: batchNotifyChannel,
+            type: batchNotifyType,
+          },
+        })
+      } catch {
+        // Fallback if table not migrated yet
+      }
+
+      if (batchNotifyType === 'time_change') {
+        const asgIds = recipientItems.map((r) => r.assignment.id)
+        await supabase
+          .from('call_assignments')
+          .update({ reconfirmation_sent_at: nowIso })
+          .in('id', asgIds)
+      }
+
+      const channelSummary =
+        batchNotifyChannel === 'auto'
+          ? 'Preferred Channels (Web Push / SMS / Email)'
+          : batchNotifyChannel.toUpperCase()
+
+      const summaryMsg = `Successfully dispatched ${notifRows.length} notification${
+        notifRows.length === 1 ? '' : 's'
+      } via ${channelSummary}.`
+
+      pushActionLog('Dispatched Notifications', summaryMsg, 'success')
+      appToast(summaryMsg)
+
+      if (insertedNotifs?.length) {
+        setNotifications((prev) => [...(insertedNotifs as DispatchNotificationRecord[]), ...prev])
+      } else {
+        setNotifications((prev) => [
+          ...notifRows.map((n, i) => ({
+            id: `local-notif-${Date.now()}-${i}`,
+            ...n,
+            created_at: nowIso,
+          })),
+          ...prev,
+        ])
+      }
+
+      setBatchNotifyModalOpen(false)
+      await load()
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setErrBanner(`Batch notify failed: ${msg}`)
+      pushActionLog('Batch Notify Error', msg, 'error')
+    } finally {
+      setBatchNotifySending(false)
+    }
   }
 
   async function cloneCallsPayload(
@@ -1425,6 +2201,512 @@ function ShowDispatchInner() {
     appToast(`Attached show PDF "${up.fileName}"`)
   }
 
+  function renderActiveActionShelf() {
+    return (
+      <div id="active-action-shelf" className="border-t border-slate-800/80 pt-3 space-y-3">
+        {/* Active Action Shelf Header & Filter Bar */}
+        <div className="rounded-xl border border-slate-800 bg-[#0F172A] p-3 space-y-3 shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Shelf Header */}
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 text-amber-400 animate-pulse" />
+              <span className="font-bold text-xs text-white">Active Notify / Action Shelf</span>
+              {activeQueueItems.length > 0 ? (
+                <span className="rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[10px] font-black text-slate-950">
+                  {activeQueueItems.length} Pending
+                </span>
+              ) : (
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                  0 Pending
+                </span>
+              )}
+            </div>
+
+            {/* Collapse / Expand Toggle */}
+            <button
+              type="button"
+              onClick={() => setActionShelfCollapsed((prev) => !prev)}
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white transition"
+            >
+              {actionShelfCollapsed ? '+ Expand Shelf' : '− Collapse Shelf'}
+            </button>
+          </div>
+
+          {!actionShelfCollapsed && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-2.5">
+                {/* Left Filters matching Call Steward reference layout */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Date Dropdown */}
+                  <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <Calendar className="h-3.5 w-3.5 text-cyan-400" />
+                    <span className="font-semibold text-slate-400">Date:</span>
+                    <select
+                      value={msgDateFilter}
+                      onChange={(e) => setMsgDateFilter(e.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none"
+                    >
+                      <option value="">All Dates ({showDays.length || 1})</option>
+                      {showDays.map((d, i) => (
+                        <option key={d} value={d}>
+                          Day {i + 1} &bull; {d}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {/* Sort By Dropdown */}
+                  <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span className="font-semibold text-slate-400">Sort By:</span>
+                    <select
+                      value={msgSortBy}
+                      onChange={(e) => setMsgSortBy(e.target.value as 'seniority' | 'lastName' | 'status')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-amber-200 focus:border-amber-400 focus:outline-none font-semibold"
+                    >
+                      <option value="seniority">Seniority</option>
+                      <option value="lastName">Last Name</option>
+                      <option value="status">Status</option>
+                    </select>
+                  </label>
+
+                  {/* Search Input with right-side icon */}
+                  <div className="relative min-w-[240px]">
+                    <input
+                      type="text"
+                      value={msgSearch}
+                      onChange={(e) => setMsgSearch(e.target.value)}
+                      placeholder="Filter by name or phone number"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-3 pr-9 py-1 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                    />
+                    {msgSearch ? (
+                      <button
+                        type="button"
+                        onClick={() => setMsgSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        title="Clear search"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <Search className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedQueueIds.size > 0) {
+                        const selectedItems = activeQueueItems.filter((m) =>
+                          selectedQueueIds.has(String(m.assignment.id))
+                        )
+                        const empIds = selectedItems.map((m) => String(m.assignment.employee_id))
+                        openBatchNotify(null, empIds)
+                      } else {
+                        openBatchNotify(null)
+                      }
+                    }}
+                    disabled={activeQueueItems.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-black text-slate-950 shadow-md shadow-cyan-500/25 hover:bg-cyan-400 disabled:opacity-40 transition"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>
+                      {selectedQueueIds.size > 0 ? `Batch Notify Selected (${selectedQueueIds.size})` : 'Batch Notify'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openNotifyLogDrawer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-slate-800 transition"
+                  >
+                    <BellRing className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Notify Log</span>
+                    <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.2 font-mono text-[10px] text-cyan-300 font-bold">
+                      {notifications.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openNotifyLogDrawer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-slate-800 transition"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Action Log</span>
+                    <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-300 font-bold">
+                      {actionLog.length}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Checkboxes & Batch Actions Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-200 select-none">
+                    <input
+                      type="checkbox"
+                      checked={
+                        filteredMessageItems.length > 0 &&
+                        filteredMessageItems.every((item) => selectedQueueIds.has(String(item.assignment.id)))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedQueueIds(
+                            new Set(filteredMessageItems.map((m) => String(m.assignment.id)))
+                          )
+                        } else {
+                          setSelectedQueueIds(new Set())
+                        }
+                      }}
+                      className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+                    />
+                    <span>Select All ({filteredMessageItems.length})</span>
+                  </label>
+
+                  {selectedQueueIds.size > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        const itemsToConfirm = activeQueueItems.filter((item) =>
+                          selectedQueueIds.has(String(item.assignment.id))
+                        )
+                        void handleConfirmQueueItems(itemsToConfirm)
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40 transition shadow-sm"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Confirm Selected ({selectedQueueIds.size})</span>
+                    </button>
+                  )}
+
+                  {activeQueueItems.length > 0 && selectedQueueIds.size === 0 && (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleConfirmQueueItems(activeQueueItems)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-900 transition disabled:opacity-40"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Confirm All Active ({activeQueueItems.length})</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 text-slate-400 text-xs">
+                  <span className="font-semibold text-slate-300">
+                    Active Queue:
+                  </span>
+                  <span className="font-mono text-cyan-300 font-bold">
+                    {activeQueueItems.length} requiring action
+                  </span>
+                  {filteredMessageItems.length !== activeQueueItems.length && (
+                    <span className="text-[11px] text-slate-500">
+                      (Showing {filteredMessageItems.length} of {activeQueueItems.length})
+                    </span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {!actionShelfCollapsed && (
+          <>
+            {/* Clean Confirmation Banner: 0 Pending */}
+            {activeQueueItems.length === 0 && (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-center text-emerald-200 shadow-md">
+                <div className="flex items-center justify-center gap-2 font-bold text-xs">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  <span>All crew confirmed or resolved — no pending notifications</span>
+                </div>
+                <p className="mt-1 text-[11px] text-emerald-300/80">
+                  Every assignment for this show is locked, confirmed, or reconfirmed.
+                </p>
+                <div className="mt-2.5 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openNotifyLogDrawer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-900/60 px-3 py-1 text-xs font-semibold text-emerald-100 hover:bg-emerald-800 transition"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    <span>View Dispatch Action &amp; Notify Log</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Filter Empty State: Filter Matched Nothing */}
+            {activeQueueItems.length > 0 && filteredMessageItems.length === 0 && (
+              <div className="rounded-xl border border-dashed border-slate-800 bg-[#0F172A] p-6 text-center text-slate-400">
+                <p className="text-xs">No pending crew match your search or filter criteria.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMsgSearch('')
+                    setMsgDateFilter('')
+                  }}
+                  className="mt-2 text-xs font-bold text-cyan-400 hover:underline"
+                >
+                  Clear search and filters
+                </button>
+              </div>
+            )}
+
+            {/* Day Grouped Tables */}
+            {filteredMessageItems.length > 0 && (
+              <div className="space-y-3">
+                {messageDays.map((dayStr, dayIdx) => {
+                  const dayItems = filteredMessageItems.filter((m) => m.dateKey === dayStr)
+                  const dayAllSelected =
+                    dayItems.length > 0 &&
+                    dayItems.every((item) => selectedQueueIds.has(String(item.assignment.id)))
+
+                  return (
+                    <section
+                      key={dayStr}
+                      className="rounded-xl border border-slate-700 bg-[#0F172A] shadow-xl overflow-hidden"
+                    >
+                      {/* Day Group Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-800/80 px-3 py-2 text-xs">
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={dayAllSelected}
+                            onChange={(e) => {
+                              setSelectedQueueIds((prev) => {
+                                const next = new Set(prev)
+                                dayItems.forEach((m) => {
+                                  if (e.target.checked) next.add(String(m.assignment.id))
+                                  else next.delete(String(m.assignment.id))
+                                })
+                                return next
+                              })
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+                            title="Select all on this day"
+                          />
+                          <span className="font-bold text-white">
+                            Day {dayIdx + 1} &bull; {formatMessageDayHeader(dayStr)}
+                          </span>
+                          <span className="rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                            {dayItems.length} requiring action
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleConfirmQueueItems(dayItems)}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-600 disabled:opacity-40 transition"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>Confirm All Day ({dayItems.length})</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Day Table */}
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs text-slate-200">
+                          <thead className="border-b border-slate-800 bg-slate-900/90 text-[10px] font-bold uppercase text-slate-400">
+                            <tr>
+                              <th className="py-2 px-3 w-[45px]">Sel</th>
+                              <th className="py-2 px-3">Date</th>
+                              <th className="py-2 px-3">Time</th>
+                              <th className="py-2 px-3">Position</th>
+                              <th className="py-2 px-3">Employee</th>
+                              <th className="py-2 px-3">Sen#</th>
+                              <th className="py-2 px-3">Preferred Contact</th>
+                              <th className="py-2 px-3">Current State</th>
+                              <th className="py-2 px-3 text-right">Quick Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/60">
+                            {dayItems.map((item) => {
+                              const empIdStr = String(item.worker?.id || item.assignment.employee_id)
+                              const isChecked = selectedQueueIds.has(String(item.assignment.id))
+                              const needsReconfirm = isAssignmentNeedingReconfirmation(item.assignment)
+
+                              return (
+                                <tr
+                                  key={String(item.assignment.id)}
+                                  className={`transition hover:bg-slate-800/40 ${
+                                    isChecked ? 'bg-cyan-950/20' : ''
+                                  }`}
+                                >
+                                  {/* Row Checkbox */}
+                                  <td className="py-2.5 px-3 w-[45px]">
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={(e) => {
+                                        setSelectedQueueIds((prev) => {
+                                          const next = new Set(prev)
+                                          if (e.target.checked) {
+                                            next.add(String(item.assignment.id))
+                                          } else {
+                                            next.delete(String(item.assignment.id))
+                                          }
+                                          return next
+                                        })
+                                      }}
+                                      className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+                                    />
+                                  </td>
+
+                                  {/* Date */}
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-cyan-300 whitespace-nowrap">
+                                    {formatMessageCellDate(item.dateKey)}
+                                  </td>
+
+                                  {/* Time */}
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                                    {item.startTime}&ndash;{item.endTime}
+                                  </td>
+
+                                  {/* Position */}
+                                  <td className="py-2.5 px-3 font-semibold text-slate-200">
+                                    {item.positionLabel}
+                                  </td>
+
+                                  {/* Employee */}
+                                  <td className="py-2.5 px-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedEmpId(empIdStr)}
+                                      className="font-bold text-white hover:text-cyan-300 hover:underline transition text-left"
+                                    >
+                                      {item.fullName}
+                                    </button>
+                                  </td>
+
+                                  {/* Seniority */}
+                                  <td className="py-2.5 px-3 font-mono text-amber-400 font-bold">
+                                    {item.senNumber !== null ? `#${item.senNumber}` : '—'}
+                                  </td>
+
+                                  {/* Contact Pill */}
+                                  <td className="py-2.5 px-3">
+                                    <div className="flex flex-col gap-0.5">
+                                      <span
+                                        className={`inline-flex items-center gap-1 w-fit rounded-full border px-2 py-0.5 text-[9px] font-bold ${item.channelBadgeClass}`}
+                                      >
+                                        {item.channelKind === 'WEB_PUSH' ? (
+                                          <Sparkles className="h-2.5 w-2.5 text-cyan-400" />
+                                        ) : item.channelKind === 'EMAIL' ? (
+                                          <Mail className="h-2.5 w-2.5 text-indigo-400" />
+                                        ) : (
+                                          <Phone className="h-2.5 w-2.5 text-teal-400" />
+                                        )}
+                                        <span>{item.channelLabel}</span>
+                                      </span>
+                                      {(item.phone || item.email) && (
+                                        <span className="font-mono text-[10px] text-slate-400">
+                                          {item.phone || item.email}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+
+                                  {/* Current State Badge */}
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    {needsReconfirm ? (
+                                      <span className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-950/80 px-2 py-0.5 font-bold text-amber-300">
+                                        <AlertTriangle className="h-3 w-3 text-amber-400" />
+                                        <span>Reconfirm Needed</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400 text-slate-950 px-2 py-0.5 font-bold shadow-sm">
+                                        <Clock className="h-3 w-3 text-slate-950" />
+                                        <span>Pending</span>
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  {/* Quick Action Buttons */}
+                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => void handleConfirmQueueItems([item])}
+                                        title="Confirm this technician and sync to Steward Grid"
+                                        className="rounded border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 transition flex items-center gap-1 disabled:opacity-40"
+                                      >
+                                        <Check className="h-3 w-3 text-emerald-400" />
+                                        <span>Confirm</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => void setAsgStatus(item.assignment, 'passed')}
+                                        title="Mark crew as passed (removes from active shelf)"
+                                        className="rounded border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 transition disabled:opacity-40"
+                                      >
+                                        Pass
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => void setAsgStatus(item.assignment, 'declined')}
+                                        title="Mark crew as declined (removes from active shelf)"
+                                        className="rounded border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 transition disabled:opacity-40"
+                                      >
+                                        Decline
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => void clearAssignment(item.assignment)}
+                                        title="Clear assignment (sets to Pending / Offered)"
+                                        className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-900/60 transition disabled:opacity-40"
+                                      >
+                                        Clear
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => void removeAssignmentCompletely(item.assignment)}
+                                        title="Remove Completely — permanently delete assignment record"
+                                        className="rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-900 transition disabled:opacity-40 flex items-center gap-0.5"
+                                      >
+                                        <Trash2 className="h-2.5 w-2.5 text-rose-400" />
+                                        <span>Remove</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openBatchNotify(item.assignment)}
+                                        title="Send direct notification to this technician"
+                                        className="rounded border border-cyan-500/40 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-900 transition flex items-center gap-1"
+                                      >
+                                        <Send className="h-2.5 w-2.5 text-cyan-400" />
+                                        <span>Notify</span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-3 text-xs text-white">
       <input
@@ -1438,6 +2720,95 @@ function ShowDispatchInner() {
           if (f) void handleUploadShowPdf(f)
         }}
       />
+
+      {/* Top Sub-Nav Tab Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-900/95 p-2 shadow-lg">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMainTab('calls')}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+              mainTab === 'calls'
+                ? 'bg-cyan-500 text-slate-950 shadow-sm shadow-cyan-500/30'
+                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+            }`}
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>Calls</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
+                mainTab === 'calls'
+                  ? 'bg-slate-950/20 text-slate-950 font-black'
+                  : 'bg-slate-900 text-slate-300'
+              }`}
+            >
+              {totalFilled}/{totalNeeded}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainTab('calls')
+              setActionShelfCollapsed(false)
+              setTimeout(() => {
+                document.getElementById('active-action-shelf')?.scrollIntoView({ behavior: 'smooth' })
+              }, 50)
+            }}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+              mainTab === 'calls' && !actionShelfCollapsed && activeQueueItems.length > 0
+                ? 'bg-amber-400 text-slate-950 shadow-sm shadow-amber-400/30'
+                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+            }`}
+          >
+            <BellRing className="h-4 w-4" />
+            <span>Active Action Shelf</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
+                mainTab === 'calls' && !actionShelfCollapsed && activeQueueItems.length > 0
+                  ? 'bg-slate-950/20 text-slate-950'
+                  : 'bg-slate-900 text-slate-300'
+              }`}
+            >
+              {activeQueueItems.length}
+            </span>
+            {activeQueueItems.length > 0 && (
+              <span
+                className="rounded-full bg-amber-400 px-1.5 py-0.2 font-mono text-[10px] font-black text-slate-950"
+                title={`${activeQueueItems.length} crew requiring action or reconfirmation`}
+              >
+                {activeQueueItems.length} pending
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMainTab('details')}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+              mainTab === 'details'
+                ? 'bg-cyan-500 text-slate-950 shadow-sm shadow-cyan-500/30'
+                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+            }`}
+          >
+            <Info className="h-4 w-4" />
+            <span>Job Details</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/steward/${showId}`}
+            prefetch={true}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/80 bg-cyan-950/90 px-3 py-1.5 text-xs font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:border-cyan-300 hover:bg-cyan-900 hover:text-white transition"
+            title="Open Steward Grid to enter end times, meal penalties, and reconcile payroll hours"
+          >
+            <span>Open Steward Grid</span>
+            <ArrowRight className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+          </Link>
+        </div>
+      </div>
+
       {/* Header + CallSteward Dispatch Toolbar */}
       <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
@@ -1480,69 +2851,74 @@ function ShowDispatchInner() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Individual vs Group/Bulk Calls Toggle */}
-            <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setFillMode('INDIVIDUAL')
-                  setAfSelectedKeys(new Set())
-                }}
-                className={`rounded px-2.5 py-1 font-bold transition ${
-                  fillMode === 'INDIVIDUAL' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Individual Calls
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFillMode('GROUPED')
-                  setAfSelectedKeys(new Set())
-                }}
-                className={`rounded px-2.5 py-1 font-bold transition ${
-                  fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Group / Bulk Calls
-              </button>
-            </div>
+            {/* Calls-specific Toolbar Controls */}
+            {mainTab === 'calls' && (
+              <>
+                {/* Individual vs Group/Bulk Calls Toggle */}
+                <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFillMode('INDIVIDUAL')
+                      setAfSelectedKeys(new Set())
+                    }}
+                    className={`rounded px-2.5 py-1 font-bold transition ${
+                      fillMode === 'INDIVIDUAL' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Individual Calls
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFillMode('GROUPED')
+                      setAfSelectedKeys(new Set())
+                    }}
+                    className={`rounded px-2.5 py-1 font-bold transition ${
+                      fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Group / Bulk Calls
+                  </button>
+                </div>
 
-            {/* Sort by Start Time vs Position */}
-            <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
-              <button
-                type="button"
-                onClick={() => setGroupMode('DATE')}
-                className={`rounded px-2 py-1 font-bold transition ${
-                  groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                By Start Time
-              </button>
-              <button
-                type="button"
-                onClick={() => setGroupMode('POSITION')}
-                className={`rounded px-2 py-1 font-bold transition ${
-                  groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                By Position
-              </button>
-            </div>
+                {/* Sort by Start Time vs Position */}
+                <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('DATE')}
+                    className={`rounded px-2 py-1 font-bold transition ${
+                      groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    By Start Time
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('POSITION')}
+                    className={`rounded px-2 py-1 font-bold transition ${
+                      groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    By Position
+                  </button>
+                </div>
 
-            {/* Advance Clone */}
-            {showDays.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAdvCloneDefaultDay(showDays[showDays.length - 1] || showDays[0])
-                  setAdvCloneOpen(true)
-                }}
-                className="inline-flex items-center gap-1 rounded border border-indigo-500/60 bg-indigo-950/70 px-2.5 py-1 font-bold text-indigo-200 hover:bg-indigo-900"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Advance Clone
-              </button>
+                {/* Advance Clone */}
+                {showDays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdvCloneDefaultDay(showDays[showDays.length - 1] || showDays[0])
+                      setAdvCloneOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-indigo-500/60 bg-indigo-950/70 px-2.5 py-1 font-bold text-indigo-200 hover:bg-indigo-900"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Advance Clone
+                  </button>
+                )}
+              </>
             )}
 
             {/* Notify Log / Action Log */}
@@ -1556,6 +2932,17 @@ function ShowDispatchInner() {
               <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.2 font-mono text-[10px] text-cyan-300">
                 {notifications.length + actionLog.length}
               </span>
+            </button>
+
+            {/* Phone Sheet / Sign-In */}
+            <button
+              type="button"
+              onClick={() => setPhoneSheetOpen(true)}
+              title="Open Phone Sheet roster and printable Sign-In Sheet"
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/60 bg-amber-950/70 px-2.5 py-1 font-bold text-amber-200 hover:bg-amber-900 transition"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span>Phone Sheet / Sign-In</span>
             </button>
 
             {(() => {
@@ -1621,36 +3008,41 @@ function ShowDispatchInner() {
             <Link
               href={`/steward/${showId}`}
               prefetch={true}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/60 bg-cyan-950/80 px-3 py-1 font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:bg-cyan-900 hover:text-white transition"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/80 bg-cyan-950/90 px-3 py-1 font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:border-cyan-300 hover:bg-cyan-900 hover:text-white transition"
               title="Open Steward Grid to enter end times, meal penalties, and reconcile payroll hours"
             >
               <span>Open Steward Grid</span>
-              <span aria-hidden="true">&rarr;</span>
+              <ArrowRight className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
             </Link>
           </div>
         </div>
 
-        {/* Metadata + Jump to Day + Autofill Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-4">
-            <span>
-              <span className="text-slate-400">Employer:</span>{' '}
-              <strong className="text-cyan-200">{employer?.legal_name || '-'}</strong>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="text-slate-400">Venue:</span>{' '}
+        {/* Call Steward Dispatch Show Summary Strip & Top-Right Controls Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 shadow-inner">
+          {/* Show Summary Strip */}
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold">Steward:</span>
+              <strong className="text-amber-300 font-bold">{derivedStewardName || 'Unassigned'}</strong>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold">Employer:</span>
+              <strong className="text-cyan-200 font-bold">{employer?.legal_name || '—'}</strong>
+            </div>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold">Venue:</span>
               {venue || show.venue_id ? (
                 <button
                   type="button"
                   onClick={() => setVenueEditOpen(true)}
                   title="Click to edit venue details"
-                  className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 font-bold text-white transition hover:border-amber-400/70 hover:text-amber-200"
+                  className="inline-flex items-center gap-1 font-bold text-white hover:text-amber-300 hover:underline transition"
                 >
                   <span>{venue?.venue_name || 'Edit Venue'}</span>
                   <Pencil className="h-3 w-3 text-amber-300" />
                 </button>
               ) : (
-                <strong>-</strong>
+                <strong className="text-slate-400">—</strong>
               )}
               {venue && (
                 <button
@@ -1666,37 +3058,131 @@ function ShowDispatchInner() {
                   {showVenueMap ? 'Hide Map' : 'Venue Map'}
                 </button>
               )}
-            </span>
-            <span>
-              <span className="text-slate-400">Filled:</span>{' '}
-              <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400' : 'text-amber-400'}>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold">HTS:</span>
+              <span
+                className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold ${
+                  hasHts
+                    ? 'border border-emerald-500/50 bg-emerald-950/70 text-emerald-300'
+                    : 'border border-slate-700 bg-slate-800 text-slate-300'
+                }`}
+              >
+                {hasHts ? 'Yes' : 'No'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold">Filled:</span>
+              <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono font-bold'}>
                 {totalFilled} / {totalNeeded}
               </strong>
-            </span>
-            <span className="font-mono text-[11px] text-slate-400">
-              Default End: <strong className="text-slate-200">{defaultCallEndTime}</strong>
-            </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 font-semibold font-mono text-[11px]">Default End:</span>
+              <strong className="text-slate-200 font-mono text-[11px]">{defaultCallEndTime}</strong>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Jump to Day */}
-            {showDays.length > 0 && (
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                <span>Jump to Day:</span>
-                <select
-                  value={jumpDay}
-                  onChange={(e) => handleJumpToDay(e.target.value)}
-                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200"
-                >
-                  <option value="">All ({showDays.length} days)</option>
-                  {showDays.map((d, i) => (
-                    <option key={d} value={d}>
-                      Day {i + 1} • {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+          {/* Top-Right Dispatch Controls */}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {/* Global Call Timer */}
+            <div
+              className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm"
+              title="Global Call Timer (HH:MM:SS) - Tracks active dispatch session"
+            >
+              <Clock className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Global:</span>
+              <span className="font-bold text-cyan-300">{formatTimer(globalTimerSeconds)}</span>
+            </div>
+
+            {/* Job Call Timer */}
+            <div
+              className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm"
+              title="Job Call Timer (HH:MM:SS) - Tracks active time working on this show"
+            >
+              <Clock className="h-3.5 w-3.5 text-amber-400" />
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Job:</span>
+              <span className="font-bold text-amber-300">{formatTimer(jobTimerSeconds)}</span>
+            </div>
+
+            {/* Select Autofill Metric */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-slate-300 font-semibold whitespace-nowrap">Autofill Metric:</span>
+              <select
+                value={autofillMetric}
+                onChange={(e) => setAutofillMetric(e.target.value as 'seniority' | 'low_hours' | 'participation' | 'continuity')}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-amber-300 font-bold focus:border-amber-400 focus:outline-none"
+              >
+                <option value="seniority">Seniority</option>
+                <option value="low_hours">Low Hours</option>
+                <option value="participation">Participation %</option>
+                <option value="continuity">Continuity</option>
+              </select>
+            </div>
+
+            {/* Autofill On/Off Toggle Switch */}
+            <div className="flex items-center gap-1.5 pl-1 border-l border-slate-700">
+              <span className="text-[11px] text-slate-300 font-semibold">Autofill:</span>
+              <button
+                type="button"
+                onClick={() => setAutofillEnabled((prev) => !prev)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  autofillEnabled ? 'bg-cyan-500' : 'bg-slate-700'
+                }`}
+                role="switch"
+                aria-checked={autofillEnabled}
+                title={autofillEnabled ? 'Autofill is ON (Click to disable)' : 'Autofill is OFF (Click to enable)'}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
+                    autofillEnabled ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+              <span className={`text-[10px] font-bold uppercase ${autofillEnabled ? 'text-cyan-400' : 'text-slate-400'}`}>
+                {autofillEnabled ? 'ON' : 'OFF'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {showVenueMap && venue && (
+          <div className="border-t border-slate-800 pt-2.5">
+            <VenueMapCard compact venue={venue} onEditVenue={() => setVenueEditOpen(true)} />
+          </div>
+        )}
+        <ShowPipelineBar
+          showId={showId}
+          stage={typeof show.pipeline_stage === 'string' ? show.pipeline_stage : 'dispatched'}
+          onStageChanged={(nextStage) => {
+            setShow((prev) => (prev ? { ...prev, pipeline_stage: nextStage } : prev))
+            pushActionLog('Pipeline Updated', `Moved show pipeline stage to ${nextStage}`, 'info')
+          }}
+        />
+
+        {/* Calls-specific Jump to Day + Autofill Toolbar */}
+        {mainTab === 'calls' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/60 pt-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Jump to Day */}
+              {showDays.length > 0 && (
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                  <span>Jump to Day:</span>
+                  <select
+                    value={jumpDay}
+                    onChange={(e) => handleJumpToDay(e.target.value)}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200"
+                  >
+                    <option value="">All ({showDays.length} days)</option>
+                    {showDays.map((d, i) => (
+                      <option key={d} value={d}>
+                        Day {i + 1} • {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
 
             {/* AF (Autofill) Batch Action */}
             {selectedAfRows.length > 0 && (
@@ -1711,30 +3197,26 @@ function ShowDispatchInner() {
                 </select>
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || !autofillEnabled}
                   onClick={() => runAutofillRows(selectedAfRows)}
+                  title={!autofillEnabled ? 'Autofill is turned OFF in Dispatch Controls' : 'Autofill selected open slots'}
                   className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
                 >
                   <Sparkles className="h-3 w-3" />
-                  {busyAction === 'autofill' ? 'Autofilling...' : `Autofill Selected (${selectedAfRows.length})`}
+                  {busyAction === 'autofill'
+                    ? 'Autofilling...'
+                    : !autofillEnabled
+                      ? `Autofill OFF (${selectedAfRows.length})`
+                      : `Autofill Selected (${selectedAfRows.length})`}
                 </button>
               </div>
             )}
           </div>
-        </div>
-        {showVenueMap && venue && (
-          <div className="border-t border-slate-800 pt-2.5">
-            <VenueMapCard compact venue={venue} onEditVenue={() => setVenueEditOpen(true)} />
-          </div>
         )}
-        <ShowPipelineBar
-          showId={showId}
-          stage={typeof show.pipeline_stage === 'string' ? show.pipeline_stage : 'dispatched'}
-          onStageChanged={(nextStage) => {
-            setShow((prev) => (prev ? { ...prev, pipeline_stage: nextStage } : prev))
-            pushActionLog('Pipeline Updated', `Moved show pipeline stage to ${nextStage}`, 'info')
-          }}
-        />
+
+        {/* ACTIVE NOTIFY / ACTION SHELF PANEL */}
+        {/* Directly beneath "Jump to Day" dropdown bar and at bottom of top dispatch control box, immediately above the labor calls list */}
+        {mainTab === 'calls' && renderActiveActionShelf()}
       </div>
 
       {/* Inline Error Banner */}
@@ -1754,8 +3236,11 @@ function ShowDispatchInner() {
         </div>
       )}
 
-      {/* Automatic Reconfirmation Queue & One-Click Batch Notify Bar */}
-      {(reconfirmQueue.length > 0 || reconfirmSentQueue.length > 0) && (
+      {/* CALLS TAB CONTENT */}
+      {mainTab === 'calls' && (
+        <>
+          {/* Automatic Reconfirmation Queue & One-Click Batch Notify Bar */}
+          {(reconfirmQueue.length > 0 || reconfirmSentQueue.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/40 px-4 py-2.5 shadow-lg">
           <div className="flex flex-wrap items-center gap-2.5">
             <BellRing className="h-4 w-4 shrink-0 text-amber-400 animate-pulse" />
@@ -2014,8 +3499,39 @@ function ShowDispatchInner() {
 
                           {/* Position */}
                           <td className="p-2 font-bold text-white">
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span>{skName}</span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                aria-label={`Change position for ${skName}`}
+                                title="Change Call Position"
+                                value={c.position_id != null ? Number(c.position_id) : ''}
+                                disabled={busyAction !== null || changingPosRowKey === c._rowKey}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value)
+                                  if (val > 0) {
+                                    void handleCallPositionChange(c, val)
+                                  }
+                                }}
+                                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-semibold text-white [color-scheme:dark] hover:border-slate-500 focus:border-cyan-400 focus:outline-none transition max-w-[200px] truncate disabled:opacity-50"
+                              >
+                                {(!c.position_id || !posMap.has(Number(c.position_id))) && (
+                                  <option value="" disabled>
+                                    {skName || 'Select Position'}
+                                  </option>
+                                )}
+                                {c.position_id != null &&
+                                  !activePositions.some((p) => Number(p.id) === Number(c.position_id)) && (
+                                    <option value={Number(c.position_id)}>
+                                      {posMap.get(Number(c.position_id))?.position_title ||
+                                        c.archived_position_title ||
+                                        skName}
+                                    </option>
+                                  )}
+                                {activePositions.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.position_title}
+                                  </option>
+                                ))}
+                              </select>
                               {!isConsolidatedGroup(c) && c._slotLabel && (
                                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                                   {c._slotLabel}
@@ -2067,18 +3583,22 @@ function ShowDispatchInner() {
                                         <button
                                           type="button"
                                           onClick={() => setAsgStatus(a, 'offered')}
-                                          title="Confirmed & synced to Steward Grid — click to toggle back to Offered"
-                                          className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
+                                          title="Confirmed & synced to Steward Grid — click to set back to Pending / Offered"
+                                          className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
                                         >
                                           <CheckCircle2 className="h-2.5 w-2.5" />
-                                          <span>{st}</span>
+                                          <span>Confirmed</span>
                                         </button>
                                       ) : (
-                                        <span
-                                          className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500 text-slate-950"
+                                        <button
+                                          type="button"
+                                          onClick={() => setAsgStatus(a, 'confirmed')}
+                                          title="Pending / Offered — click to instantly Confirm and sync to Steward Grid"
+                                          className="inline-flex items-center gap-0.5 rounded bg-amber-400 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
                                         >
-                                          {st}
-                                        </span>
+                                          <Clock className="h-2.5 w-2.5" />
+                                          <span>Pending</span>
+                                        </button>
                                       )}
                                       {needsReconf && (
                                         <span
@@ -2129,8 +3649,8 @@ function ShowDispatchInner() {
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => setAsgStatus(a, 'day_off')}
-                                            title="Decline (Day Off)"
+                                            onClick={() => setAsgStatus(a, 'declined')}
+                                            title="Decline Call"
                                             className="rounded bg-rose-900/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800"
                                           >
                                             Decline
@@ -2140,10 +3660,20 @@ function ShowDispatchInner() {
                                       <button
                                         type="button"
                                         onClick={() => clearAssignment(a)}
-                                        className="ml-0.5 inline-flex items-center gap-1 rounded border border-rose-500/60 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950"
+                                        title="Clear to Pending — sets status to Offered / Pending in the Notify Shelf"
+                                        className="ml-0.5 inline-flex items-center gap-1 rounded border border-amber-500/60 bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
                                       >
-                                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                                        Clear
+                                        <Clock className="h-2.5 w-2.5 text-amber-400" />
+                                        <span>Clear</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeAssignmentCompletely(a)}
+                                        title="Remove Completely — permanently delete assignment record"
+                                        className="ml-0.5 inline-flex items-center gap-1 rounded border border-rose-500/60 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"
+                                      >
+                                        <Trash2 className="h-2.5 w-2.5 text-rose-400" />
+                                        <span>Remove</span>
                                       </button>
                                     </span>
                                   )
@@ -2280,7 +3810,7 @@ function ShowDispatchInner() {
                                   AF
                                 </button>
                               )}
-                              {cAsg.length > 0 && cAsg.some((a) => !isConfirmedStatus(a.status)) && (
+                              {cAsg.length > 0 && cAsg.some((a) => isUnconfirmedAssigned(a)) && (
                                 <button
                                   type="button"
                                   disabled={busyAction !== null}
@@ -2291,6 +3821,15 @@ function ShowDispatchInner() {
                                   <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                                   <span>Confirm Row</span>
                                 </button>
+                              )}
+                              {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (
+                                <span
+                                  title="All assigned crew on this call are confirmed & synced to Steward Grid"
+                                  className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"
+                                >
+                                  <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                                  <span>Confirmed</span>
+                                </span>
                               )}
                             </div>
                           </td>
@@ -2440,6 +3979,529 @@ function ShowDispatchInner() {
           </div>
         </div>
       )}
+        </>
+      )}
+
+      {/* ACTIVE NOTIFY / ACTION SHELF TAB CONTENT (FALLBACK) */}
+      {mainTab === 'messages' && (
+        <div className="space-y-4">
+          {renderActiveActionShelf()}
+        </div>
+      )}
+
+      {/* JOB DETAILS TAB CONTENT */}
+      {mainTab === 'details' && (
+        <div className="space-y-4">
+          {/* Main Job Overview Card */}
+          <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <div className="font-mono text-xs text-amber-400">
+                  Job #{show.job_number || '-'} &bull; Status: {show.status || 'OPEN'}
+                </div>
+                <h2 className="text-xl font-bold text-white mt-0.5">{show.project_name}</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/jobs/${showId}/edit`}
+                  className="rounded-lg border border-cyan-500/50 bg-cyan-950/70 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-900 transition"
+                >
+                  Edit Job Configuration
+                </Link>
+                <Link
+                  href={`/steward/${showId}`}
+                  prefetch={true}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/80 bg-cyan-950/90 px-3 py-1.5 text-xs font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:border-cyan-300 hover:bg-cyan-900 hover:text-white transition"
+                >
+                  <span>Open Steward Grid</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-cyan-400" />
+                </Link>
+              </div>
+            </div>
+
+            <ShowPipelineBar
+              showId={showId}
+              stage={typeof show.pipeline_stage === 'string' ? show.pipeline_stage : 'dispatched'}
+              onStageChanged={(nextStage) => {
+                setShow((prev) => (prev ? { ...prev, pipeline_stage: nextStage } : prev))
+                pushActionLog('Pipeline Updated', `Moved show pipeline stage to ${nextStage}`, 'info')
+              }}
+            />
+          </div>
+
+          {/* Employer & Venue Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Employer Card */}
+            <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-2.5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-cyan-400" />
+                  <h3 className="font-bold text-sm text-white">Signatory Employer</h3>
+                </div>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div>
+                  <span className="text-slate-400">Legal Name:</span>{' '}
+                  <strong className="text-cyan-200 text-sm">
+                    {employer?.legal_name || 'No employer linked'}
+                  </strong>
+                </div>
+                {employer?.id && (
+                  <div className="text-[11px] text-slate-400 font-mono">
+                    Employer ID: #{employer.id}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Venue Card */}
+            <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-2.5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-amber-400" />
+                  <h3 className="font-bold text-sm text-white">Venue Location</h3>
+                </div>
+                {venue && (
+                  <button
+                    type="button"
+                    onClick={() => setVenueEditOpen(true)}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:border-amber-400"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit Venue</span>
+                  </button>
+                )}
+              </div>
+              {venue ? (
+                <div className="space-y-2 text-xs">
+                  <div>
+                    <span className="text-slate-400">Venue Name:</span>{' '}
+                    <strong className="text-white text-sm">{venue.venue_name}</strong>
+                  </div>
+                  {venue.address && (
+                    <div>
+                      <span className="text-slate-400">Address:</span>{' '}
+                      <span className="text-slate-200">{venue.address}</span>
+                    </div>
+                  )}
+                  {venue.phone && (
+                    <div>
+                      <span className="text-slate-400">Phone:</span>{' '}
+                      <a href={`tel:${venue.phone}`} className="text-cyan-300 hover:underline font-mono">
+                        {venue.phone}
+                      </a>
+                    </div>
+                  )}
+                  {(venue.dock_instructions || venue.parking_instructions) && (
+                    <div className="rounded-lg bg-slate-900/80 p-2.5 border border-slate-800 text-[11px] space-y-1">
+                      {venue.dock_instructions && (
+                        <div>
+                          <strong className="text-amber-300">Dock Notes:</strong> {venue.dock_instructions}
+                        </div>
+                      )}
+                      {venue.parking_instructions && (
+                        <div>
+                          <strong className="text-cyan-300">Parking Notes:</strong> {venue.parking_instructions}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <VenueMapCard compact venue={venue} onEditVenue={() => setVenueEditOpen(true)} />
+                </div>
+              ) : (
+                <div className="text-slate-400 text-xs">No venue linked to this job.</div>
+              )}
+            </div>
+          </div>
+
+          {/* Schedule & Headcount Card */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-2.5">
+              <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+                <Calendar className="h-4 w-4 text-cyan-400" />
+                <h3 className="font-bold text-sm text-white">Dates &amp; Schedule</h3>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div>
+                  <span className="text-slate-400">Start Date:</span>{' '}
+                  <strong className="text-white font-mono">{show.start_date || 'TBA'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">End Date:</span>{' '}
+                  <strong className="text-white font-mono">{show.end_date || 'TBA'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">Total Work Days:</span>{' '}
+                  <strong className="text-cyan-200">{showDays.length || 1} day(s)</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">Default Call End Time:</span>{' '}
+                  <strong className="text-slate-200 font-mono">{defaultCallEndTime}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-2.5">
+              <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+                <Users className="h-4 w-4 text-emerald-400" />
+                <h3 className="font-bold text-sm text-white">Crew Headcount Summary</h3>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div>
+                  <span className="text-slate-400">Total Labor Calls:</span>{' '}
+                  <strong className="text-white">{calls.length} call line(s)</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">Total Headcount Needed:</span>{' '}
+                  <strong className="text-amber-300">{totalNeeded} tech(s)</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">Total Headcount Filled:</span>{' '}
+                  <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400' : 'text-amber-400'}>
+                    {totalFilled} / {totalNeeded} ({totalNeeded > 0 ? Math.round((totalFilled / totalNeeded) * 100) : 0}%)
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400">Confirmed Crew on Steward Grid:</span>{' '}
+                  <strong className="text-emerald-400">
+                    {allMessageItems.filter((m) => m.isConfirmed).length} confirmed
+                  </strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Governing Master CBA & Rate Sheet */}
+          <div className="rounded-xl border border-slate-800 bg-[#1E293B] p-4 shadow-lg space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2">
+                <BookOpenCheck className="h-4 w-4 text-cyan-400" />
+                <h3 className="font-bold text-sm text-white">Governing Master CBA &amp; Rate Sheet</h3>
+              </div>
+              {(() => {
+                const governingCbaId =
+                  show.master_contract_id || dispatchRateSheet?.parent_contract_id || null
+                const canShowDispatchCba =
+                  Boolean(governingCbaId) &&
+                  cbaAccess.loaded &&
+                  cbaAccess.canViewAnyCba &&
+                  cbaAccess.canAccessContract(governingCbaId)
+                if (!canShowDispatchCba) return null
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setCbaDrawerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-1 font-bold text-slate-950 shadow hover:bg-cyan-300"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5" />
+                    <span>Ask Your CBA</span>
+                  </button>
+                )
+              })()}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1">
+                <div className="text-slate-400">Active Rate Sheet:</div>
+                <div className="font-bold text-cyan-200 text-sm">
+                  {dispatchRateSheet?.contract_name || 'No rate sheet attached'}
+                </div>
+                {dispatchRateSheet?.notes && (
+                  <div className="text-slate-400 text-[11px]">{dispatchRateSheet.notes}</div>
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="text-slate-400">Attached Call Sheet / Show Document:</div>
+                {show.pdf_storage_path ? (
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={getShowPdfHref(show.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-cyan-300 hover:underline font-bold"
+                    >
+                      <FileText className="h-4 w-4 text-amber-300" />
+                      <span>{show.pdf_file_name || 'View Call Sheet PDF'}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                ) : (
+                  <div className="text-slate-500 text-[11px]">No PDF attached yet.</div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Notify Messaging Modal */}
+      {batchNotifyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setBatchNotifyModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-xl border border-cyan-500/50 bg-[#0B1220] p-5 text-xs text-white shadow-2xl max-h-[85vh] overflow-y-auto space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-cyan-300">
+                  {batchNotifyTargetAsg ? 'Send Crew Notification' : 'Batch Notify Crew'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {show.project_name} &bull; {venue?.venue_name || 'Show Venue'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchNotifyModalOpen(false)}
+                className="rounded bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Audience & Channel Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                  Recipient Audience
+                </label>
+                <select
+                  value={batchNotifyAudience}
+                  disabled={Boolean(batchNotifyTargetAsg)}
+                  onChange={(e) =>
+                    setBatchNotifyAudience(
+                      e.target.value as 'unconfirmed' | 'all' | 'custom' | 'single'
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-60"
+                >
+                  {batchNotifyTargetAsg ? (
+                    <option value="single">Single Recipient</option>
+                  ) : (
+                    <>
+                      <option value="unconfirmed">
+                        Unconfirmed Crew Only ({allMessageItems.filter((m) => !m.isConfirmed).length})
+                      </option>
+                      <option value="all">
+                        All Assigned Crew ({allMessageItems.length})
+                      </option>
+                      <option value="custom">Custom Selection</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                  Dispatch Channel
+                </label>
+                <select
+                  value={batchNotifyChannel}
+                  onChange={(e) =>
+                    setBatchNotifyChannel(e.target.value as 'auto' | 'push' | 'sms' | 'email')
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-cyan-200"
+                >
+                  <option value="auto">Auto (Preferred Channel)</option>
+                  <option value="push">Instant Work Call Web Push</option>
+                  <option value="sms">Phone / SMS</option>
+                  <option value="email">Email</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                  Notification Type
+                </label>
+                <select
+                  value={batchNotifyType}
+                  onChange={(e) => {
+                    const nt = e.target.value as 'work_call' | 'time_change' | 'general'
+                    setBatchNotifyType(nt)
+                    if (nt === 'time_change') {
+                      setBatchNotifySubject(`Call Time Update: ${show.project_name}`)
+                      setBatchNotifyMessage(
+                        `Notice: Your call time for ${show.project_name} at ${venue?.venue_name || 'the venue'} has been updated. Please check the new schedule and reply to reconfirm.`
+                      )
+                    } else if (nt === 'general') {
+                      setBatchNotifySubject(`Important Notice: ${show.project_name}`)
+                      setBatchNotifyMessage(
+                        `Announcement regarding ${show.project_name} at ${venue?.venue_name || 'the venue'}: Please note the following instructions for your call.`
+                      )
+                    } else {
+                      setBatchNotifySubject(`Work Call Notice: ${show.project_name}`)
+                      setBatchNotifyMessage(
+                        `Hi, this is a dispatch notice for ${show.project_name} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
+                      )
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-amber-200"
+                >
+                  <option value="work_call">Work Call Offer / Details</option>
+                  <option value="time_change">Call Time Update / Reconfirmation</option>
+                  <option value="general">General Show Announcement</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Subject Input */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                Subject / Title
+              </label>
+              <input
+                type="text"
+                value={batchNotifySubject}
+                onChange={(e) => setBatchNotifySubject(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+
+            {/* Message Body Textarea */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-bold text-slate-300">Message Body</label>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  {batchNotifyMessage.length} characters
+                </span>
+              </div>
+              <textarea
+                rows={4}
+                value={batchNotifyMessage}
+                onChange={(e) => setBatchNotifyMessage(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white font-sans focus:border-cyan-400 focus:outline-none leading-relaxed"
+                placeholder="Write your dispatch notice here..."
+              />
+            </div>
+
+            {/* Recipients Preview */}
+            <div className="space-y-2 border border-slate-800 rounded-lg bg-slate-900/60 p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-200">
+                  Recipients Preview ({batchNotifyRecipients.length} selected)
+                </span>
+                {batchNotifyAudience === 'custom' && (
+                  <div className="flex gap-2 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBatchNotifySelectedEmpIds(
+                          new Set(allMessageItems.map((m) => String(m.assignment.employee_id)))
+                        )
+                      }
+                      className="text-cyan-400 hover:underline"
+                    >
+                      Select All
+                    </button>
+                    <span>&bull;</span>
+                    <button
+                      type="button"
+                      onClick={() => setBatchNotifySelectedEmpIds(new Set())}
+                      className="text-slate-400 hover:underline"
+                    >
+                      Deselect All
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {batchNotifyRecipients.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 text-xs">
+                  No recipients match the current audience filter.
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1 divide-y divide-slate-800/60">
+                  {batchNotifyRecipients.map((rec) => {
+                    const empIdStr = String(rec.assignment.employee_id)
+                    const isChecked =
+                      batchNotifyAudience === 'custom'
+                        ? batchNotifySelectedEmpIds.has(empIdStr)
+                        : true
+
+                    return (
+                      <div
+                        key={String(rec.assignment.id)}
+                        className="pt-1.5 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {batchNotifyAudience === 'custom' && (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                setBatchNotifySelectedEmpIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(empIdStr)) next.delete(empIdStr)
+                                  else next.add(empIdStr)
+                                  return next
+                                })
+                              }}
+                              className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-cyan-500"
+                            />
+                          )}
+                          <div className="truncate">
+                            <span className="font-bold text-white">{rec.fullName}</span>
+                            <span className="ml-1.5 font-mono text-[10px] text-amber-300">
+                              {rec.senNumber != null ? `#${rec.senNumber}` : ''}
+                            </span>
+                            <span className="ml-2 text-slate-400 text-[10px]">
+                              {rec.positionLabel} &bull; {formatMessageCellDate(rec.dateKey)} {rec.startTime}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-semibold border ${rec.channelBadgeClass}`}
+                          >
+                            {batchNotifyChannel === 'auto'
+                              ? rec.channelLabel
+                              : batchNotifyChannel.toUpperCase()}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {batchNotifyChannel === 'email'
+                              ? rec.email || 'No email'
+                              : rec.phone || 'No phone'}
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Actions */}
+            <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+              <button
+                type="button"
+                onClick={() => setBatchNotifyModalOpen(false)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={batchNotifySending || batchNotifyRecipients.length === 0}
+                onClick={() => void handleSendBatchNotify(batchNotifyRecipients)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 shadow-md shadow-cyan-500/25 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>
+                  {batchNotifySending
+                    ? 'Sending Notifications...'
+                    : `Send to ${batchNotifyRecipients.length} Recipient${
+                        batchNotifyRecipients.length === 1 ? '' : 's'
+                      }`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Call Time Update Modal (triggers automatic reconfirmation queue) */}
       <DispatchCallTimeModal
@@ -2461,6 +4523,29 @@ function ShowDispatchInner() {
         onClose={() => setAdvCloneOpen(false)}
         onClone={handleAdvanceClone}
       />
+
+      {/* Phone Sheet & Printable Sign-In Sheet Modal */}
+      {phoneSheetOpen && show && (
+        <DispatchPhoneAndSignInModal
+          open={phoneSheetOpen}
+          show={show}
+          calls={calls}
+          assignments={assignments}
+          crew={crew}
+          positions={positions}
+          skills={skills}
+          venue={venue}
+          employer={employer}
+          stewardName={derivedStewardName}
+          orgName={orgSettings?.org_name || 'NPware Pro'}
+          defaultCallEndTime={defaultCallEndTime}
+          resolveCallLabel={resolvePositionLabel}
+          onUpdateStatus={setAsgStatus}
+          onClearAssignment={clearAssignment}
+          onUpdateNotes={handleUpdateAssignmentNotes}
+          onClose={() => setPhoneSheetOpen(false)}
+        />
+      )}
 
       {/* Notify Log / Action Log Drawer */}
       <DispatchNotifyLogDrawer

@@ -383,6 +383,7 @@ export interface RateEnginePositionRef {
   position_title?: string | null
   level_number?: number | null
   default_level?: number | null
+  skill_id?: number | string | null
 }
 
 export interface RateEngineOverrideRef {

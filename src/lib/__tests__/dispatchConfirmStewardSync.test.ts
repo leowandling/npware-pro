@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest'
 import {
   computeStewardTimeEntriesSync,
   isConfirmedStatus,
+  isUnconfirmedAssigned,
+  updateStewardEntriesForPositionChange,
+  INACTIVE_ASSIGNMENT_STATUSES,
   type StewardTimeEntryRow,
 } from '@/lib/dispatchConfirmStewardSync'
 import type { CallAssignmentRecord, LaborCallRecord } from '@/lib/dispatchCandidates'
@@ -368,5 +371,277 @@ describe('Dispatch Confirm & Steward Grid Sync Engine', () => {
     expect(repeatPlan.toUpdate).toHaveLength(0)
     expect(repeatPlan.matchedExistingCount).toBe(2)
     expect(repeatPlan.preservedHoursCount).toBe(1)
+  })
+
+  it('correctly identifies unconfirmed assigned crew using isUnconfirmedAssigned', () => {
+    // Eligible unconfirmed assignments
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'offered' })).toBe(true)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'OFFERED' })).toBe(true)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'assigned' })).toBe(true)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'pending' })).toBe(true)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: '' })).toBe(true)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: null })).toBe(true)
+
+    // Already confirmed
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'confirmed' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'CONFIRMED' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'accepted' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'ACCEPTED' })).toBe(false)
+
+    // Inactive statuses
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'passed' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'declined' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'day_off' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'cancelled' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: 'emp-1', status: 'withdrawn' })).toBe(false)
+
+    // Missing employee_id
+    expect(isUnconfirmedAssigned({ employee_id: null, status: 'offered' })).toBe(false)
+    expect(isUnconfirmedAssigned({ employee_id: '', status: 'offered' })).toBe(false)
+    expect(isUnconfirmedAssigned(null)).toBe(false)
+  })
+
+  it('idempotent steward_time_entries seeding: preserves existing steward hours while seeding new confirmed assignments', () => {
+    // Scenario:
+    // Tech 1 (emp-10) is confirmed; steward already entered 8.0 ST, 2.5 OT, 1.0 DT, 2 meals, and 1.5 MP hours with end_time '19:30'
+    // Tech 2 (emp-20) was 'offered' and is now confirmed via "Confirm All Assigned"
+    // Tech 3 (emp-30) is also confirmed
+    const existingStewardRow: StewardTimeEntryRow = {
+      id: 'steward-row-10',
+      show_id: showId,
+      employee_id: 'emp-10',
+      position_id: 101,
+      archived_position_title: 'Audio Lead (A1)',
+      date_worked: '2026-10-09',
+      start_time: '08:00',
+      end_time: '19:30',
+      level_number: 5,
+      base_rate: 48.0,
+      show_call_rate: 192.0,
+      st_hours: 8.0,
+      ot_hours: 2.5,
+      dt_hours: 1.0,
+      hdr_hours: 0,
+      meals: 2,
+      mp_hours: 1.5,
+      num_show_calls: 0,
+    }
+
+    const allConfirmedAssignments: CallAssignmentRecord[] = [
+      { id: 'asg-1', call_id: 'call-1', employee_id: 'emp-10', status: 'confirmed' },
+      { id: 'asg-2', call_id: 'call-2', employee_id: 'emp-20', status: 'confirmed' },
+      { id: 'asg-3', call_id: 'call-3', employee_id: 'emp-30', status: 'confirmed' },
+    ]
+
+    // Step 1: Execute sync with existing steward row for Tech 1 and newly confirmed Tech 2 & Tech 3
+    const step1Plan = computeStewardTimeEntriesSync({
+      showId,
+      showStartDate,
+      rateSheetId: 'rs-1',
+      calls: mockCalls,
+      assignments: allConfirmedAssignments,
+      existingEntries: [existingStewardRow],
+      positions: mockPositions,
+      overrides: mockOverrides,
+      levelRates: mockLevelRates,
+    })
+
+    // Assertions for Step 1:
+    // Exactly 2 new rows inserted (for emp-20 and emp-30)
+    expect(step1Plan.toInsert).toHaveLength(2)
+    expect(step1Plan.matchedExistingCount).toBe(1)
+    expect(step1Plan.preservedHoursCount).toBe(1)
+    expect(step1Plan.toUpdate).toHaveLength(0) // Zero updates because emp-10's metadata is already intact
+
+    // Verify Tech 2 (emp-20) inserted correctly
+    const insertedTech2 = step1Plan.toInsert.find((r) => r.employee_id === 'emp-20')!
+    expect(insertedTech2).toBeDefined()
+    expect(insertedTech2.position_id).toBe(102)
+    expect(insertedTech2.date_worked).toBe('2026-10-09')
+    expect(insertedTech2.start_time).toBe('09:30')
+    expect(insertedTech2.end_time).toBeNull() // Left for steward to enter
+    expect(insertedTech2.base_rate).toBe(38.5)
+    expect(insertedTech2.level_number).toBe(3)
+    expect(insertedTech2.st_hours).toBe(0)
+    expect(insertedTech2.ot_hours).toBe(0)
+    expect(insertedTech2.dt_hours).toBe(0)
+    expect(insertedTech2.meals).toBeNull()
+
+    // Verify Tech 3 (emp-30) inserted correctly with custom rate override ($50/hr)
+    const insertedTech3 = step1Plan.toInsert.find((r) => r.employee_id === 'emp-30')!
+    expect(insertedTech3).toBeDefined()
+    expect(insertedTech3.position_id).toBe(103)
+    expect(insertedTech3.date_worked).toBe('2026-10-10')
+    expect(insertedTech3.start_time).toBe('12:00')
+    expect(insertedTech3.end_time).toBeNull()
+    expect(insertedTech3.base_rate).toBe(50.0)
+    expect(insertedTech3.st_hours).toBe(0)
+
+    // Verify plain-English summary describes newly seeded rows and preserved records
+    expect(step1Plan.summary).toBe(
+      'Seeded 2 steward time entries with call start times and pay rates. Preserved 1 existing steward logged hour record.'
+    )
+
+    // Step 2: Idempotency Verification
+    // Simulate that all 3 rows now exist in the database (with simulated IDs)
+    const simulatedDatabaseEntries: StewardTimeEntryRow[] = [
+      existingStewardRow,
+      {
+        id: 'steward-row-20',
+        show_id: showId,
+        employee_id: 'emp-20',
+        position_id: 102,
+        date_worked: '2026-10-09',
+        start_time: '09:30',
+        end_time: null,
+        level_number: 3,
+        base_rate: 38.5,
+        show_call_rate: 154.0,
+        st_hours: 0,
+        ot_hours: 0,
+        dt_hours: 0,
+        meals: null,
+      },
+      {
+        id: 'steward-row-30',
+        show_id: showId,
+        employee_id: 'emp-30',
+        position_id: 103,
+        date_worked: '2026-10-10',
+        start_time: '12:00',
+        end_time: null,
+        level_number: 5,
+        base_rate: 50.0,
+        show_call_rate: 192.0,
+        st_hours: 0,
+        ot_hours: 0,
+        dt_hours: 0,
+        meals: null,
+      },
+    ]
+
+    // Re-run sync with identical confirmed assignments
+    const step2Plan = computeStewardTimeEntriesSync({
+      showId,
+      showStartDate,
+      rateSheetId: 'rs-1',
+      calls: mockCalls,
+      assignments: allConfirmedAssignments,
+      existingEntries: simulatedDatabaseEntries,
+      positions: mockPositions,
+      overrides: mockOverrides,
+      levelRates: mockLevelRates,
+    })
+
+    // Zero new inserts, zero updates, all 3 matched, tech 1's hours still preserved
+    expect(step2Plan.toInsert).toHaveLength(0)
+    expect(step2Plan.toUpdate).toHaveLength(0)
+    expect(step2Plan.matchedExistingCount).toBe(3)
+    expect(step2Plan.preservedHoursCount).toBe(1)
+    expect(step2Plan.summary).toBe(
+      'Steward grid is already up to date (3 confirmed assignments verified, 1 with logged hours preserved).'
+    )
+  })
+
+  describe('updateStewardEntriesForPositionChange', () => {
+    it('returns updatedCount 0 when no target assignments are present', async () => {
+      const mockSupabase = {} as any
+      const res = await updateStewardEntriesForPositionChange({
+        supabase: mockSupabase,
+        showId: 'show-1',
+        callIds: ['call-999'],
+        calls: [],
+        assignments: [],
+        newPositionId: 200,
+        newPositionTitle: 'A1 Audio',
+        newLevelNumber: 6,
+        newBaseRate: 55.0,
+      })
+      expect(res.success).toBe(true)
+      expect(res.updatedCount).toBe(0)
+    })
+
+    it('updates matching steward_time_entries with new position and pay rate without touching hours', async () => {
+      let updatedPayload: any = null
+      let updatedIds: any = null
+
+      const mockSupabase = {
+        from: (table: string) => {
+          if (table === 'steward_time_entries') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  in: () =>
+                    Promise.resolve({
+                      data: [
+                        {
+                          id: 'entry-1',
+                          employee_id: 'emp-10',
+                          date_worked: '2026-10-09',
+                          position_id: 101,
+                          start_time: '08:00',
+                          st_hours: 8,
+                          ot_hours: 2,
+                        },
+                      ],
+                      error: null,
+                    }),
+                }),
+              }),
+              update: (patch: any) => {
+                updatedPayload = patch
+                return {
+                  in: (_col: string, ids: string[]) => {
+                    updatedIds = ids
+                    return Promise.resolve({ error: null })
+                  },
+                }
+              },
+            }
+          }
+          return {}
+        },
+      } as any
+
+      const calls: LaborCallRecord[] = [
+        {
+          id: 'call-1',
+          show_id: 'show-1',
+          position_id: 101,
+          call_start: '2026-10-09T08:00:00',
+          headcount_needed: 1,
+        },
+      ]
+      const assignments: CallAssignmentRecord[] = [
+        { id: 'asg-1', call_id: 'call-1', employee_id: 'emp-10', status: 'confirmed' },
+      ]
+
+      const res = await updateStewardEntriesForPositionChange({
+        supabase: mockSupabase,
+        showId: 'show-1',
+        callIds: ['call-1'],
+        calls,
+        assignments,
+        newPositionId: 105,
+        newPositionTitle: 'Technical Director',
+        newLevelNumber: 7,
+        newBaseRate: 62.5,
+        newShowCallRate: 250.0,
+      })
+
+      expect(res.success).toBe(true)
+      expect(res.updatedCount).toBe(1)
+      expect(updatedIds).toEqual(['entry-1'])
+      expect(updatedPayload).toEqual({
+        position_id: 105,
+        archived_position_title: 'Technical Director',
+        level_number: 7,
+        base_rate: 62.5,
+        show_call_rate: 250.0,
+      })
+      // Notice: entered hours (st_hours, ot_hours, etc.) were NOT passed in updatedPayload!
+      expect(updatedPayload.st_hours).toBeUndefined()
+      expect(updatedPayload.ot_hours).toBeUndefined()
+    })
   })
 })

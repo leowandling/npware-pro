@@ -200,3 +200,16 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 ## Email Server & Go-Live Checklist
 - Admin Email Server settings live in org_settings (email_provider, email_from_name, email_from_address, email_reply_to, esend_api_key, smtp_host, smtp_port, smtp_user, smtp_password, smtp_secure) and /api/send-email.
 - **Go-Live Note:** When ready for production, copy the union local's custom SMTP credentials into **Supabase Dashboard -> Project Settings -> Authentication -> SMTP Settings** (and verify SPF/DKIM/DMARC records) so self-serve password resets and auth emails deliver reliably without sandbox rate limits.
+## Update Log — Dec 27–28, 2026 (Last 36 Hours)
+### Completed Features & Fixes
+- **Git & GitHub Sync:** Initialized local Git (main) and synced to https://github.com/leowandling/npware-pro.git (.env.local excluded).
+- **Dispatch Candidate Pool (CallAssignDrawer.tsx):** Added 5 color-coded status badges (Available, Passed, Declined, Vacation / Day Off, Booked: [Show Name]), ContactChannelPill, and lowercase call_assignments status normalization ('offered', 'confirmed', 'passed', 'declined').
+- **Business Agent Reports & Widgets:** Built ContractRenewalRadarWidget (365-day CBA & 90-day Rate Sheet alerts), TechnicianShiftHoursReport (custom date range + union presets), AbiQuickEntryReport (A–Z grid + CSV export), and EmployerVenueSummaryReport (Employer/Venue shift, hours, wages & trust revenue summary).
+- **Steward Grid Multi-Skill Split Shifts (StewardSplitShiftRows.tsx & /steward/[showId]):** Added + Add Shift (up to 3 split sub-rows with Skill, Start, # Meals, End), single-row cumulative ST/OT/DT & benefit roll-up (steward_shift_splits table), narrowed 2-digit columns, and widened Assigned Tech across standard and expanded views.
+- **Fast Manual Call Builder & /jobs/new Polish (QuickCallBuilder.tsx & quickCallLineParser.ts):** Added 1-line shorthand entry (8 riggers, 24 hands), dynamic Role Quick-Chips, top ⚡ Save & Fast Call Builder button + jump anchor, and SSR hydration fixes.
+- **Dispatch Confirm-All, Position Dropdown & Active Notify Shelf (/dispatch/[showId]):** Added dispatchStewardSync.ts (Confirm All Assigned -> steward_time_entries), inline Position <select> dropdown, Call Steward timers/autofill header controls, and Active Notify / Action Shelf positioned under Jump to Day (clearing/offering sets Pending badge and queues on shelf until confirmed/passed/declined).
+
+### Active Guardrails & Upcoming Priorities
+- **Zero-Hardcoding & Plain-English Errors:** No hardcoded local names, skills, or rates; map raw DB/SQL errors to plain-English dialogs (AppDialogHost / ppAlert).
+- **Saved for Google Antigravity Quota Reset:** Full page-loading speed audit across all routes and end-to-end visual walkthrough (/jobs/new -> /dispatch/[showId] -> /steward/[showId] -> Reports).
+- **Prime Roadmap Additions:** Treasurer Report & Health/Welfare Remittance Report, Admin Dispatch Rules & Rotation Modes console, Mobile PWA Web App, and Super-Admin Tenant Control Panel.

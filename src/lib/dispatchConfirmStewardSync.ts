@@ -93,12 +93,38 @@ export interface StewardSyncInput {
   onlyConfirmed?: boolean
 }
 
+export const INACTIVE_ASSIGNMENT_STATUSES = new Set([
+  'DECLINED',
+  'DAY_OFF',
+  'PASSED',
+  'CANCELLED',
+  'WITHDRAWN',
+  'SKIPPED',
+  'DISMISSED',
+  'CALLED_OUT',
+])
+
 /**
  * Checks whether an assignment status represents a confirmed/accepted booking.
  */
 export function isConfirmedStatus(status?: string | null): boolean {
   const s = String(status || '').trim().toLowerCase()
   return s === 'confirmed' || s === 'accepted'
+}
+
+/**
+ * Checks whether an assignment represents an unconfirmed assigned/offered tech
+ * that should be confirmed when the user clicks 'Confirm All Assigned'.
+ */
+export function isUnconfirmedAssigned(
+  a?: { employee_id?: string | number | null; status?: string | null } | null
+): boolean {
+  if (!a || !a.employee_id) return false
+  const raw = String(a.status || '').trim()
+  if (!raw) return true // Assigned with blank or pending status
+  const upper = raw.toUpperCase()
+  if (INACTIVE_ASSIGNMENT_STATUSES.has(upper)) return false
+  return !isConfirmedStatus(raw)
 }
 
 /**
@@ -159,18 +185,43 @@ export function computeStewardTimeEntriesSync(input: StewardSyncInput): StewardS
     if (!call) continue
 
     const empId = String(a.employee_id)
-    const callDate = call.call_start
-      ? toLocalDateKey(call.call_start)
-      : showStartDate
-        ? toLocalDateKey(showStartDate)
-        : ''
+    const callDate =
+      (call.call_start
+        ? toLocalDateKey(call.call_start)
+        : showStartDate
+          ? toLocalDateKey(showStartDate)
+          : '') || new Date().toLocaleDateString('en-CA')
 
     const rawStartTime = extractCallStartHHMM(call) || '08:00'
     const normStart = normalizeCompactTimeInput(rawStartTime)
     const callStartTime = normStart.valid && normStart.normalized ? normStart.normalized : '08:00'
 
-    const callPosId = call.position_id != null ? Number(call.position_id) : null
-    const pos = callPosId != null ? (posMap.get(callPosId) ?? null) : null
+    let callPosId = call.position_id != null ? Number(call.position_id) : null
+    let pos = callPosId != null ? (posMap.get(callPosId) ?? null) : null
+
+    // Fallback: If position_id is null on labor_call, resolve by required_skill_id or title
+    if (!pos && posMap.size > 0) {
+      if (call.required_skill_id != null) {
+        for (const p of posMap.values()) {
+          if (p.skill_id != null && String(p.skill_id) === String(call.required_skill_id)) {
+            pos = p
+            callPosId = Number(p.id)
+            break
+          }
+        }
+      }
+      if (!pos && call.archived_position_title) {
+        const titleLower = call.archived_position_title.trim().toLowerCase()
+        for (const p of posMap.values()) {
+          if (p.position_title && p.position_title.trim().toLowerCase() === titleLower) {
+            pos = p
+            callPosId = Number(p.id)
+            break
+          }
+        }
+      }
+    }
+
     const ovr =
       callPosId != null && overrides
         ? overrides.find((o) => Number(o.position_id) === callPosId) ?? null
@@ -434,5 +485,122 @@ export async function syncConfirmedAssignmentsToSteward(params: {
     success: true,
     plan,
     summary: plan.summary,
+  }
+}
+
+/**
+ * Updates matching steward_time_entries for call(s) when position / pay rate changes in dispatch,
+ * while strictly preserving all steward entered hours (st_hours, ot_hours, dt_hours, meals, mp_hours, end_time, etc.).
+ */
+export async function updateStewardEntriesForPositionChange(params: {
+  supabase: SupabaseClient
+  showId: string
+  callIds: readonly (string | number)[]
+  calls: readonly LaborCallRecord[]
+  assignments: readonly CallAssignmentRecord[]
+  newPositionId: number
+  newPositionTitle: string
+  newLevelNumber: number
+  newBaseRate: number
+  newShowCallRate?: number
+}): Promise<{ success: boolean; updatedCount: number; error?: string }> {
+  const {
+    supabase,
+    showId,
+    callIds,
+    calls,
+    assignments,
+    newPositionId,
+    newPositionTitle,
+    newLevelNumber,
+    newBaseRate,
+    newShowCallRate = 0,
+  } = params
+
+  try {
+    const callIdSet = new Set(callIds.map((id) => String(id)))
+    const targetAssignments = assignments.filter(
+      (a) => callIdSet.has(String(a.call_id)) && Boolean(a.employee_id)
+    )
+
+    if (targetAssignments.length === 0) {
+      return { success: true, updatedCount: 0 }
+    }
+
+    const targetEmpIds = Array.from(
+      new Set(targetAssignments.map((a) => String(a.employee_id)))
+    )
+
+    const { data: existingRows, error: fetchErr } = await supabase
+      .from('steward_time_entries')
+      .select('id, employee_id, date_worked, position_id, start_time')
+      .eq('show_id', showId)
+      .in('employee_id', targetEmpIds)
+
+    if (fetchErr) {
+      return { success: false, updatedCount: 0, error: fetchErr.message }
+    }
+
+    const existingEntries = (existingRows || []) as StewardTimeEntryRow[]
+    if (existingEntries.length === 0) {
+      return { success: true, updatedCount: 0 }
+    }
+
+    const callMap = new Map<string, LaborCallRecord>()
+    calls.forEach((c) => callMap.set(String(c.id), c))
+
+    const matchedEntryIds = new Set<string>()
+
+    for (const a of targetAssignments) {
+      const call = callMap.get(String(a.call_id))
+      const callDate = call?.call_start ? toLocalDateKey(call.call_start) : ''
+      const rawStartTime = call ? extractCallStartHHMM(call) : null
+      const normStart = rawStartTime ? normalizeCompactTimeInput(rawStartTime) : null
+      const callStartTime = normStart?.valid && normStart.normalized ? normStart.normalized : null
+
+      const candidates = existingEntries.filter(
+        (e) =>
+          !matchedEntryIds.has(String(e.id)) &&
+          String(e.employee_id || '') === String(a.employee_id) &&
+          (!callDate || String(e.date_worked || '').slice(0, 10) === callDate)
+      )
+
+      if (candidates.length === 1) {
+        matchedEntryIds.add(String(candidates[0].id))
+      } else if (candidates.length > 1) {
+        // Try to match start time if multiple
+        const match =
+          (callStartTime && candidates.find((e) => e.start_time === callStartTime)) ||
+          candidates[0]
+        matchedEntryIds.add(String(match.id))
+      }
+    }
+
+    if (matchedEntryIds.size === 0) {
+      return { success: true, updatedCount: 0 }
+    }
+
+    const patch = {
+      position_id: newPositionId,
+      archived_position_title: newPositionTitle,
+      level_number: newLevelNumber,
+      base_rate: newBaseRate,
+      show_call_rate: newShowCallRate,
+    }
+
+    const idList = Array.from(matchedEntryIds)
+    const { error: updErr } = await supabase
+      .from('steward_time_entries')
+      .update(patch)
+      .in('id', idList)
+
+    if (updErr) {
+      return { success: false, updatedCount: 0, error: updErr.message }
+    }
+
+    return { success: true, updatedCount: idList.length }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { success: false, updatedCount: 0, error: msg }
   }
 }

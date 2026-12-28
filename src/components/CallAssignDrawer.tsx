@@ -1,7 +1,7 @@
 'use client'
 import { useState, useMemo } from 'react'
 import { createClient } from '@supabase/supabase-js'
-import { AlertTriangle, Ban, BellRing, Lock, Mail, MessageSquare, Phone, Sparkles } from 'lucide-react'
+import { AlertTriangle, Ban, BellRing, CheckCircle2, Clock, Lock, Mail, MessageSquare, Phone, Sparkles, Trash2 } from 'lucide-react'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
 import { HelpBubble } from '@/components/HelpBubble'
 import {
@@ -625,6 +625,50 @@ export function CallAssignDrawer({
     onAssigned(status, ins || [])
   }
 
+  async function clearCurrentAssignment(asg: CallAssignmentRecord) {
+    const candidate = crew.find((c) => String(c.id) === String(asg.employee_id))
+    const displayName = candidate ? `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim() : 'Candidate'
+    const isConf = ['CONFIRMED', 'ACCEPTED'].includes(String(asg.status || '').toUpperCase())
+    if (isConf && !(await appConfirm(`Move confirmed assignment for ${displayName} back to Pending / Offered?`, 'Clear Assignment', 'Move to Pending'))) return
+    setSaving(true)
+    const { data: updated, error } = await supabase
+      .from('call_assignments')
+      .update({
+        status: 'offered',
+        responded_at: null,
+        response_code: null,
+      })
+      .eq('id', asg.id)
+      .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
+    setSaving(false)
+    if (error) {
+      appToast('Clear error: ' + error.message)
+      return
+    }
+    appToast(`Cleared ${displayName} — moved to Pending / Offered`)
+    onAssigned('offered', updated || [{ ...asg, status: 'offered', responded_at: null, response_code: null }], String(asg.id))
+  }
+
+  async function removeCurrentAssignment(asg: CallAssignmentRecord) {
+    const candidate = crew.find((c) => String(c.id) === String(asg.employee_id))
+    const displayName = candidate ? `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim() : 'Candidate'
+    const ok = await appConfirm(
+      `Permanently delete assignment record for ${displayName}?`,
+      'Remove Completely',
+      'Remove Completely'
+    )
+    if (!ok) return
+    setSaving(true)
+    const { error } = await supabase.from('call_assignments').delete().eq('id', asg.id)
+    setSaving(false)
+    if (error) {
+      appToast('Remove error: ' + error.message)
+      return
+    }
+    appToast(`Removed ${displayName} completely`)
+    onAssigned('removed', [], String(asg.id))
+  }
+
   const normalizedMemberLabel = memberLabel.toUpperCase()
   const normalizedOverhireLabel = overhireLabel.toUpperCase()
 
@@ -679,6 +723,78 @@ export function CallAssignDrawer({
           </button>
         )}
       </div>
+
+      {/* Currently Assigned / Pending Crew on this Call */}
+      {currentAssigned.length > 0 && (
+        <div className="my-2 rounded-lg border border-slate-700/80 bg-slate-900/90 p-2 text-xs">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>Currently Assigned / Pending ({currentAssigned.length}):</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {currentAssigned.map((asg) => {
+              const worker = crew.find((c) => String(c.id) === String(asg.employee_id))
+              const isConf = ['CONFIRMED', 'ACCEPTED'].includes(String(asg.status || '').toUpperCase())
+              return (
+                <div
+                  key={String(asg.id)}
+                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 ${
+                    isConf
+                      ? 'border-emerald-600/60 bg-emerald-950/40 text-emerald-200'
+                      : 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] text-amber-400">
+                    #{worker?.sen_number ?? '-'}
+                  </span>
+                  <span className="font-semibold text-white">
+                    {worker ? `${worker.last_name}, ${worker.first_name}` : 'Tech'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                      isConf
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    {isConf ? (
+                      <>
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        <span>Confirmed</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="h-2.5 w-2.5" />
+                        <span>Pending</span>
+                      </>
+                    )}
+                  </span>
+                  {isConf && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void clearCurrentAssignment(asg)}
+                      title="Clear to Pending — moves assignment to Pending / Offered in Notify Shelf"
+                      className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-slate-700 transition"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void removeCurrentAssignment(asg)}
+                    title="Remove Completely — permanently delete assignment record"
+                    className="inline-flex items-center gap-1 rounded border border-rose-700/60 bg-rose-950/60 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 hover:bg-rose-900 transition"
+                  >
+                    <Trash2 className="h-2.5 w-2.5 text-rose-400" />
+                    <span>Remove Completely</span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="my-2 flex flex-wrap items-center gap-1.5">
         <select
