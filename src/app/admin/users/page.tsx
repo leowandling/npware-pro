@@ -59,6 +59,8 @@ const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
 
+const supabase = sb
+
 function parseBoolean(val: unknown): boolean {
   if (val === true || val === 1 || val === 'true' || val === '1' || val === 'yes' || val === 'YES') {
     return true
@@ -85,7 +87,7 @@ async function fetchAllCrewMembers(client: typeof sb) {
     const { data, error } = await client
       .from('crew_members')
       .select('*')
-      .order('last_name', { ascending: true })
+      .order('last_name', { ascending: true }).order('id', { ascending: true })
       .range(from, from + pageSize - 1)
 
     if (error) {
@@ -156,8 +158,11 @@ export default function AdminUsersSecurityPage() {
 
     const crewRows = crewRes.data || []
     const merged: UnifiedUserRow[] = []
+    const seenIds = new Set<string>()
 
     for (const c of crewRows) {
+      if (!c?.id || seenIds.has(String(c.id))) continue
+      seenIds.add(String(c.id))
       const cId = String(c.id)
       const roleStr = String(c.role || 'CREW').toUpperCase() as ExtendedRole
 
@@ -409,6 +414,51 @@ export default function AdminUsersSecurityPage() {
         `Updated ${user.last_name}, ${user.first_name} -> ${upperNextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
       )
     }
+    void loadData()
+  }
+
+  const setCrew = setUnifiedUsers
+
+  async function handleResetRole(row: UnifiedUserRow) {
+    setBusyId(String(row.id))
+    setErrMsg(null)
+    const { error: crewErr } = await supabase
+      .from('crew_members')
+      .update({ role: 'CREW', is_committee_member: false, can_view_full_ssn: false })
+      .eq('id', row.id)
+
+    if (crewErr) {
+      setBusyId(null)
+      setErrMsg(`Failed to reset role: ${crewErr.message}`)
+      return
+    }
+
+    const updated = unifiedUsers.map((u) => {
+      if (u.id === row.id || u.crew_member_id === row.crew_member_id) {
+        return {
+          ...u,
+          role: 'CREW' as ExtendedRole,
+          can_view_full_ssn: false,
+          is_committee_member: false,
+        }
+      }
+      return u
+    })
+    setUnifiedUsers(updated)
+    setCrew(updated)
+    setBusyId(null)
+
+    await logSecurityAction('USER_SECURITY_UPDATED', row.crew_member_id || row.id, {
+      user_name: `${row.last_name || ''}, ${row.first_name || ''}`.trim(),
+      previous_role: String(row.role || 'CREW').trim().toLowerCase(),
+      new_role: 'crew',
+      previous_can_view_full_ssn: Boolean(row.can_view_full_ssn),
+      new_can_view_full_ssn: false,
+      previous_is_committee_member: Boolean(row.is_committee_member),
+      new_is_committee_member: false,
+    })
+
+    flash(`Successfully reset role for ${row.last_name}, ${row.first_name} to Crew.`)
     void loadData()
   }
 
@@ -915,7 +965,7 @@ export default function AdminUsersSecurityPage() {
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void updateUserSecurity(u, 'CREW', false, false)}
+                          onClick={() => void handleResetRole(u)}
                           className="rounded border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900 disabled:opacity-50"
                         >
                           Reset Role
