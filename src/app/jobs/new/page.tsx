@@ -3,9 +3,10 @@ const safeTrim = (v: unknown): string => (Array.isArray(v) ? v.join(' ') : Strin
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Zap } from 'lucide-react'
 import { HelpBubble } from '@/components/HelpBubble'
 import { QuickAddEmployerModal, QuickAddVenueModal } from '@/components/QuickAddEntityModals'
+import { QuickCallBuilder } from '@/components/QuickCallBuilder'
 import { SkillGapForecastPanel } from '@/components/SkillGapForecastPanel'
 import { TestJobsCleanupModal } from '@/components/TestJobsCleanupModal'
 import { isPdfFile, uploadShowPdfViaApi } from '@/lib/contractPdfStorage'
@@ -244,6 +245,7 @@ export default function NewJobCallSheetPage() {
   const [existingTestShowCount, setExistingTestShowCount] = useState(0)
   const [quickPosModal, setQuickPosModal] = useState<{ idx: number; title: string; level: number; dept: string } | null>(null)
   const [savingPos, setSavingPos] = useState(false)
+  const [showFastBuilder, setShowFastBuilder] = useState(false)
   const [ackZeroRatesKey, setAckZeroRatesKey] = useState<string | null>(null)
   useEffect(() => {
     let active = true
@@ -1575,9 +1577,38 @@ export default function NewJobCallSheetPage() {
                   ))}
                 </>
               )}
+              <button
+                type="button"
+                onClick={() => setShowFastBuilder((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold transition ${
+                  showFastBuilder
+                    ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-200 shadow'
+                    : 'bg-slate-800 text-emerald-300 hover:bg-slate-700'
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Fast Call Builder</span>
+              </button>
               <button type="button" onClick={addLine} className="rounded bg-slate-800 px-2.5 py-1 text-cyan-300 hover:bg-slate-700">+ Add Call Line</button>
             </div>
           </div>
+
+          {showFastBuilder && (
+            <QuickCallBuilder
+              isInline
+              contractId={rateSheetId}
+              defaultDate={startDate}
+              defaultCallEndTime={defaultEnd}
+              skills={skills}
+              positions={positions}
+              levelRates={levelRates}
+              overrides={overrides}
+              onAddCalls={(newCalls) => {
+                setCalls((prev) => [...prev, ...newCalls])
+              }}
+              onClose={() => setShowFastBuilder(false)}
+            />
+          )}
           {calls.map((c, idx) => {
             const rowSilo = String(c.silo || 'Main Call').trim() || 'Main Call'
             if (excelSheets.length > 1 && !acceptedSheets.includes(rowSilo)) return null
