@@ -9,6 +9,7 @@ import { fetchAllEmployeeSkills, type NormalizedEmployeeSkill } from '@/lib/fetc
 import { useSkillEditPermission } from '@/lib/useSkillEditPermission'
 import { useCanManageSkills } from '@/lib/useUserRole'
 import type { TableRow } from '@/lib/supabase'
+import { Eye, EyeOff } from 'lucide-react'
 
 type StatusLevel = 'ALL' | 'MEMBER' | 'WR' | '911' | 'INACTIVE'
 type SortBy = 'NAME' | 'SEN' | 'MEMBER'
@@ -16,6 +17,15 @@ type ShowSummary = Pick<TableRow<'shows'>, 'id' | 'job_number' | 'project_name'>
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 const PAGE_SIZE = 30
+
+const STANDARD_TIERS = [
+  { value: 'MEMBER', label: 'Member' },
+  { value: 'A-LIST', label: 'A-List' },
+  { value: 'B-LIST', label: 'B-List' },
+  { value: 'C-LIST', label: 'C-List' },
+  { value: 'OVERHIRE', label: 'Overhire / WR' },
+  { value: 'PERMIT', label: 'Permit' },
+]
 
 export default function EmployeesPage() {
   const [crew, setCrew] = useState<TableRow<'crew_members'>[]>([])
@@ -32,7 +42,22 @@ export default function EmployeesPage() {
   const [infModal, setInfModal] = useState<{ empId?: string } | null>(null)
   const canManage = useCanManageSkills(supabase)
   const skillPerm = useSkillEditPermission(supabase)
-  const [nFirst, setNFirst] = useState(''); const [nLast, setNLast] = useState(''); const [nPhone, setNPhone] = useState(''); const [nEmail, setNEmail] = useState(''); const [nMember, setNMember] = useState(false)
+
+  // Quick-Add form state
+  const [nFirst, setNFirst] = useState('')
+  const [nLast, setNLast] = useState('')
+  const [nPhone, setNPhone] = useState('')
+  const [nEmail, setNEmail] = useState('')
+  const [nCity, setNCity] = useState('')
+  const [nSen, setNSen] = useState('')
+  const [nTier, setNTier] = useState('MEMBER')
+  const [nSsn, setNSsn] = useState('')
+  const [showNssn, setShowNssn] = useState(false)
+  const [selectedSkillIds, setSelectedSkillIds] = useState<Set<number>>(new Set())
+  const [quickSkillSearch, setQuickSkillSearch] = useState('')
+  const [formErr, setFormErr] = useState<string | null>(null)
+  const [formSuccess, setFormSuccess] = useState<string | null>(null)
+  const [savingWorker, setSavingWorker] = useState(false)
 
   const load = useCallback(async () => {
     const [cr, sk, es, sh] = await Promise.all([
@@ -80,14 +105,103 @@ export default function EmployeesPage() {
     load()
   }
 
+  function handleSsnInput(val: string) {
+    const digits = val.replace(/\D/g, '').slice(0, 9)
+    let formatted = digits
+    if (digits.length > 5) {
+      formatted = `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`
+    } else if (digits.length > 3) {
+      formatted = `${digits.slice(0, 3)}-${digits.slice(3)}`
+    }
+    setNSsn(formatted)
+  }
+
+  function toggleQuickSkill(id: number) {
+    setSelectedSkillIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   async function addWorker(e: React.FormEvent) {
     e.preventDefault()
-    if (!nLast.trim()) return
-    await supabase.from('crew_members').insert({
-      first_name: nFirst.trim(), last_name: nLast.trim(), phone: nPhone.trim() || null, email: nEmail.trim() || null, is_overhire: !nMember,
-      roster_classification: nMember ? 'MEMBER' : 'OVERHIRE', home_local_code: nMember ? 'MEMBER' : null, active: true, notify_enabled: true,
-    })
-    setNFirst(''); setNLast(''); setNPhone(''); setNEmail(''); setAdding(false); load()
+    if (!nLast.trim()) {
+      setFormErr('Last Name is required.')
+      return
+    }
+    const digits = nSsn.replace(/\D/g, '')
+    if (digits.length > 0 && digits.length !== 9 && digits.length !== 4) {
+      setFormErr('SSN must be 9 digits (or last 4 digits) if entered.')
+      return
+    }
+    if (selectedSkillIds.size === 0) {
+      setFormErr('Please select at least one skill for this technician.')
+      return
+    }
+
+    setFormErr(null)
+    setSavingWorker(true)
+
+    const isMemberTier = ['MEMBER', 'A-LIST', 'B-LIST', 'C-LIST'].includes(nTier.toUpperCase())
+    const last4 = digits.length >= 4 ? digits.slice(-4) : (digits || null)
+
+    const { data: insData, error: insErr } = await supabase
+      .from('crew_members')
+      .insert({
+        first_name: nFirst.trim(),
+        last_name: nLast.trim(),
+        phone: nPhone.trim() || null,
+        email: nEmail.trim() || null,
+        city: nCity.trim() || null,
+        sen_number: nSen.trim() ? Number(nSen.trim()) : null,
+        roster_classification: nTier.trim().toUpperCase(),
+        is_overhire: !isMemberTier,
+        home_local_code: isMemberTier ? '134' : null,
+        last4_ssn: last4,
+        active: true,
+        notify_enabled: true,
+      })
+      .select('id')
+      .single()
+
+    if (insErr || !insData) {
+      setSavingWorker(false)
+      setFormErr(`Could not create employee: ${insErr?.message || 'Unknown error'}`)
+      return
+    }
+
+    const newEmpId = String(insData.id)
+    if (selectedSkillIds.size > 0) {
+      const { error: skillErr } = await supabase.from('employee_skills').insert(
+        Array.from(selectedSkillIds).map((sid) => ({
+          employee_id: newEmpId,
+          skill_id: Number(sid),
+          priority_tier: 1,
+        }))
+      )
+      if (skillErr) {
+        setSavingWorker(false)
+        setFormErr(`Employee created, but saving skills failed: ${skillErr.message}`)
+        return
+      }
+    }
+
+    setSavingWorker(false)
+    setFormSuccess(`Successfully added ${nLast}, ${nFirst} with ${selectedSkillIds.size} skill(s).`)
+    setNFirst('')
+    setNLast('')
+    setNPhone('')
+    setNEmail('')
+    setNCity('')
+    setNSen('')
+    setNTier('MEMBER')
+    setNSsn('')
+    setSelectedSkillIds(new Set())
+    setAdding(false)
+    load()
+    setTimeout(() => setFormSuccess(null), 4000)
   }
 
   const filtered = useMemo(() => {
@@ -133,14 +247,150 @@ export default function EmployeesPage() {
           </div>
           <label className="flex items-center gap-1.5 text-slate-300"><input type="checkbox" checked={showSkillsRow} onChange={(e) => setShowSkillsRow(e.target.checked)} /> Show Skill Badges</label>
         </div>
+        {formSuccess && (
+          <div className="rounded border border-emerald-500/60 bg-emerald-950/70 px-3 py-2 text-xs text-emerald-200">
+            {formSuccess}
+          </div>
+        )}
+        {formErr && (
+          <div className="rounded border border-rose-500/60 bg-rose-950/70 px-3 py-2 text-xs text-rose-200">
+            {formErr}
+          </div>
+        )}
         {canManage && adding && (
-          <form onSubmit={addWorker} className="grid grid-cols-1 gap-2 rounded border border-emerald-500/40 bg-slate-900 p-3 md:grid-cols-6">
-            <input value={nFirst} onChange={(e) => setNFirst(e.target.value)} placeholder="First Name" className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-white" />
-            <input required value={nLast} onChange={(e) => setNLast(e.target.value)} placeholder="Last Name *" className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-white" />
-            <input value={nPhone} onChange={(e) => setNPhone(e.target.value)} placeholder="Cell Phone" className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-white" />
-            <input value={nEmail} onChange={(e) => setNEmail(e.target.value)} placeholder="Email ID" className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-white" />
-            <label className="flex items-center gap-1.5 px-2 text-xs text-cyan-300"><input type="checkbox" checked={nMember} onChange={(e) => setNMember(e.target.checked)} /> Union Member</label>
-            <button type="submit" className="rounded bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950">Save</button>
+          <form onSubmit={addWorker} className="space-y-3 rounded-lg border border-emerald-500/40 bg-slate-900 p-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <h3 className="text-sm font-bold text-emerald-400">+ Quick Add New Technician (Roster Intake)</h3>
+              <button type="button" onClick={() => setAdding(false)} className="text-slate-400 hover:text-white text-xs">Cancel</button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
+              <input
+                value={nFirst}
+                onChange={(e) => setNFirst(e.target.value)}
+                placeholder="First Name"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <input
+                required
+                value={nLast}
+                onChange={(e) => setNLast(e.target.value)}
+                placeholder="Last Name *"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <input
+                value={nPhone}
+                onChange={(e) => setNPhone(e.target.value)}
+                placeholder="Cell Phone"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <input
+                value={nEmail}
+                onChange={(e) => setNEmail(e.target.value)}
+                placeholder="Email Address"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
+              <input
+                value={nCity}
+                onChange={(e) => setNCity(e.target.value)}
+                placeholder="City"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <select
+                value={nTier}
+                onChange={(e) => setNTier(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              >
+                {STANDARD_TIERS.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                value={nSen}
+                onChange={(e) => setNSen(e.target.value)}
+                placeholder="Seniority # (optional)"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+              />
+              <div className="relative flex items-center">
+                <input
+                  type={showNssn ? 'text' : 'password'}
+                  value={nSsn}
+                  onChange={(e) => handleSsnInput(e.target.value)}
+                  placeholder="SSN (XXX-XX-XXXX)"
+                  maxLength={11}
+                  className="w-full rounded border border-slate-700 bg-slate-950 py-1.5 pl-2.5 pr-8 text-xs text-white placeholder-slate-500 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNssn(!showNssn)}
+                  className="absolute right-2 text-slate-400 hover:text-white"
+                  title={showNssn ? 'Hide SSN' : 'Show SSN'}
+                >
+                  {showNssn ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Initial Skill Picker */}
+            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-cyan-300">
+                  Initial Skill(s) Assignment * <span className="font-normal text-slate-400">({selectedSkillIds.size} selected)</span>
+                </span>
+                <input
+                  value={quickSkillSearch}
+                  onChange={(e) => setQuickSkillSearch(e.target.value)}
+                  placeholder="Filter skills..."
+                  className="w-48 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                />
+              </div>
+              <div className="max-h-36 overflow-y-auto rounded border border-slate-800 bg-slate-900 p-2 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                {skills
+                  .filter((s) => {
+                    const q = quickSkillSearch.trim().toLowerCase()
+                    if (!q) return true
+                    return (s.skill_name || '').toLowerCase().includes(q) || (s.skill_code || '').toLowerCase().includes(q)
+                  })
+                  .map((s) => {
+                    const sId = Number(s.id)
+                    const isSelected = selectedSkillIds.has(sId)
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => toggleQuickSkill(sId)}
+                        className={`flex items-center justify-between rounded px-2 py-1 text-left text-[11px] transition ${
+                          isSelected
+                            ? 'bg-cyan-500/20 border border-cyan-400 text-cyan-200 font-bold'
+                            : 'bg-slate-800/80 border border-slate-700/60 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="truncate">{s.skill_name}</span>
+                        <span className="ml-1 text-[10px] font-mono">{isSelected ? '✓' : '+'}</span>
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setAdding(false)}
+                className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingWorker}
+                className="rounded bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {savingWorker ? 'Saving...' : 'Save Technician & Skills'}
+              </button>
+            </div>
           </form>
         )}
       </div>

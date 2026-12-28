@@ -194,3 +194,6 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 - **1-Click Annual Renewal:** Support **Clone Annual + COLA %** on any rate sheet to advance wage schedule dates, apply % raises across Levels 1-30, inherit parent CBA dates, and preserve ules_json.
 - **AI Parse & Side-by-Side Review:** Let BAs upload a CBA or Rate Sheet PDF (/api/.../pdf server-side pattern) and verify/edit extracted Level 1-30 rates, canonical skills (no venue prefixes), and rule toggles before saving.
 - **Uncluttered Rule Accordions:** Group ules_json toggles into collapsible plain-English accordions (*Overtime/Turnaround*, *Minimum/Show Calls*, *Meals*, *Benefits/Dues*) with contextual Help Bubbles everywhere and clear "Inherited from Local Defaults" indicators.
+## Email Server & Go-Live Checklist
+- Admin Email Server settings live in org_settings (email_provider, email_from_name, email_from_address, email_reply_to, esend_api_key, smtp_host, smtp_port, smtp_user, smtp_password, smtp_secure) and /api/send-email.
+- **Go-Live Note:** When ready for production, copy the union local's custom SMTP credentials into **Supabase Dashboard -> Project Settings -> Authentication -> SMTP Settings** (and verify SPF/DKIM/DMARC records) so self-serve password resets and auth emails deliver reliably without sandbox rate limits.

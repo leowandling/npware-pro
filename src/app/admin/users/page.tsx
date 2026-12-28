@@ -27,6 +27,7 @@ interface UnifiedUserRow {
   last_name: string
   email: string | null
   phone: string | null
+  preferred_contact_method?: string | null
   sen_number: number | null
   role: ExtendedRole
   can_view_full_ssn: boolean
@@ -60,6 +61,13 @@ const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
+
+function parseBoolean(val: unknown): boolean {
+  if (val === true || val === 1 || val === 'true' || val === '1' || val === 'yes' || val === 'YES') {
+    return true
+  }
+  return false
+}
 
 const ROLE_BADGE_STYLES: Record<string, string> = {
   ADMIN: 'border-rose-500/50 bg-rose-950/70 text-rose-200',
@@ -234,10 +242,11 @@ export default function AdminUsersSecurityPage() {
         last_name: lastName,
         email: c.email || matchedProfile?.email || null,
         phone: c.phone || matchedProfile?.phone || null,
+        preferred_contact_method: c.preferred_contact_method || matchedProfile?.preferred_contact_method || null,
         sen_number: c.sen_number != null ? Number(c.sen_number) : null,
         role: roleStr,
-        can_view_full_ssn: Boolean(c.can_view_full_ssn ?? matchedProfile?.can_view_full_ssn),
-        is_committee_member: Boolean(c.is_committee_member ?? matchedProfile?.is_committee_member),
+        can_view_full_ssn: parseBoolean(c.can_view_full_ssn ?? matchedProfile?.can_view_full_ssn),
+        is_committee_member: parseBoolean(c.is_committee_member ?? matchedProfile?.is_committee_member),
         last4_ssn: c.last4_ssn || null,
         active: c.active !== false,
         has_profile: hasProfile,
@@ -256,10 +265,11 @@ export default function AdminUsersSecurityPage() {
         last_name: p.last_name || 'User',
         email: p.email || null,
         phone: p.phone || null,
+        preferred_contact_method: p.preferred_contact_method || null,
         sen_number: null,
         role: String(p.role || 'CREW').toUpperCase() as ExtendedRole,
-        can_view_full_ssn: Boolean(p.can_view_full_ssn),
-        is_committee_member: Boolean(p.is_committee_member),
+        can_view_full_ssn: parseBoolean(p.can_view_full_ssn),
+        is_committee_member: parseBoolean(p.is_committee_member),
         last4_ssn: null,
         active: true,
         has_profile: true,
@@ -445,15 +455,16 @@ export default function AdminUsersSecurityPage() {
     nextCanViewFullSsn: boolean,
     nextIsCommitteeMember?: boolean
   ) {
-    const currentAdminCount = unifiedUsers.filter((u) => normalizeRole(u.role) === 'ADMIN').length
-    if (normalizeRole(user.role) === 'ADMIN' && nextRole !== 'ADMIN' && currentAdminCount <= 2) {
+    const currentAdminCount = unifiedUsers.filter((u) => (u.role || 'crew').toLowerCase().trim() === 'admin').length
+    const isDemotingAdmin = (user.role || 'crew').toLowerCase().trim() === 'admin' && nextRole.toLowerCase() !== 'admin'
+    if (isDemotingAdmin && currentAdminCount <= 2) {
       setErrMsg(
         `Cannot demote ${user.last_name}, ${user.first_name}: NPware Pro requires at least 2 active Admin accounts to prevent administrative lockout.`
       )
       return
     }
 
-    const effectiveFullSsn = nextRole === 'CREW' ? false : nextCanViewFullSsn
+    const effectiveFullSsn = nextRole.toLowerCase() === 'crew' ? false : nextCanViewFullSsn
     const effectiveCommittee =
       nextIsCommitteeMember !== undefined
         ? nextIsCommitteeMember
@@ -461,9 +472,12 @@ export default function AdminUsersSecurityPage() {
     setBusyId(String(user.id))
     setErrMsg(null)
 
-    const crewIdToUpdate = user.crew_member_id || user.id
+    const crewMemberId = user.crew_member_id || (!user.has_profile ? user.id : null)
+    const profileId = user.profile_id || user.auth_user_id || (user.has_profile ? user.id : null)
 
-    if (crewIdToUpdate) {
+    let updateFailed = false
+
+    if (crewMemberId) {
       const { error: crewErr } = await sb
         .from('crew_members')
         .update({
@@ -471,71 +485,161 @@ export default function AdminUsersSecurityPage() {
           can_view_full_ssn: effectiveFullSsn,
           is_committee_member: effectiveCommittee,
         })
-        .eq('id', crewIdToUpdate)
+        .eq('id', crewMemberId)
 
       if (crewErr) {
+        updateFailed = true
         setBusyId(null)
         setErrMsg(`Could not update crew member: ${crewErr.message}`)
         return
       }
     }
 
-    if (user.profile_id || user.auth_user_id || user.has_profile) {
-      const profileId = user.profile_id || user.auth_user_id || user.id
-      try {
-        await sb.from('profiles').update({
+    if (profileId) {
+      const { error: profileErr } = await sb
+        .from('profiles')
+        .update({
           role: nextRole,
           can_view_full_ssn: effectiveFullSsn,
           is_committee_member: effectiveCommittee,
-        }).eq('id', profileId)
-      } catch {
-        // optional
+        })
+        .eq('id', profileId)
+
+      if (profileErr) {
+        updateFailed = true
+        setBusyId(null)
+        setErrMsg(`Could not update profile: ${profileErr.message}`)
+        return
+      }
+    } else if (user.email) {
+      const { error: profileErr } = await sb
+        .from('profiles')
+        .update({
+          role: nextRole,
+          can_view_full_ssn: effectiveFullSsn,
+          is_committee_member: effectiveCommittee,
+        })
+        .eq('email', user.email)
+
+      if (profileErr) {
+        updateFailed = true
+        setBusyId(null)
+        setErrMsg(`Could not update profile by email: ${profileErr.message}`)
+        return
       }
     }
 
+    if (updateFailed) return
+
+    setUnifiedUsers((prev) =>
+      prev.map((u) => {
+        if (
+          u.id === user.id ||
+          (user.crew_member_id && u.crew_member_id === user.crew_member_id) ||
+          (user.profile_id && u.profile_id === user.profile_id)
+        ) {
+          return {
+            ...u,
+            role: nextRole,
+            can_view_full_ssn: effectiveFullSsn,
+            is_committee_member: effectiveCommittee,
+          }
+        }
+        return u
+      })
+    )
+
     setBusyId(null)
-    await logSecurityAction('USER_SECURITY_UPDATED', crewIdToUpdate, {
+    await logSecurityAction('USER_SECURITY_UPDATED', crewMemberId || profileId, {
       user_name: `${user.last_name || ''}, ${user.first_name || ''}`.trim(),
-      previous_role: normalizeRole(user.role),
+      previous_role: (user.role || 'crew').toLowerCase(),
       new_role: nextRole,
       previous_can_view_full_ssn: Boolean(user.can_view_full_ssn),
       new_can_view_full_ssn: effectiveFullSsn,
       previous_is_committee_member: Boolean(user.is_committee_member),
       new_is_committee_member: effectiveCommittee,
       has_profile: user.has_profile,
-      profile_note: user.has_profile ? 'Updated profiles table' : 'Crew roster permissions saved (Auth login profile pending signup)',
     })
 
-    flash(
-      `Updated ${user.last_name}, ${user.first_name} -> ${nextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
-    )
+    if (nextRole.toLowerCase() === 'crew' && !effectiveFullSsn && !effectiveCommittee) {
+      flash(`Successfully reset role for ${user.last_name}, ${user.first_name} to Crew.`)
+    } else {
+      flash(
+        `Updated ${user.last_name}, ${user.first_name} -> ${nextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
+      )
+    }
     void loadData()
+  }
+
+  async function handleSendReset(user: UnifiedUserRow) {
+    const pref = String(user.preferred_contact_method || '').toLowerCase()
+    const hasPhone = Boolean(user.phone)
+    const hasEmail = Boolean(user.email)
+
+    let channel = 'Email'
+    let err: any = null
+
+    if ((pref === 'sms' || pref === 'phone') && hasPhone) {
+      channel = 'SMS'
+      const { error } = await sb.auth.signInWithOtp({ phone: user.phone! })
+      err = error
+    } else if (hasEmail) {
+      channel = 'Email'
+      const { error } = await sb.auth.resetPasswordForEmail(user.email!, {
+        redirectTo: `${window.location.origin}/auth/reset-password`,
+      })
+      err = error
+    } else if (hasPhone) {
+      channel = 'SMS'
+      const { error } = await sb.auth.signInWithOtp({ phone: user.phone! })
+      err = error
+    } else {
+      setErrMsg(`Cannot send reset: User ${user.last_name}, ${user.first_name} has neither email nor phone configured.`)
+      return
+    }
+
+    if (err) {
+      setErrMsg(`Failed to send password reset via ${channel}: ${err.message}`)
+      return
+    }
+
+    await logSecurityAction('PASSWORD_RESET_SENT', user.crew_member_id || user.id, {
+      user_name: `${user.last_name || ''}, ${user.first_name || ''}`.trim(),
+      email: user.email,
+      phone: user.phone,
+      channel,
+    })
+
+    flash(`Password reset sent via ${channel}!`)
+    await loadData()
   }
 
   const filteredUsers = useMemo(() => {
     return unifiedUsers.filter((u) => {
-      const r = normalizeRole(u.role)
-      const roleUpper = String(u.role).toUpperCase()
+      const normalizedRole = (u.role || 'crew').toLowerCase().trim()
+      const isCommittee = parseBoolean(u.is_committee_member)
+      const isElevated = ['admin', 'dispatcher', 'steward'].includes(normalizedRole) || isCommittee
+      const isEmployer = normalizedRole === 'employer'
 
       if (roleFilter === 'ELEVATED') {
-        if (!isElevatedRole(r) && roleUpper !== 'EMPLOYER') return false
+        if (!isElevated) return false
       } else if (roleFilter === 'ADMIN') {
-        if (r !== 'ADMIN') return false
+        if (normalizedRole !== 'admin') return false
       } else if (roleFilter === 'DISPATCHER') {
-        if (r !== 'DISPATCHER') return false
+        if (normalizedRole !== 'dispatcher') return false
       } else if (roleFilter === 'STEWARD') {
-        if (r !== 'STEWARD') return false
+        if (normalizedRole !== 'steward') return false
       } else if (roleFilter === 'CREW') {
-        if (r !== 'CREW') return false
+        if (isElevated || isEmployer || normalizedRole !== 'crew') return false
       } else if (roleFilter === 'EMPLOYER') {
-        if (roleUpper !== 'EMPLOYER') return false
+        if (!isEmployer) return false
       }
 
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase()
         const name = `${u.last_name || ''}, ${u.first_name || ''}`.toLowerCase()
         const email = (u.email || '').toLowerCase()
-        const rStr = roleUpper.toLowerCase()
+        const rStr = normalizedRole
         if (!name.includes(q) && !email.includes(q) && !rStr.includes(q)) return false
       }
       return true
@@ -957,7 +1061,16 @@ export default function AdminUsersSecurityPage() {
                       <td className="p-2.5 font-mono text-slate-300">
                         {formatMaskedSsn(u.last4_ssn, { canViewFullSsn: false, maskDefault: true })}
                       </td>
-                      <td className="p-2.5 text-right">
+                      <td className="p-2.5 text-right space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={isBusy || (!u.email && !u.phone)}
+                          onClick={() => void handleSendReset(u)}
+                          className="rounded border border-cyan-500/40 bg-cyan-950/50 px-2.5 py-1 font-semibold text-cyan-200 hover:bg-cyan-900 disabled:opacity-50"
+                          title={u.email || u.phone ? `Send password reset via ${u.preferred_contact_method === 'sms' || u.preferred_contact_method === 'phone' ? 'SMS' : 'Email'}` : 'No contact info'}
+                        >
+                          Send Reset
+                        </button>
                         <button
                           type="button"
                           disabled={isBusy}

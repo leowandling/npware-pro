@@ -1,6 +1,7 @@
 'use client'
 
 import AdminSubNav from '@/components/AdminSubNav'
+import { EmailServerSettingsCard } from '@/components/admin/EmailServerSettingsCard'
 import { CustomBenefitsEditor } from '@/components/CustomBenefitsEditor'
 import { HelpBubble } from '@/components/HelpBubble'
 import HelpTip from '@/components/HelpTip'
@@ -1048,6 +1049,15 @@ export default function AdminRulesPage() {
             {savingOrg ? 'Saving...' : 'Save Org Rules'}
           </button>
         </div>
+      )}
+
+      {org && (
+        <EmailServerSettingsCard
+          org={org}
+          onUpdateOrg={setOrg}
+          supabaseClient={sb}
+          flash={flash}
+        />
       )}
 
       <div className="border border-slate-700 rounded p-4 bg-slate-800 text-slate-100 space-y-3">
