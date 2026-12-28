@@ -1,0 +1,226 @@
+'use client'
+
+import { useState } from 'react'
+import { createClient } from '@supabase/supabase-js'
+import { appToast } from '@/components/AppDialogHost'
+
+const sb = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+)
+
+export interface EmployerEditorRecord {
+  id?: string | number | null
+  legal_name?: string | null
+  contact_first_name?: string | null
+  contact_last_name?: string | null
+  business_phone?: string | null
+  email?: string | null
+  payroll_portal_name?: string | null
+  abi_company_code?: string | null
+  notes?: string | null
+}
+
+export interface EmployerEditorFormProps {
+  employerId?: string | number | null
+  initialEmployer?: EmployerEditorRecord | null
+  canEdit?: boolean
+  onSave?: (savedEmployer: Record<string, unknown>) => void
+  onCancel?: () => void
+}
+
+/**
+ * Standalone Employer Create / Edit form (zero modal backdrop or fixed overlay).
+ * Usable inline or wrapped inside `SlideOverDrawer`.
+ */
+export function EmployerEditorForm({
+  employerId,
+  initialEmployer,
+  canEdit = true,
+  onSave,
+  onCancel,
+}: EmployerEditorFormProps) {
+  const targetId = String(employerId ?? initialEmployer?.id ?? '').trim()
+  const isEdit = Boolean(targetId)
+
+  const [f, setF] = useState({
+    legal_name: String(initialEmployer?.legal_name || ''),
+    contact_first_name: String(initialEmployer?.contact_first_name || ''),
+    contact_last_name: String(initialEmployer?.contact_last_name || ''),
+    business_phone: String(initialEmployer?.business_phone || ''),
+    email: String(initialEmployer?.email || ''),
+    payroll_portal_name: String(initialEmployer?.payroll_portal_name || ''),
+    abi_company_code: String(initialEmployer?.abi_company_code || ''),
+    notes: String(initialEmployer?.notes || ''),
+  })
+  const [saving, setSaving] = useState(false)
+  const [errMsg, setErrMsg] = useState<string | null>(null)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!canEdit || !f.legal_name.trim()) return
+    setSaving(true)
+    setErrMsg(null)
+
+    const payload = {
+      legal_name: f.legal_name.trim(),
+      contact_first_name: f.contact_first_name.trim() || null,
+      contact_last_name: f.contact_last_name.trim() || null,
+      business_phone: f.business_phone.trim() || null,
+      email: f.email.trim() || null,
+      payroll_portal_name: f.payroll_portal_name.trim() || null,
+      abi_company_code: f.abi_company_code.trim() || null,
+      notes: f.notes.trim() || null,
+    }
+
+    const res = isEdit
+      ? await sb.from('employers').update(payload).eq('id', targetId).select().single()
+      : await sb.from('employers').insert(payload).select().single()
+
+    setSaving(false)
+    if (res.error) {
+      setErrMsg(res.error.message)
+      return
+    }
+
+    appToast(isEdit ? `Saved employer: ${payload.legal_name}` : `Created employer: ${payload.legal_name}`)
+    if (!isEdit) {
+      setF({
+        legal_name: '',
+        contact_first_name: '',
+        contact_last_name: '',
+        business_phone: '',
+        email: '',
+        payroll_portal_name: '',
+        abi_company_code: '',
+        notes: '',
+      })
+    }
+    onSave?.((res.data || { id: targetId, ...payload }) as Record<string, unknown>)
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3 text-xs text-white">
+      {errMsg && (
+        <div className="rounded border border-rose-500/60 bg-rose-950/60 px-2.5 py-1.5 text-rose-200">
+          {errMsg}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 sm:col-span-2">
+          <span className="text-[11px] font-semibold text-slate-300">Company / Legal Name *</span>
+          <input
+            required
+            disabled={!canEdit}
+            value={f.legal_name}
+            onChange={(e) => setF({ ...f, legal_name: e.target.value })}
+            placeholder="Company / Legal Name *"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Contact First Name</span>
+          <input
+            disabled={!canEdit}
+            value={f.contact_first_name}
+            onChange={(e) => setF({ ...f, contact_first_name: e.target.value })}
+            placeholder="Contact First Name"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Contact Last Name</span>
+          <input
+            disabled={!canEdit}
+            value={f.contact_last_name}
+            onChange={(e) => setF({ ...f, contact_last_name: e.target.value })}
+            placeholder="Contact Last Name"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Business Phone</span>
+          <input
+            disabled={!canEdit}
+            value={f.business_phone}
+            onChange={(e) => setF({ ...f, business_phone: e.target.value })}
+            placeholder="Business Phone"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Billing / Contact Email</span>
+          <input
+            disabled={!canEdit}
+            value={f.email}
+            onChange={(e) => setF({ ...f, email: e.target.value })}
+            placeholder="Billing / Contact Email"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Payroll Portal</span>
+          <input
+            disabled={!canEdit}
+            value={f.payroll_portal_name}
+            onChange={(e) => setF({ ...f, payroll_portal_name: e.target.value })}
+            placeholder="e.g. ADP, ABI"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-slate-300">Company / ABI Code</span>
+          <input
+            disabled={!canEdit}
+            value={f.abi_company_code}
+            onChange={(e) => setF({ ...f, abi_company_code: e.target.value })}
+            placeholder="Company / ABI Code"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1 sm:col-span-2">
+          <span className="text-[11px] font-semibold text-slate-300">Dispatch / Billing Notes</span>
+          <textarea
+            rows={3}
+            disabled={!canEdit}
+            value={f.notes}
+            onChange={(e) => setF({ ...f, notes: e.target.value })}
+            placeholder="Dispatch / Billing Notes"
+            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+          />
+        </label>
+      </div>
+
+      <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded border border-slate-500 bg-slate-800 px-3 py-1.5 font-semibold text-white hover:bg-slate-700"
+          >
+            Cancel
+          </button>
+        )}
+        {canEdit && (
+          <button
+            type="submit"
+            disabled={saving || !f.legal_name.trim()}
+            className="rounded bg-emerald-500 px-4 py-1.5 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+          >
+            {saving ? 'Saving...' : isEdit ? 'Save Employer' : 'Save'}
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+export default EmployerEditorForm
