@@ -496,8 +496,11 @@ export function TechShiftCountReport({
             {(
               [
                 { id: 'CURRENT_MONTH', label: 'Current Month' },
+                { id: 'LAST_MONTH', label: 'Last Month' },
+                { id: 'CURRENT_QUARTER', label: 'Current Quarter' },
                 { id: 'LAST_QUARTER', label: 'Last Quarter' },
                 { id: 'YTD', label: 'Year-to-Date' },
+                { id: 'LAST_YEAR', label: 'Last Year' },
                 { id: 'LAST_12_MONTHS', label: 'Last 12 Months' },
               ] as const
             ).map((p) => {

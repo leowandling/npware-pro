@@ -1,7 +1,10 @@
 export type UnionDatePreset =
   | 'CURRENT_MONTH'
+  | 'LAST_MONTH'
+  | 'CURRENT_QUARTER'
   | 'LAST_QUARTER'
   | 'YTD'
+  | 'LAST_YEAR'
   | 'LAST_12_MONTHS'
 
 export interface DateRangePresetResult {
@@ -14,8 +17,11 @@ export interface DateRangePresetResult {
 /**
  * Calculates start and end ISO dates for standard union reporting windows:
  * - Current Month: 1st of month to last calendar day of month
+ * - Last Month: 1st of previous month to last calendar day of previous month
+ * - Current Quarter: 1st of current quarter to last calendar day of current quarter
  * - Last Quarter: prior calendar quarter (Q1-Q4)
  * - Year-to-Date (YTD): Jan 1 of current year to current date
+ * - Last Year: Jan 1 of prior year to Dec 31 of prior year
  * - Last 12 Months: 1 year ago to current date
  */
 export function getUnionDateRangePreset(
@@ -34,6 +40,37 @@ export function getUnionDateRangePreset(
       label: 'Current Month',
       startDate: toIso(yyyy, mIdx + 1, 1),
       endDate: toIso(yyyy, mIdx + 1, lastDay),
+    }
+  }
+
+  if (preset === 'LAST_MONTH') {
+    if (mIdx === 0) {
+      return {
+        preset,
+        label: 'Last Month',
+        startDate: toIso(yyyy - 1, 12, 1),
+        endDate: toIso(yyyy - 1, 12, 31),
+      }
+    }
+    const lastDay = new Date(yyyy, mIdx, 0).getDate()
+    return {
+      preset,
+      label: 'Last Month',
+      startDate: toIso(yyyy, mIdx, 1),
+      endDate: toIso(yyyy, mIdx, lastDay),
+    }
+  }
+
+  if (preset === 'CURRENT_QUARTER') {
+    const q = Math.floor(mIdx / 3) + 1 // 1..4
+    const qStartMonth = (q - 1) * 3 + 1
+    const qEndMonth = qStartMonth + 2
+    const lastDay = new Date(yyyy, qEndMonth, 0).getDate()
+    return {
+      preset,
+      label: `Current Quarter (Q${q})`,
+      startDate: toIso(yyyy, qStartMonth, 1),
+      endDate: toIso(yyyy, qEndMonth, lastDay),
     }
   }
 
@@ -64,6 +101,15 @@ export function getUnionDateRangePreset(
       label: 'Year-to-Date',
       startDate: toIso(yyyy, 1, 1),
       endDate: toIso(yyyy, mIdx + 1, baseDate.getDate()),
+    }
+  }
+
+  if (preset === 'LAST_YEAR') {
+    return {
+      preset,
+      label: `Last Year (${yyyy - 1})`,
+      startDate: toIso(yyyy - 1, 1, 1),
+      endDate: toIso(yyyy - 1, 12, 31),
     }
   }
 

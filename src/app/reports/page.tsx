@@ -19,7 +19,7 @@ const REPORT_TILES = [
   { id: 'employer_export', title: 'Employer Contribution / Billing Export', desc: 'Employer billing worksheet & fringe breakdown' },
   { id: 'shift_count', title: 'Technician Shift Count & Hours', desc: 'Custom date range shift & seniority audit' },
   { id: 'abi_quick_entry', title: 'A–Z ABI Quick-Entry Report', desc: 'Payroll period scoped ABI batch entry & CSV export' },
-  { id: 'employer_venue_summary', title: 'Employer & Venue Shift Count & Hours', desc: 'Aggregated hours, gross wages, and benefits by employer and venue' },
+  { id: 'employer_venue_summary', title: 'Employer & Venue Shift & Hours Summary', desc: 'Aggregated hours, gross wages, and benefits by employer and venue' },
   { id: 'eboard_inf', title: 'E-Board / Stagecraft Infractions', desc: 'Audit crew_infractions by show, tech, or date' },
   { id: 'nlrb', title: 'NLRB & Card Check Report', desc: 'Bargaining unit hours & eligibility export' },
   { id: 'job_details', title: 'Monthly / Yearly Job Details', desc: 'Show volume, headcount & revenue summary' },
