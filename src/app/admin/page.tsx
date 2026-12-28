@@ -3,7 +3,7 @@
 import AdminSubNav from '@/components/AdminSubNav'
 import { ContractRenewalRadarWidget } from '@/components/ContractRenewalRadarWidget'
 import Link from 'next/link'
-import { ShieldCheck, FileText, FileSpreadsheet, Sliders, ArrowRight } from 'lucide-react'
+import { ShieldCheck, FileText, FileSpreadsheet, Sliders, Users, ArrowRight } from 'lucide-react'
 
 export default function AdminDashboardPage() {
   return (
@@ -24,7 +24,7 @@ export default function AdminDashboardPage() {
       <ContractRenewalRadarWidget />
 
       {/* Quick Navigation Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <Link
           href="/admin/cbas"
           className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-cyan-500/50 hover:bg-slate-900 transition-all group"
@@ -50,6 +50,20 @@ export default function AdminDashboardPage() {
           <h2 className="text-base font-bold text-slate-100">Rate Sheets & Levels</h2>
           <p className="text-xs text-slate-400 mt-1">
             Configure Levels 1–30, position overrides, benefits, and Clone Annual + COLA renewals.
+          </p>
+        </Link>
+
+        <Link
+          href="/admin/users"
+          className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-cyan-500/50 hover:bg-slate-900 transition-all group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <Users className="h-6 w-6 text-rose-400" />
+            <ArrowRight className="h-4 w-4 text-slate-500 group-hover:text-rose-400 transition-colors" />
+          </div>
+          <h2 className="text-base font-bold text-slate-100">Users & Security</h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Manage admin, dispatcher, steward roles, committee CBA access, and full-SSN report permissions.
           </p>
         </Link>
 

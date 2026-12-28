@@ -10,6 +10,7 @@ import { ContractRenewalRadarWidget } from '@/components/ContractRenewalRadarWid
 import { CoverSheetPrint, ContributionSheetPrint, TechTearOffsPrint, SignInSheetPrint, DeptHeadSheetPrint, type OrgPrintInfo, type WorkerPrintInfo } from '@/components/UnionPrintReports'
 import { TechShiftCountReport } from '@/components/TechShiftCountReport'
 import { AbiQuickEntryReport } from '@/components/AbiQuickEntryReport'
+import { EmployerVenueSummaryReport } from '@/components/EmployerVenueSummaryReport'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 
@@ -18,6 +19,7 @@ const REPORT_TILES = [
   { id: 'employer_export', title: 'Employer Contribution / Billing Export', desc: 'Employer billing worksheet & fringe breakdown' },
   { id: 'shift_count', title: 'Technician Shift Count & Hours', desc: 'Custom date range shift & seniority audit' },
   { id: 'abi_quick_entry', title: 'A–Z ABI Quick-Entry Report', desc: 'Payroll period scoped ABI batch entry & CSV export' },
+  { id: 'employer_venue_summary', title: 'Employer & Venue Shift Count & Hours', desc: 'Aggregated hours, gross wages, and benefits by employer and venue' },
   { id: 'eboard_inf', title: 'E-Board / Stagecraft Infractions', desc: 'Audit crew_infractions by show, tech, or date' },
   { id: 'nlrb', title: 'NLRB & Card Check Report', desc: 'Bargaining unit hours & eligibility export' },
   { id: 'job_details', title: 'Monthly / Yearly Job Details', desc: 'Show volume, headcount & revenue summary' },
@@ -359,6 +361,8 @@ export default function ReportsHubPage() {
         <TechShiftCountReport crew={crew} orgSettings={org} />
       ) : activeTile === 'abi_quick_entry' ? (
         <AbiQuickEntryReport />
+      ) : activeTile === 'employer_venue_summary' ? (
+        <EmployerVenueSummaryReport />
       ) : activeTile !== 'emp_export' ? (
         <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-8 text-center space-y-3">
           <h3 className="text-base font-bold text-amber-300">

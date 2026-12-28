@@ -1,13 +1,11 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import AdminSubNav from '@/components/AdminSubNav'
 import { HelpBubble } from '@/components/HelpBubble'
 import HelpTip from '@/components/HelpTip'
 import {
-  ELEVATED_ROLES,
-  ROLE_OPTIONS,
   formatMaskedSsn,
   isElevatedRole,
   normalizeRole,
@@ -16,22 +14,27 @@ import {
 import { useUserPermissions } from '@/lib/useUserRole'
 import type { TableRow } from '@/lib/supabase'
 
-type SecurityCrewRow = Pick<
-  TableRow<'crew_members'>,
-  | 'id'
-  | 'first_name'
-  | 'last_name'
-  | 'full_name'
-  | 'email'
-  | 'phone'
-  | 'sen_number'
-  | 'role'
-  | 'can_view_full_ssn'
-  | 'is_committee_member'
-  | 'last4_ssn'
-  | 'active'
-> & {
-  auth_user_id?: string | null
+type ExtendedRole = AppRole | 'EMPLOYER'
+
+const ROLE_OPTIONS: readonly ExtendedRole[] = ['ADMIN', 'DISPATCHER', 'STEWARD', 'CREW', 'EMPLOYER'] as const
+
+interface UnifiedUserRow {
+  id: string // crew_members.id or profile id
+  crew_member_id: string | null
+  profile_id: string | null
+  auth_user_id: string | null
+  first_name: string
+  last_name: string
+  email: string | null
+  phone: string | null
+  sen_number: number | null
+  role: ExtendedRole
+  can_view_full_ssn: boolean
+  is_committee_member: boolean
+  last4_ssn: string | null
+  active: boolean | null
+  has_profile: boolean
+  profile_data?: any
 }
 
 interface SecurityAuditDetails {
@@ -58,24 +61,98 @@ const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
 
-const ROLE_BADGE_STYLES: Record<AppRole, string> = {
+const ROLE_BADGE_STYLES: Record<string, string> = {
   ADMIN: 'border-rose-500/50 bg-rose-950/70 text-rose-200',
   DISPATCHER: 'border-cyan-500/50 bg-cyan-950/70 text-cyan-200',
   STEWARD: 'border-amber-500/50 bg-amber-950/70 text-amber-200',
+  EMPLOYER: 'border-indigo-500/50 bg-indigo-950/70 text-indigo-200',
   CREW: 'border-slate-700 bg-slate-900 text-slate-300',
+}
+
+async function fetchAllCrewMembers(client: typeof sb) {
+  let allRows: any[] = []
+  let from = 0
+  const pageSize = 1000
+  let keepFetching = true
+  let lastError: any = null
+
+  while (keepFetching && from <= 4000) {
+    const { data, error } = await client
+      .from('crew_members')
+      .select('*')
+      .order('last_name', { ascending: true })
+      .range(from, from + pageSize - 1)
+
+    if (error) {
+      lastError = error
+      keepFetching = false
+      break
+    }
+    if (!data || data.length === 0) {
+      keepFetching = false
+      break
+    }
+    allRows = allRows.concat(data)
+    if (data.length < pageSize) {
+      keepFetching = false
+    } else {
+      from += pageSize
+    }
+  }
+  return { data: allRows, error: lastError }
+}
+
+async function fetchAllProfiles(client: typeof sb) {
+  try {
+    let allRows: any[] = []
+    let from = 0
+    const pageSize = 1000
+    let keepFetching = true
+
+    while (keepFetching) {
+      const { data, error } = await client
+        .from('profiles')
+        .select('*')
+        .range(from, from + pageSize - 1)
+
+      if (error || !data || data.length === 0) {
+        keepFetching = false
+        break
+      }
+      allRows = allRows.concat(data)
+      if (data.length < pageSize) {
+        keepFetching = false
+      } else {
+        from += pageSize
+      }
+    }
+    return allRows
+  } catch {
+    return []
+  }
 }
 
 export default function AdminUsersSecurityPage() {
   const perms = useUserPermissions(sb)
   const [org, setOrg] = useState<TableRow<'org_settings'> | null>(null)
-  const [elevatedUsers, setElevatedUsers] = useState<SecurityCrewRow[]>([])
+  const [unifiedUsers, setUnifiedUsers] = useState<UnifiedUserRow[]>([])
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLogRow[]>([])
-  const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'DISPATCHER' | 'STEWARD'>('ALL')
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'ELEVATED' | 'ADMIN' | 'DISPATCHER' | 'STEWARD' | 'CREW' | 'EMPLOYER'>('ALL')
   const [searchTerm, setSearchTerm] = useState('')
-  const [searchResults, setSearchResults] = useState<SecurityCrewRow[]>([])
-  const [searching, setSearching] = useState(false)
-  const [promoteRole, setPromoteRole] = useState<AppRole>('DISPATCHER')
-  const [promoteSsn, setPromoteSsn] = useState(false)
+
+  // Smart Combobox State
+  const [comboboxQuery, setComboboxQuery] = useState('')
+  const [selectedUser, setSelectedUser] = useState<UnifiedUserRow | null>(null)
+  const [isComboboxOpen, setIsComboboxOpen] = useState(false)
+  const [comboboxHighlightIdx, setComboboxHighlightIdx] = useState(0)
+  const comboboxRef = useRef<HTMLDivElement>(null)
+
+  // Assignment / Provisioning state
+  const [assignRole, setAssignRole] = useState<ExtendedRole>('ADMIN')
+  const [assignSsn, setAssignSsn] = useState(true)
+  const [assignCommittee, setAssignCommittee] = useState(false)
+  const [assigning, setAssigning] = useState(false)
+
   const [busyId, setBusyId] = useState<string | null>(null)
   const [msg, setMsg] = useState('')
   const [errMsg, setErrMsg] = useState<string | null>(null)
@@ -87,25 +164,117 @@ export default function AdminUsersSecurityPage() {
 
   const loadData = async () => {
     setErrMsg(null)
-    const [orgRes, crewRes, logRes] = await Promise.all([
+    const [orgRes, crewRes, profileRows, logRes] = await Promise.all([
       sb.from('org_settings').select('*').limit(1).maybeSingle(),
-      sb
-        .from('crew_members')
-        .select('id, first_name, last_name, full_name, email, phone, sen_number, role, can_view_full_ssn, is_committee_member, auth_user_id, last4_ssn, active')
-        .or('role.ilike.admin,role.ilike.dispatcher,role.ilike.steward,can_view_full_ssn.eq.true,is_committee_member.eq.true')
-        .order('last_name'),
+      fetchAllCrewMembers(sb),
+      fetchAllProfiles(sb),
       sb
         .from('security_audit_logs')
         .select('id, action, details, created_at, actor_crew_id, target_crew_id')
         .order('created_at', { ascending: false })
-        .limit(25),
+        .limit(50),
     ])
 
     if (orgRes.error) setErrMsg(`Org settings load failed: ${orgRes.error.message}`)
-    if (crewRes.error) setErrMsg(`Users load failed: ${crewRes.error.message}`)
+    if (crewRes.error) {
+      setErrMsg((prev) => (prev ? `${prev} | Crew load failed: ${crewRes.error.message}` : `Crew load failed: ${crewRes.error.message}`))
+    }
+
+    const crewRows = crewRes.data || []
+
+    const profileMapByCrewId = new Map<string, any>()
+    const profileMapByEmail = new Map<string, any>()
+    const profileMapById = new Map<string, any>()
+
+    for (const p of profileRows) {
+      if (p.crew_member_id) profileMapByCrewId.set(String(p.crew_member_id), p)
+      if (p.email) profileMapByEmail.set(String(p.email).toLowerCase().trim(), p)
+      if (p.id) profileMapById.set(String(p.id), p)
+    }
+
+    const merged: UnifiedUserRow[] = []
+    const matchedProfileIds = new Set<string>()
+
+    for (const c of crewRows) {
+      const cId = String(c.id)
+      const cEmail = c.email ? String(c.email).toLowerCase().trim() : ''
+      const cAuthId = c.auth_user_id ? String(c.auth_user_id) : ''
+
+      let matchedProfile = profileMapByCrewId.get(cId) || (cAuthId ? profileMapById.get(cAuthId) : null) || (cEmail ? profileMapByEmail.get(cEmail) : null)
+
+      if (matchedProfile && matchedProfile.id) {
+        matchedProfileIds.add(String(matchedProfile.id))
+      }
+
+      const hasProfile = Boolean(matchedProfile)
+      const roleStr = String(matchedProfile?.role || c.role || 'CREW').toUpperCase() as ExtendedRole
+
+      let lastName = c.last_name ? String(c.last_name).trim() : ''
+      let firstName = c.first_name ? String(c.first_name).trim() : ''
+      if (!lastName && !firstName) {
+        if (c.full_name) {
+          const parts = String(c.full_name).trim().split(/\s+/)
+          lastName = parts.pop() || ''
+          firstName = parts.join(' ') || ''
+        } else if (c.email) {
+          lastName = String(c.email)
+          firstName = ''
+        } else {
+          lastName = 'Unknown'
+          firstName = 'Crew'
+        }
+      }
+
+      merged.push({
+        id: cId,
+        crew_member_id: cId,
+        profile_id: matchedProfile?.id || null,
+        auth_user_id: c.auth_user_id || matchedProfile?.id || null,
+        first_name: firstName,
+        last_name: lastName,
+        email: c.email || matchedProfile?.email || null,
+        phone: c.phone || matchedProfile?.phone || null,
+        sen_number: c.sen_number != null ? Number(c.sen_number) : null,
+        role: roleStr,
+        can_view_full_ssn: Boolean(c.can_view_full_ssn ?? matchedProfile?.can_view_full_ssn),
+        is_committee_member: Boolean(c.is_committee_member ?? matchedProfile?.is_committee_member),
+        last4_ssn: c.last4_ssn || null,
+        active: c.active !== false,
+        has_profile: hasProfile,
+        profile_data: matchedProfile || null,
+      })
+    }
+
+    for (const p of profileRows) {
+      if (matchedProfileIds.has(String(p.id))) continue
+      merged.push({
+        id: String(p.id),
+        crew_member_id: p.crew_member_id ? String(p.crew_member_id) : null,
+        profile_id: String(p.id),
+        auth_user_id: String(p.id),
+        first_name: p.first_name || 'Auth',
+        last_name: p.last_name || 'User',
+        email: p.email || null,
+        phone: p.phone || null,
+        sen_number: null,
+        role: String(p.role || 'CREW').toUpperCase() as ExtendedRole,
+        can_view_full_ssn: Boolean(p.can_view_full_ssn),
+        is_committee_member: Boolean(p.is_committee_member),
+        last4_ssn: null,
+        active: true,
+        has_profile: true,
+        profile_data: p,
+      })
+    }
+
+    merged.sort((a, b) => {
+      const cmp = (a.last_name || '').localeCompare(b.last_name || '', undefined, { sensitivity: 'accent' })
+      if (cmp !== 0) return cmp
+      return (a.first_name || '').localeCompare(b.first_name || '', undefined, { sensitivity: 'accent' })
+    })
 
     setOrg(orgRes.data || null)
-    setElevatedUsers(crewRes.data || [])
+    setUnifiedUsers(merged)
     setAuditLogs(logRes.data || [])
   }
 
@@ -119,33 +288,48 @@ export default function AdminUsersSecurityPage() {
     }
   }, [])
 
+  // Close combobox when clicking outside
   useEffect(() => {
-    const q = searchTerm.trim()
-    if (q.length < 2) return
-    let cancelled = false
-    const timer = setTimeout(async () => {
-      if (cancelled) return
-      setSearching(true)
-      const safe = q.replace(/[%_,]/g, '')
-      const { data } = await sb
-        .from('crew_members')
-        .select('id, first_name, last_name, full_name, email, phone, sen_number, role, can_view_full_ssn, is_committee_member, last4_ssn, active')
-        .or(`last_name.ilike.%${safe}%,first_name.ilike.%${safe}%,email.ilike.%${safe}%`)
-        .order('last_name')
-        .limit(15)
-      if (!cancelled) {
-        setSearchResults(data || [])
-        setSearching(false)
+    function handleClickOutside(e: MouseEvent) {
+      if (comboboxRef.current && !comboboxRef.current.contains(e.target as Node)) {
+        setIsComboboxOpen(false)
       }
-    }, 220)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
     }
-  }, [searchTerm])
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
-  const visibleSearchResults = searchTerm.trim().length >= 2 ? searchResults : []
-  const isSearching = searchTerm.trim().length >= 2 && searching
+  // Ranked search logic for combobox
+  const rankedComboboxResults = useMemo(() => {
+    const q = comboboxQuery.trim().toLowerCase()
+    if (!q) return unifiedUsers.slice(0, 100)
+
+    const scored = unifiedUsers.map((u) => {
+      const lastName = (u.last_name || '').toLowerCase()
+      const firstName = (u.first_name || '').toLowerCase()
+      const email = (u.email || '').toLowerCase()
+      const senStr = u.sen_number != null ? String(u.sen_number) : ''
+      const fullName = `${lastName} ${firstName}`
+
+      let score = 0
+      if (lastName.startsWith(q)) score += 1000
+      else if (firstName.startsWith(q)) score += 800
+      else if (fullName.startsWith(q)) score += 750
+      else if (email.startsWith(q)) score += 700
+      else if (lastName.includes(q)) score += 500
+      else if (firstName.includes(q)) score += 400
+      else if (email.includes(q)) score += 300
+      else if (senStr.includes(q)) score += 200
+      else score = -1
+
+      return { u, score }
+    })
+
+    return scored
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || (a.u.last_name || '').localeCompare(b.u.last_name || ''))
+      .map((item) => item.u)
+  }, [unifiedUsers, comboboxQuery])
 
   async function logSecurityAction(
     action: string,
@@ -179,12 +363,96 @@ export default function AdminUsersSecurityPage() {
     void loadData()
   }
 
+  async function handleAssignUserPermissions(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selectedUser) {
+      setErrMsg('Please select a valid employee from the combobox.')
+      return
+    }
+
+    setAssigning(true)
+    setErrMsg(null)
+
+    const effectiveFullSsn = assignRole === 'CREW' ? false : assignSsn
+    const crewIdToUpdate = selectedUser.crew_member_id || selectedUser.id
+
+    if (crewIdToUpdate) {
+      const { error: crewErr } = await sb
+        .from('crew_members')
+        .update({
+          role: assignRole,
+          can_view_full_ssn: effectiveFullSsn,
+          is_committee_member: assignCommittee,
+          active: true,
+        })
+        .eq('id', crewIdToUpdate)
+
+      if (crewErr) {
+        setAssigning(false)
+        setErrMsg(`Failed to update crew member: ${crewErr.message}`)
+        return
+      }
+    }
+
+    if (selectedUser.profile_id || selectedUser.auth_user_id) {
+      const profileTargetId = selectedUser.profile_id || selectedUser.auth_user_id
+      try {
+        await sb.from('profiles').update({
+          role: assignRole,
+          can_view_full_ssn: effectiveFullSsn,
+          is_committee_member: assignCommittee,
+        }).eq('id', profileTargetId)
+      } catch {
+        // optional
+      }
+    } else {
+      try {
+        await sb.from('profiles').upsert({
+          id: crewIdToUpdate,
+          crew_member_id: crewIdToUpdate,
+          first_name: selectedUser.first_name,
+          last_name: selectedUser.last_name,
+          email: selectedUser.email,
+          role: assignRole,
+        }, { onConflict: 'id' })
+      } catch {
+        // optional
+      }
+    }
+
+    setAssigning(false)
+    await logSecurityAction('USER_ACCOUNT_PROVISIONED', crewIdToUpdate, {
+      user_name: `${selectedUser.last_name || ''}, ${selectedUser.first_name || ''}`.trim(),
+      role: assignRole,
+      email: selectedUser.email,
+      can_view_full_ssn: effectiveFullSsn,
+      is_committee_member: assignCommittee,
+      note: selectedUser.has_profile ? 'Updated existing profile' : 'Crew roster saved; pending Auth profile creation',
+    })
+
+    flash(`Successfully assigned ${assignRole} role to ${selectedUser.first_name} ${selectedUser.last_name}!`)
+    setSelectedUser(null)
+    setComboboxQuery('')
+    setAssignRole('ADMIN')
+    setAssignSsn(true)
+    setAssignCommittee(false)
+    void loadData()
+  }
+
   async function updateUserSecurity(
-    user: SecurityCrewRow,
-    nextRole: AppRole,
+    user: UnifiedUserRow,
+    nextRole: ExtendedRole,
     nextCanViewFullSsn: boolean,
     nextIsCommitteeMember?: boolean
   ) {
+    const currentAdminCount = unifiedUsers.filter((u) => normalizeRole(u.role) === 'ADMIN').length
+    if (normalizeRole(user.role) === 'ADMIN' && nextRole !== 'ADMIN' && currentAdminCount <= 2) {
+      setErrMsg(
+        `Cannot demote ${user.last_name}, ${user.first_name}: NPware Pro requires at least 2 active Admin accounts to prevent administrative lockout.`
+      )
+      return
+    }
+
     const effectiveFullSsn = nextRole === 'CREW' ? false : nextCanViewFullSsn
     const effectiveCommittee =
       nextIsCommitteeMember !== undefined
@@ -192,20 +460,41 @@ export default function AdminUsersSecurityPage() {
         : Boolean(user.is_committee_member)
     setBusyId(String(user.id))
     setErrMsg(null)
-    const { error } = await sb
-      .from('crew_members')
-      .update({
-        role: nextRole,
-        can_view_full_ssn: effectiveFullSsn,
-        is_committee_member: effectiveCommittee,
-      })
-      .eq('id', user.id)
-    setBusyId(null)
-    if (error) {
-      setErrMsg(`Could not update ${user.last_name}: ${error.message}`)
-      return
+
+    const crewIdToUpdate = user.crew_member_id || user.id
+
+    if (crewIdToUpdate) {
+      const { error: crewErr } = await sb
+        .from('crew_members')
+        .update({
+          role: nextRole,
+          can_view_full_ssn: effectiveFullSsn,
+          is_committee_member: effectiveCommittee,
+        })
+        .eq('id', crewIdToUpdate)
+
+      if (crewErr) {
+        setBusyId(null)
+        setErrMsg(`Could not update crew member: ${crewErr.message}`)
+        return
+      }
     }
-    await logSecurityAction('USER_SECURITY_UPDATED', String(user.id), {
+
+    if (user.profile_id || user.auth_user_id || user.has_profile) {
+      const profileId = user.profile_id || user.auth_user_id || user.id
+      try {
+        await sb.from('profiles').update({
+          role: nextRole,
+          can_view_full_ssn: effectiveFullSsn,
+          is_committee_member: effectiveCommittee,
+        }).eq('id', profileId)
+      } catch {
+        // optional
+      }
+    }
+
+    setBusyId(null)
+    await logSecurityAction('USER_SECURITY_UPDATED', crewIdToUpdate, {
       user_name: `${user.last_name || ''}, ${user.first_name || ''}`.trim(),
       previous_role: normalizeRole(user.role),
       new_role: nextRole,
@@ -213,52 +502,79 @@ export default function AdminUsersSecurityPage() {
       new_can_view_full_ssn: effectiveFullSsn,
       previous_is_committee_member: Boolean(user.is_committee_member),
       new_is_committee_member: effectiveCommittee,
+      has_profile: user.has_profile,
+      profile_note: user.has_profile ? 'Updated profiles table' : 'Crew roster permissions saved (Auth login profile pending signup)',
     })
+
     flash(
-      `Updated ${user.last_name}, ${user.first_name} -> ${nextRole}${effectiveCommittee ? ' + Committee CBA Access' : ''}${effectiveFullSsn ? ' (Full SSN Report Access)' : ''}`
+      `Updated ${user.last_name}, ${user.first_name} -> ${nextRole}${effectiveCommittee ? ' + Committee' : ''}${effectiveFullSsn ? ' (Full SSN)' : ''}`
     )
-    setSearchTerm('')
-    setSearchResults([])
-    await loadData()
+    void loadData()
   }
 
-  const filteredElevated = useMemo(() => {
-    return elevatedUsers.filter((u) => {
+  const filteredUsers = useMemo(() => {
+    return unifiedUsers.filter((u) => {
       const r = normalizeRole(u.role)
-      if (roleFilter !== 'ALL' && r !== roleFilter) return false
-      return isElevatedRole(r) || Boolean(u.can_view_full_ssn) || Boolean(u.is_committee_member)
+      const roleUpper = String(u.role).toUpperCase()
+
+      if (roleFilter === 'ELEVATED') {
+        if (!isElevatedRole(r) && roleUpper !== 'EMPLOYER') return false
+      } else if (roleFilter === 'ADMIN') {
+        if (r !== 'ADMIN') return false
+      } else if (roleFilter === 'DISPATCHER') {
+        if (r !== 'DISPATCHER') return false
+      } else if (roleFilter === 'STEWARD') {
+        if (r !== 'STEWARD') return false
+      } else if (roleFilter === 'CREW') {
+        if (r !== 'CREW') return false
+      } else if (roleFilter === 'EMPLOYER') {
+        if (roleUpper !== 'EMPLOYER') return false
+      }
+
+      if (searchTerm.trim()) {
+        const q = searchTerm.trim().toLowerCase()
+        const name = `${u.last_name || ''}, ${u.first_name || ''}`.toLowerCase()
+        const email = (u.email || '').toLowerCase()
+        const rStr = roleUpper.toLowerCase()
+        if (!name.includes(q) && !email.includes(q) && !rStr.includes(q)) return false
+      }
+      return true
     })
-  }, [elevatedUsers, roleFilter])
+  }, [unifiedUsers, roleFilter, searchTerm])
 
   const counts = useMemo(() => {
-    const out = { ADMIN: 0, DISPATCHER: 0, STEWARD: 0, FULL_SSN: 0 }
-    for (const u of elevatedUsers) {
-      const r = normalizeRole(u.role)
+    const out = { ADMIN: 0, DISPATCHER: 0, STEWARD: 0, CREW: 0, EMPLOYER: 0, FULL_SSN: 0, ACTIVE_LOGINS: 0 }
+    for (const u of unifiedUsers) {
+      const r = String(u.role).toUpperCase()
       if (r === 'ADMIN') out.ADMIN++
       else if (r === 'DISPATCHER') out.DISPATCHER++
       else if (r === 'STEWARD') out.STEWARD++
+      else if (r === 'EMPLOYER') out.EMPLOYER++
+      else out.CREW++
+
       if (u.can_view_full_ssn) out.FULL_SSN++
+      if (u.has_profile || u.auth_user_id) out.ACTIVE_LOGINS++
     }
     return out
-  }, [elevatedUsers])
+  }, [unifiedUsers])
 
   const userNameMap = useMemo(() => {
     const m = new Map<string, string>()
-    for (const u of elevatedUsers) {
-      m.set(String(u.id), `${u.last_name || ''}, ${u.first_name || ''}`.trim())
+    for (const u of unifiedUsers) {
+      m.set(String(u.crew_member_id || u.id), `${u.last_name || ''}, ${u.first_name || ''}`.trim())
     }
     return m
-  }, [elevatedUsers])
+  }, [unifiedUsers])
 
   return (
-    <div className="p-4 max-w-5xl mx-auto space-y-4 text-xs text-slate-100">
+    <div className="p-4 max-w-6xl mx-auto space-y-4 text-xs text-slate-100">
       <AdminSubNav />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold text-white">Users, Elevated Roles &amp; SSN Governance</h1>
+          <h1 className="text-xl font-bold text-white">Users, Crew Roster &amp; Security Directory</h1>
           <p className="text-xs text-slate-400">
-            Audit Admin, Dispatcher, and Steward permissions and strictly control full-SSN report access.
+            Unified directory combining full crew roster members and auth profiles with granular permission controls.
           </p>
         </div>
         {msg && (
@@ -269,13 +585,19 @@ export default function AdminUsersSecurityPage() {
       </div>
 
       {errMsg && (
-        <div className="rounded border border-rose-500/50 bg-rose-950/60 px-3 py-2 text-rose-200">
+        <div className="rounded border border-rose-500/50 bg-rose-950/60 px-3 py-2 text-rose-200 font-semibold">
           {errMsg}
         </div>
       )}
 
+      {counts.ADMIN < 2 && (
+        <div className="rounded border border-amber-500/50 bg-amber-950/60 px-3 py-2 text-amber-200">
+          ⚠️ <strong>Lockout Protection Warning:</strong> Fewer than 2 active Admin accounts detected ({counts.ADMIN} active). NPware Pro requires at least 2 active Admin accounts to prevent administrative lockout.
+        </div>
+      )}
+
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
         <div className="rounded-lg border border-rose-500/30 bg-[#1E293B] p-3">
           <div className="text-[10px] font-bold uppercase text-rose-300">Admins</div>
           <div className="mt-1 text-2xl font-black text-white">{counts.ADMIN}</div>
@@ -288,9 +610,13 @@ export default function AdminUsersSecurityPage() {
           <div className="text-[10px] font-bold uppercase text-amber-300">Stewards</div>
           <div className="mt-1 text-2xl font-black text-white">{counts.STEWARD}</div>
         </div>
+        <div className="rounded-lg border border-slate-700 bg-[#1E293B] p-3">
+          <div className="text-[10px] font-bold uppercase text-slate-300">Crew / Techs</div>
+          <div className="mt-1 text-2xl font-black text-white">{counts.CREW}</div>
+        </div>
         <div className="rounded-lg border border-emerald-500/30 bg-[#1E293B] p-3">
-          <div className="text-[10px] font-bold uppercase text-emerald-300">Full SSN Authorized</div>
-          <div className="mt-1 text-2xl font-black text-white">{counts.FULL_SSN}</div>
+          <div className="text-[10px] font-bold uppercase text-emerald-300">Active Logins</div>
+          <div className="mt-1 text-2xl font-black text-white">{counts.ACTIVE_LOGINS} / {unifiedUsers.length}</div>
         </div>
       </div>
 
@@ -325,98 +651,189 @@ export default function AdminUsersSecurityPage() {
         </div>
       </div>
 
-      {/* Grant Elevated Access */}
+      {/* Smart Type-Ahead Employee / User Combobox Assignment */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-cyan-300">Grant Elevated Role or Full-SSN Report Access</h2>
-          <span className="text-[11px] text-slate-400">Search crew by name or email to promote</span>
+          <h2 className="text-sm font-bold text-emerald-300">Assign Role &amp; Permissions to Employee / User</h2>
+          <span className="text-[11px] text-slate-400">Search roster with type-ahead ranked matching</span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-          <input
-            type="search"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Type at least 2 letters (last name, first name, or email)..."
-            className="md:col-span-6 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-          />
-          <select
-            value={promoteRole}
-            onChange={(e) => setPromoteRole(e.target.value as AppRole)}
-            className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-semibold text-cyan-200"
-          >
-            {ELEVATED_ROLES.map((r) => (
-              <option key={r} value={r}>
-                Assign Role: {r}
-              </option>
-            ))}
-          </select>
-          <label className="md:col-span-3 flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={promoteSsn}
-              onChange={(e) => setPromoteSsn(e.target.checked)}
-              className="accent-rose-400"
-            />
-            <span>Full SSN Flag</span>
-          </label>
-        </div>
+        <form onSubmit={handleAssignUserPermissions} className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="md:col-span-6 space-y-1.5 relative" ref={comboboxRef}>
+            <label className="block text-[11px] font-bold text-slate-300">Employee / User Search</label>
+            <div className="relative">
+              <input
+                type="text"
+                value={selectedUser ? `${selectedUser.last_name}, ${selectedUser.first_name} (${selectedUser.email || 'No email'})` : comboboxQuery}
+                onChange={(e) => {
+                  setSelectedUser(null)
+                  setComboboxQuery(e.target.value)
+                  setIsComboboxOpen(true)
+                  setComboboxHighlightIdx(0)
+                }}
+                onFocus={() => setIsComboboxOpen(true)}
+                onKeyDown={(e) => {
+                  if (!isComboboxOpen) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setIsComboboxOpen(true)
+                    return
+                  }
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setComboboxHighlightIdx((prev) => Math.min(prev + 1, rankedComboboxResults.length - 1))
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setComboboxHighlightIdx((prev) => Math.max(prev - 1, 0))
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault()
+                    const chosen = rankedComboboxResults[comboboxHighlightIdx]
+                    if (chosen) {
+                      setSelectedUser(chosen)
+                      setComboboxQuery('')
+                      setIsComboboxOpen(false)
+                    }
+                  } else if (e.key === 'Escape') {
+                    setIsComboboxOpen(false)
+                  }
+                }}
+                placeholder="Type last name, first name, email, or sen #..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              {selectedUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedUser(null)
+                    setComboboxQuery('')
+                  }}
+                  className="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-white"
+                >
+                  ✕ Clear
+                </button>
+              )}
+            </div>
 
-        {isSearching && <div className="text-[11px] text-slate-400">Searching roster...</div>}
-
-        {visibleSearchResults.length > 0 && (
-          <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 divide-y divide-slate-800">
-            {visibleSearchResults.map((u) => {
-              const curRole = normalizeRole(u.role)
-              return (
-                <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <div>
-                    <div className="font-bold text-white">
-                      {u.last_name}, {u.first_name}{' '}
-                      {u.sen_number != null && <span className="font-mono text-[10px] text-amber-300">#{u.sen_number}</span>}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {u.email || 'No email'} &bull; Current:{' '}
-                      <span className="font-semibold text-slate-200">{curRole}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyId === String(u.id)}
-                    onClick={() => void updateUserSecurity(u, promoteRole, promoteSsn)}
-                    className="rounded bg-cyan-500 px-3 py-1 font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-                  >
-                    Grant {promoteRole}
-                    {promoteSsn ? ' + Full SSN' : ''}
-                  </button>
+            {isComboboxOpen && (
+              <div className="absolute z-50 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-cyan-500/40 bg-slate-950 shadow-2xl divide-y divide-slate-800">
+                <div className="px-3 py-1.5 bg-slate-900 text-[10px] font-bold text-slate-400 border-b border-slate-800 flex justify-between items-center sticky top-0 z-10">
+                  <span>Showing {rankedComboboxResults.length} of {unifiedUsers.length} crew/users</span>
+                  <span>Use ↑↓ and Enter</span>
                 </div>
-              )
-            })}
+                {rankedComboboxResults.length === 0 ? (
+                  <div className="p-3 text-center text-slate-400">No matching employees found.</div>
+                ) : (
+                  rankedComboboxResults.map((u, idx) => {
+                    const isHighlighted = idx === comboboxHighlightIdx
+                    const listSen = u.sen_number != null ? `Sen #${u.sen_number}` : 'No Sen#'
+                    return (
+                      <div
+                        key={u.id}
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          setSelectedUser(u)
+                          setComboboxQuery('')
+                          setIsComboboxOpen(false)
+                        }}
+                        onMouseEnter={() => setComboboxHighlightIdx(idx)}
+                        className={`cursor-pointer px-3 py-2 transition ${
+                          isHighlighted ? 'bg-cyan-950/80 text-cyan-200' : 'hover:bg-slate-900 text-slate-200'
+                        }`}
+                      >
+                        <div className="font-bold text-white">
+                          {u.last_name}, {u.first_name}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {u.email || 'No email'} &bull; {listSen} &bull; Role: <span className="font-semibold text-cyan-300">{u.role}</span>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            )}
+            {!selectedUser && (
+              <div className="text-[10px] text-slate-400">Use arrow keys and Enter to select from dropdown.</div>
+            )}
           </div>
-        )}
+
+          <div className="md:col-span-3 space-y-1.5">
+            <label className="block text-[11px] font-bold text-slate-300">Assigned Role</label>
+            <select
+              value={assignRole}
+              onChange={(e) => setAssignRole(e.target.value as ExtendedRole)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-semibold text-cyan-200"
+            >
+              {ROLE_OPTIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3 space-y-1.5">
+            <label className="block text-[11px] font-bold text-slate-300">CBA Committee Access</label>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-200 cursor-pointer h-[38px]">
+              <input
+                type="checkbox"
+                checked={assignCommittee}
+                onChange={(e) => setAssignCommittee(e.target.checked)}
+                className="accent-cyan-400 h-4 w-4"
+              />
+              <span>Committee Member</span>
+            </label>
+          </div>
+
+          <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-800">
+            <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={assignSsn}
+                onChange={(e) => setAssignSsn(e.target.checked)}
+                className="accent-rose-400 h-4 w-4"
+              />
+              <span>Grant Full-SSN Report Access on Assignment</span>
+            </label>
+            <button
+              type="submit"
+              disabled={assigning || !selectedUser}
+              className="rounded bg-emerald-500 px-4 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {assigning ? 'Saving Permissions...' : 'Save & Assign Role'}
+            </button>
+          </div>
+        </form>
       </div>
 
-      {/* Elevated-Roles Audit List */}
+      {/* Security Directory & Crew Roster Table */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-amber-300">
-            Elevated-Roles Audit List ({filteredElevated.length})
+            Security Directory &amp; Crew Roster ({filteredUsers.length} of {unifiedUsers.length})
           </h2>
-          <div className="flex flex-wrap gap-1.5">
-            {(['ALL', 'ADMIN', 'DISPATCHER', 'STEWARD'] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setRoleFilter(tab)}
-                className={`rounded-md px-2.5 py-1 font-bold transition ${
-                  roleFilter === tab
-                    ? 'bg-cyan-500 text-slate-950'
-                    : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {tab === 'ALL' ? 'All Elevated' : tab}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Filter by name, email, or role..."
+              className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {(['ALL', 'ELEVATED', 'ADMIN', 'DISPATCHER', 'STEWARD', 'CREW', 'EMPLOYER'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setRoleFilter(tab)}
+                  className={`rounded-md px-2.5 py-1 font-bold transition ${
+                    roleFilter === tab
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -424,63 +841,68 @@ export default function AdminUsersSecurityPage() {
           <table className="w-full text-left">
             <thead className="bg-slate-900 text-[11px] uppercase text-slate-400">
               <tr>
-                <th className="p-2.5">User</th>
-                <th className="p-2.5">Contact &amp; Auth</th>
+                <th className="p-2.5">Account Status</th>
+                <th className="p-2.5">Name (Last, First)</th>
+                <th className="p-2.5">Email</th>
+                <th className="p-2.5">List / Sen#</th>
                 <th className="p-2.5">Role</th>
                 <th className="p-2.5">
                   <span className="inline-flex items-center gap-1">
-                    <span>Committee (CBA)</span>
+                    <span>Committee</span>
                     <HelpBubble
                       title="Committee Member (CBA Access)"
                       text="Allows named Bargaining/Executive Committee members on the roster to view all Master CBA PDFs and use Ask Your CBA."
                     />
                   </span>
                 </th>
-                <th className="p-2.5">Full SSN Report Access</th>
+                <th className="p-2.5">Full SSN Report</th>
                 <th className="p-2.5">Masked SSN</th>
                 <th className="p-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 bg-slate-950/60">
-              {filteredElevated.length === 0 ? (
+              {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-6 text-center text-slate-400">
-                    No users match this elevated-role filter yet.
+                  <td colSpan={9} className="p-6 text-center text-slate-400">
+                    No users match this filter.
                   </td>
                 </tr>
               ) : (
-                filteredElevated.map((u) => {
-                  const role = normalizeRole(u.role)
+                filteredUsers.map((u) => {
+                  const role = String(u.role).toUpperCase()
                   const isBusy = busyId === String(u.id)
                   return (
                     <tr key={u.id} className="hover:bg-slate-900/70">
                       <td className="p-2.5">
-                        <div className="font-bold text-white">
-                          {u.last_name}, {u.first_name}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          {u.sen_number != null ? `Sen #${u.sen_number}` : 'No Sen #'} &bull;{' '}
-                          {u.active === false ? 'Archived' : 'Active'}
-                        </div>
+                        {u.has_profile || u.auth_user_id ? (
+                          <span className="rounded border border-emerald-500/40 bg-emerald-950/70 px-2 py-0.5 font-bold text-emerald-300">
+                            Active Login
+                          </span>
+                        ) : (
+                          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-400">
+                            Crew Roster Only
+                          </span>
+                        )}
                       </td>
-                      <td className="p-2.5">
-                        <div className="text-slate-200">{u.email || '—'}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {u.auth_user_id ? 'Auth Linked' : 'No Login Linked Yet'}
-                        </div>
+                      <td className="p-2.5 font-bold text-white">
+                        {u.last_name}, {u.first_name}
+                      </td>
+                      <td className="p-2.5 text-slate-200">{u.email || '—'}</td>
+                      <td className="p-2.5 font-mono text-amber-300">
+                        {u.sen_number != null ? `#${u.sen_number}` : '—'}
                       </td>
                       <td className="p-2.5">
                         <select
                           disabled={isBusy}
                           value={role}
                           onChange={(e) =>
-                            void updateUserSecurity(u, e.target.value as AppRole, Boolean(u.can_view_full_ssn))
+                            void updateUserSecurity(u, e.target.value as ExtendedRole, Boolean(u.can_view_full_ssn))
                           }
-                          className={`rounded border px-2 py-1 font-bold ${ROLE_BADGE_STYLES[role]}`}
+                          className={`rounded border px-2 py-1 font-bold ${ROLE_BADGE_STYLES[role] || ROLE_BADGE_STYLES.CREW}`}
                         >
                           {ROLE_OPTIONS.map((opt) => (
                             <option key={opt} value={opt} className="bg-slate-900 text-white">
-                              {opt}
+                              {opt.toLowerCase()}
                             </option>
                           ))}
                         </select>
@@ -494,7 +916,7 @@ export default function AdminUsersSecurityPage() {
                             onChange={(e) =>
                               void updateUserSecurity(
                                 u,
-                                role,
+                                role as ExtendedRole,
                                 Boolean(u.can_view_full_ssn),
                                 e.target.checked
                               )
@@ -508,7 +930,7 @@ export default function AdminUsersSecurityPage() {
                                 : 'bg-slate-900 border border-slate-700 text-slate-400'
                             }`}
                           >
-                            {u.is_committee_member ? 'All CBAs' : 'Role Default'}
+                            {u.is_committee_member ? 'ON' : 'Default'}
                           </span>
                         </label>
                       </td>
@@ -518,7 +940,7 @@ export default function AdminUsersSecurityPage() {
                             type="checkbox"
                             disabled={isBusy || role === 'CREW'}
                             checked={Boolean(u.can_view_full_ssn)}
-                            onChange={(e) => void updateUserSecurity(u, role, e.target.checked)}
+                            onChange={(e) => void updateUserSecurity(u, role as ExtendedRole, e.target.checked)}
                             className="h-4 w-4 accent-rose-400"
                           />
                           <span
@@ -528,7 +950,7 @@ export default function AdminUsersSecurityPage() {
                                 : 'bg-slate-900 border border-slate-700 text-slate-400'
                             }`}
                           >
-                            {u.can_view_full_ssn ? 'can_view_full_ssn: ON' : 'L4 Masked Only'}
+                            {u.can_view_full_ssn ? 'ON' : 'Masked'}
                           </span>
                         </label>
                       </td>
@@ -542,7 +964,7 @@ export default function AdminUsersSecurityPage() {
                           onClick={() => void updateUserSecurity(u, 'CREW', false, false)}
                           className="rounded border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900 disabled:opacity-50"
                         >
-                          Revoke
+                          Reset Role
                         </button>
                       </td>
                     </tr>
@@ -556,7 +978,7 @@ export default function AdminUsersSecurityPage() {
 
       {/* Recent Security Audit Log */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-2.5">
-        <h2 className="text-sm font-bold text-slate-200">Recent Security &amp; SSN Permission Audit Log</h2>
+        <h2 className="text-sm font-bold text-slate-200">Recent Security &amp; Permission Audit Log</h2>
         {auditLogs.length === 0 ? (
           <div className="rounded border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-slate-400">
             No security or permission changes logged yet.
