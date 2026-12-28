@@ -7452,6 +7452,96 @@ export type Database = {
         }
         Relationships: []
       }
+      steward_shift_splits: {
+        Row: {
+          base_rate: number
+          created_at: string
+          date_worked: string
+          dt_hours: number
+          employee_id: string | null
+          end_time: string | null
+          entry_id: string | null
+          id: string
+          meals: number | null
+          ot_hours: number
+          position_id: number | null
+          row_key: string
+          show_id: string
+          split_index: number
+          st_hours: number
+          start_time: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          base_rate?: number
+          created_at?: string
+          date_worked: string
+          dt_hours?: number
+          employee_id?: string | null
+          end_time?: string | null
+          entry_id?: string | null
+          id?: string
+          meals?: number | null
+          ot_hours?: number
+          position_id?: number | null
+          row_key: string
+          show_id: string
+          split_index?: number
+          st_hours?: number
+          start_time?: string | null
+          updated_at?: string
+        }
+        Update: {
+          base_rate?: number
+          created_at?: string
+          date_worked?: string
+          dt_hours?: number
+          employee_id?: string | null
+          end_time?: string | null
+          entry_id?: string | null
+          id?: string
+          meals?: number | null
+          ot_hours?: number
+          position_id?: number | null
+          row_key?: string
+          show_id?: string
+          split_index?: number
+          st_hours?: number
+          start_time?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "steward_shift_splits_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "crew_members"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "steward_shift_splits_entry_id_fkey"
+            columns: ["entry_id"]
+            isOneToOne: false
+            referencedRelation: "steward_time_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "steward_shift_splits_position_id_fkey"
+            columns: ["position_id"]
+            isOneToOne: false
+            referencedRelation: "positions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "steward_shift_splits_show_id_fkey"
+            columns: ["show_id"]
+            isOneToOne: false
+            referencedRelation: "shows"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       steward_time_entries: {
         Row: {
           archived_position_title: string | null

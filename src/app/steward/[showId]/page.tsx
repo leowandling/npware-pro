@@ -31,6 +31,14 @@ import { auditStewardPayroll, computeMultiVenueExposureRadar } from '@/lib/stewa
 import { extractCallStartHHMM, formatCompactDateMMDDYY, normalizeCompactTimeInput, resolveStewardRowTimes } from '@/lib/stewardTime'
 import { gridCellProps, handleTableArrowKey } from '@/lib/tableNav'
 import { fetchAllCrew } from '@/lib/fetchCrew'
+import { appAlert } from '@/components/AppDialogHost'
+import { formatDbError } from '@/lib/friendlyErrors'
+import {
+  AddSplitShiftButton,
+  StewardSplitShiftRows,
+  type SplitShiftItem,
+} from '@/components/StewardSplitShiftRows'
+import type { Database } from '@/types/database'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 
@@ -310,6 +318,7 @@ function StewardReconciliationInner() {
   const [showArchived, setShowArchived] = useState(false)
   const [adpDone, setAdpDone] = useState<Set<string>>(new Set())
   const [drafts, setDrafts] = useState<Record<string, StewardDraftPatch>>({})
+  const [splitShifts, setSplitShifts] = useState<SplitShiftItem[]>([])
   const [addEmpId, setAddEmpId] = useState('')
   const [addPosId, setAddPosId] = useState('')
   const [addDate, setAddDate] = useState('')
@@ -379,7 +388,7 @@ function StewardReconciliationInner() {
       return fresh;
     };
 
-    const [sh, ctRows, posRows, ent, lc, orgData] = await Promise.all([
+    const [sh, ctRows, posRows, ent, lc, orgData, splitsRes] = await Promise.all([
       supabase
         .from('shows')
         .select('id, project_name, event_series, job_number, status, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, report_col_labels, payroll_periods, pay_start_1, pay_end_1, event_id_p1, pay_start_2, pay_end_2, event_id_p2, venues(venue_name), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))')
@@ -398,6 +407,11 @@ function StewardReconciliationInner() {
         .is('cancelled_at', null)
         .order('call_start'),
       getCached<{ hdr_multiplier?: number | null } | null>('np_steward_org_v1', async () => ((await supabase.from('org_settings').select('hdr_multiplier').limit(1).maybeSingle()).data as { hdr_multiplier?: number | null } | null) || null),
+      supabase
+        .from('steward_shift_splits')
+        .select('*')
+        .eq('show_id', showId)
+        .order('split_index', { ascending: true }),
     ]);
 
     const showData: StewardShowRecord | null = (sh.data as StewardShowRecord | null) || null;
@@ -432,6 +446,7 @@ function StewardReconciliationInner() {
     setContracts(ctRows);
     setPositions(posRows);
     setEntries(entRows);
+    setSplitShifts((splitsRes?.data || []) as SplitShiftItem[]);
     setCalls(lcRows);
     setAssignments(flatAsg);
     setLevelRates(embeddedRates);
@@ -847,13 +862,178 @@ function StewardReconciliationInner() {
       date_worked: targetDate, start_time: walkInStartHHMM, end_time: null, level_number: lvl, base_rate: base || 0, show_call_rate: showRate || 0,
       st_hours: 0, ot_hours: 0, dt_hours: 0, meals: null, hdr_hours: 0, mp_hours: 0, num_show_calls: 0,
     });
-    if (entErr) { alert('Time entry error: ' + entErr.message); return; }
+    if (entErr) {
+      const friendly = formatDbError(entErr)
+      await appAlert(friendly.message, { title: friendly.title })
+      return
+    }
     setAddEmpId(''); load();
   }
+
+  const splitsByRowKey = useMemo(() => {
+    const map: Record<string, SplitShiftItem[]> = {}
+    for (const s of splitShifts) {
+      if (!map[s.row_key]) map[s.row_key] = []
+      map[s.row_key].push(s)
+    }
+    return map
+  }, [splitShifts])
+
+  const handleAddSplitShift = useCallback(
+    async (rowKey: string) => {
+      const existing = splitsByRowKey[rowKey] || []
+      if (existing.length >= 3) {
+        await appAlert('A maximum of 3 split shifts can be added per employee row.', {
+          title: 'Maximum Split Shifts Reached',
+        })
+        return
+      }
+
+      const parentRow = gridRows.find((r) => r.rowKey === rowKey)
+      if (!parentRow) return
+
+      const defaultPosId = parentRow.position_id ?? (positions[0]?.id || null)
+      const resolved = resolvePosRate(defaultPosId, 1)
+
+      const tempId = `temp-${Date.now()}`
+      const newSplit: SplitShiftItem = {
+        id: tempId,
+        show_id: showId,
+        row_key: rowKey,
+        employee_id: parentRow.employee_id,
+        date_worked: parentRow.date_worked,
+        entry_id: parentRow.entryId,
+        position_id: defaultPosId,
+        split_index: existing.length,
+        start_time: null,
+        end_time: null,
+        meals: 0,
+        st_hours: 0,
+        ot_hours: 0,
+        dt_hours: 0,
+        base_rate: resolved.base,
+      }
+
+      setSplitShifts((prev) => [...prev, newSplit])
+
+      const { data, error } = await supabase
+        .from('steward_shift_splits')
+        .insert({
+          show_id: showId,
+          row_key: rowKey,
+          employee_id: parentRow.employee_id,
+          date_worked: parentRow.date_worked,
+          entry_id: parentRow.entryId,
+          position_id: defaultPosId,
+          split_index: existing.length,
+          start_time: null,
+          end_time: null,
+          meals: 0,
+          st_hours: 0,
+          ot_hours: 0,
+          dt_hours: 0,
+          base_rate: resolved.base,
+        })
+        .select()
+        .single()
+
+      if (error) {
+        const friendly = formatDbError(error)
+        await appAlert(friendly.message, { title: friendly.title })
+        setSplitShifts((prev) => prev.filter((s) => s.id !== tempId))
+      } else if (data) {
+        setSplitShifts((prev) =>
+          prev.map((s) => (s.id === tempId ? (data as SplitShiftItem) : s))
+        )
+      }
+    },
+    [splitsByRowKey, gridRows, positions, resolvePosRate, showId]
+  )
+
+  const handleRemoveSplitShift = useCallback(
+    async (rowKey: string, splitIndex: number) => {
+      const existing = splitsByRowKey[rowKey] || []
+      const target = existing[splitIndex]
+      if (!target) return
+
+      setSplitShifts((prev) => {
+        const filtered = prev.filter((s) => s !== target && (!target.id || s.id !== target.id))
+        return filtered.map((s) => {
+          if (s.row_key === rowKey && s.split_index > splitIndex) {
+            return { ...s, split_index: s.split_index - 1 }
+          }
+          return s
+        })
+      })
+
+      if (target.id && !target.id.startsWith('temp-')) {
+        const { error } = await supabase
+          .from('steward_shift_splits')
+          .delete()
+          .eq('id', target.id)
+
+        if (error) {
+          const friendly = formatDbError(error)
+          await appAlert(friendly.message, { title: friendly.title })
+          load()
+        }
+      }
+    },
+    [splitsByRowKey, load]
+  )
+
+  const handleUpdateSplitShift = useCallback(
+    async (rowKey: string, splitIndex: number, patch: Partial<SplitShiftItem>) => {
+      const existing = splitsByRowKey[rowKey] || []
+      const target = existing[splitIndex]
+      if (!target) return
+
+      const updated: SplitShiftItem = { ...target, ...patch }
+
+      setSplitShifts((prev) =>
+        prev.map((s) => {
+          if (s === target || (s.id && target.id && s.id === target.id)) {
+            return updated
+          }
+          return s
+        })
+      )
+
+      if (target.id && !target.id.startsWith('temp-')) {
+        const dbPatch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+        if (patch.position_id !== undefined) dbPatch.position_id = patch.position_id
+        if (patch.base_rate !== undefined) dbPatch.base_rate = patch.base_rate
+        if (patch.start_time !== undefined) dbPatch.start_time = patch.start_time
+        if (patch.end_time !== undefined) dbPatch.end_time = patch.end_time
+        if (patch.meals !== undefined) dbPatch.meals = patch.meals
+        if (patch.st_hours !== undefined) dbPatch.st_hours = patch.st_hours
+        if (patch.ot_hours !== undefined) dbPatch.ot_hours = patch.ot_hours
+        if (patch.dt_hours !== undefined) dbPatch.dt_hours = patch.dt_hours
+
+        const { error } = await supabase
+          .from('steward_shift_splits')
+          .update(dbPatch)
+          .eq('id', target.id)
+
+        if (error) {
+          const friendly = formatDbError(error)
+          await appAlert(friendly.message, { title: friendly.title })
+        }
+      }
+    },
+    [splitsByRowKey]
+  )
+
   const pct = (v: unknown) => { const n = Number(v || 0); return n > 1 ? n / 100 : n }
   const calcRow = useCallback(
     (e: StewardGridRow) => {
-      const res = calculateShiftPayroll(
+      const splits = splitsByRowKey[e.rowKey] || []
+      const dailyOtThreshold = Number(effectiveRules?.daily_ot_after_hours ?? 8)
+      const dailyDtThreshold = Number(effectiveRules?.daily_dt_after_hours ?? 12)
+      const otMult = 1.5
+      const dtMult = 2.0
+
+      const baseRes = calculateShiftPayroll(
         {
           cRate: Number(e.base_rate || 0),
           showCallRate: Number(e.show_call_rate || 0),
@@ -885,16 +1065,96 @@ function StewardReconciliationInner() {
         },
         { hdtMultiplier: hdrMult }
       )
+
+      if (splits.length === 0) {
+        return {
+          sub: baseRes.CSubTotal,
+          vac: baseRes.VacTot,
+          gross: baseRes.Gross,
+          flex: baseRes.Flex,
+          ret: baseRes.Ret401k,
+          dues: baseRes.Dues,
+          cumStHours: Number(e.st_hours || 0),
+          cumOtHours: Number(e.ot_hours || 0),
+          cumDtHours: Number(e.dt_hours || 0),
+          cumMeals: Number(e.meals || 0),
+        }
+      }
+
+      // Sum daily hours across main shift + all added sub-rows
+      const mainWorked = Number(e.st_hours || 0) + Number(e.ot_hours || 0) + Number(e.dt_hours || 0)
+      let accumHours = mainWorked
+
+      let splitEarningsTotal = 0
+      let splitStHoursTotal = 0
+      let splitOtHoursTotal = 0
+      let splitDtHoursTotal = 0
+      let splitMealsTotal = 0
+
+      for (const sp of splits) {
+        let spDuration = 0
+        if (sp.start_time && sp.end_time) {
+          const [sh, sm] = sp.start_time.split(':').map(Number)
+          const [eh, em] = sp.end_time.split(':').map(Number)
+          if (Number.isFinite(sh) && Number.isFinite(sm) && Number.isFinite(eh) && Number.isFinite(em)) {
+            let sMin = sh * 60 + sm
+            let eMin = eh * 60 + em
+            if (eMin < sMin) eMin += 24 * 60
+            spDuration = Math.max(0, Math.round(((eMin - sMin) / 60) * 100) / 100)
+          }
+        } else if (sp.st_hours || sp.ot_hours || sp.dt_hours) {
+          spDuration = Number(sp.st_hours || 0) + Number(sp.ot_hours || 0) + Number(sp.dt_hours || 0)
+        }
+
+        // Tier split duration into ST, OT, DT based on cumulative daily hours
+        const stAvail = Math.max(0, dailyOtThreshold - accumHours)
+        const spSt = Math.min(spDuration, stAvail)
+
+        const otAvail = Math.max(0, dailyDtThreshold - Math.max(accumHours, dailyOtThreshold))
+        const spOt = Math.min(Math.max(0, spDuration - spSt), otAvail)
+
+        const spDt = Math.max(0, spDuration - spSt - spOt)
+
+        accumHours += spDuration
+
+        splitStHoursTotal += spSt
+        splitOtHoursTotal += spOt
+        splitDtHoursTotal += spDt
+        splitMealsTotal += Number(sp.meals || 0)
+
+        const spRate = Number(sp.base_rate || resolvePosRate(sp.position_id, 1).base || 0)
+        const spOtRate = spRate * otMult
+        const spDtRate = spRate * dtMult
+
+        splitEarningsTotal += spSt * spRate + spOt * spOtRate + spDt * spDtRate
+      }
+
+      const consolidatedSub = baseRes.CSubTotal + splitEarningsTotal
+
+      const vacRate = pct(activeContract?.vac_plan_rate)
+      const consolidatedVac = consolidatedSub * vacRate
+      const consolidatedGross = consolidatedSub + consolidatedVac
+      const flexRate = pct(activeContract?.flex_plan_rate)
+      const consolidatedFlex = consolidatedGross * flexRate
+      const retRate = pct(activeContract?.ret_plan_rate)
+      const consolidatedRet = consolidatedGross * retRate
+      const duesRate = pct(activeContract?.dues_rate)
+      const consolidatedDues = consolidatedGross * duesRate
+
       return {
-        sub: res.CSubTotal,
-        vac: res.VacTot,
-        gross: res.Gross,
-        flex: res.Flex,
-        ret: res.Ret401k,
-        dues: res.Dues,
+        sub: consolidatedSub,
+        vac: consolidatedVac,
+        gross: consolidatedGross,
+        flex: consolidatedFlex,
+        ret: consolidatedRet,
+        dues: consolidatedDues,
+        cumStHours: Number(e.st_hours || 0) + splitStHoursTotal,
+        cumOtHours: Number(e.ot_hours || 0) + splitOtHoursTotal,
+        cumDtHours: Number(e.dt_hours || 0) + splitDtHoursTotal,
+        cumMeals: Number(e.meals || 0) + splitMealsTotal,
       }
     },
-    [activeContract, hdrMult]
+    [activeContract, hdrMult, splitsByRowKey, effectiveRules, resolvePosRate]
   )
 
   function onGridKey(ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) {
@@ -1449,7 +1709,16 @@ function StewardReconciliationInner() {
                       </button>
                       <span className="shrink-0 font-mono text-[10px] text-amber-400">#{w.sen_number ?? '—'}</span>
                       <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'}`}>{e.asgStatus}</span>
-                      <span className="shrink-0 inline-flex items-center gap-0.5"><button type="button" onClick={() => { void ensureFullCrew(); setInfModal({ empId: String(e.employee_id), date: e.date_worked }) }} className="rounded border border-rose-500/50 bg-rose-950/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">! Inf</button><HelpTip title="Job Infraction">Log or view attendance, late, no-show, or conduct infractions for this technician on this job.</HelpTip></span>
+                      <span className="shrink-0 inline-flex items-center gap-0.5">
+                        <button type="button" onClick={() => { void ensureFullCrew(); setInfModal({ empId: String(e.employee_id), date: e.date_worked }) }} className="rounded border border-rose-500/50 bg-rose-950/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">! Inf</button>
+                        <HelpTip title="Job Infraction">Log or view attendance, late, no-show, or conduct infractions for this technician on this job.</HelpTip>
+                        <AddSplitShiftButton
+                          rowKey={e.rowKey}
+                          disabled={!e.employee_id}
+                          splitCount={(splitsByRowKey[e.rowKey] || []).length}
+                          onAdd={handleAddSplitShift}
+                        />
+                      </span>
                     </span>
                     {(showEvt || showEmp || rowFlags.length > 0) && (
                       <div className="flex flex-wrap items-center gap-1">
@@ -1639,6 +1908,27 @@ function StewardReconciliationInner() {
               <td className={`border-b border-slate-700/80 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.ret.toFixed(2)}</td>
               <td className={`border-b border-slate-700/80 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.dues.toFixed(2)}</td>
             </tr>)}
+            {!isCollapsed && (
+              <StewardSplitShiftRows
+                rowKey={e.rowKey}
+                mainRowIdx={rIdx}
+                splits={splitsByRowKey[e.rowKey] || []}
+                positions={positions}
+                resolvePosRate={resolvePosRate}
+                onAddSplit={handleAddSplitShift}
+                onRemoveSplit={handleRemoveSplitShift}
+                onUpdateSplit={handleUpdateSplitShift}
+                showExtraRates={showExtraRates}
+                stickyAdpCell={stickyAdpCell}
+                stickyPosCell={stickyPosCell}
+                stickyDateCell={stickyDateCell}
+                stickyTechCell={stickyTechCell}
+                stickySubTotCell={stickySubTotCell}
+                stickyVacCell={stickyVacCell}
+                leftDividerCls={leftDividerCls}
+                rightDividerCls={rightDividerCls}
+              />
+            )}
             </React.Fragment>)
           })})()}</tbody>
           <tfoot className="bg-slate-900 font-mono font-bold text-emerald-300">
