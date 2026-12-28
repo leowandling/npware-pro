@@ -6,6 +6,7 @@ import { CloneAnnualColaModal, type CloneAnnualOptions } from '@/components/Clon
 import { CoverSheetDefaultsPanel } from '@/components/CoverSheetDefaultsPanel';
 import { HelpBubble } from '@/components/HelpBubble';
 import { CbaExpiryBadge, resolveCbaAlertDays } from '@/components/CbaExpiryBadge';
+import { BaExpirationAlertBanner } from '@/components/BaExpirationAlertBanner';
 import { PrintableRateSheet } from '@/components/print/PrintableRateSheet';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
@@ -217,6 +218,21 @@ export default function AdminRateSheetsPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || contracts.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const cloneId = params.get('clone');
+    if (cloneId) {
+      const target = contracts.find((c) => String(c.id) === String(cloneId));
+      if (target) {
+        setCloneTarget(target);
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('clone');
+        window.history.replaceState({}, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
+      }
+    }
+  }, [contracts]);
 
   const alertDays = Math.max(1, Number(orgSettings?.rate_sheet_expiry_alert_days ?? 90));
 
@@ -664,6 +680,14 @@ export default function AdminRateSheetsPage() {
   return (
     <div className="p-4 max-w-6xl mx-auto space-y-4 text-slate-100">
       <AdminSubNav />
+
+      {/* Business Agent Expiration Alert Banner */}
+      <BaExpirationAlertBanner
+        masterContracts={masterContracts}
+        rateSheets={contracts}
+        employers={employers}
+        onCloneRateSheet={(sheet) => setCloneTarget(sheet as RateSheetRow)}
+      />
 
       {/* Main Header + Compact Renewal Radar Trigger */}
       <div className="flex flex-wrap items-center justify-between gap-3">
