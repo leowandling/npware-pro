@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { AlertCircle, Clock, Plus, Sparkles, Trash2, X, Zap } from 'lucide-react'
 import { buildIsoFromDateAndTime } from '@/lib/dispatchCandidates'
-import { enforceDefaultEndTime, normalizeHHMM } from '@/lib/parserCore'
+import { enforceDefaultEndTime } from '@/lib/parserCore'
+import { normalizeCompactTimeInput } from '@/lib/stewardTime'
 import {
   appendOrIncrementRole,
   parseQuickCallLine,
@@ -93,8 +94,11 @@ export function QuickCallBuilder({
   const effectiveDefaultEnd = /^\d{1,2}:\d{2}$/.test(defaultCallEndTime.trim())
     ? defaultCallEndTime.trim()
     : '23:59'
-
-  const [callDate, setCallDate] = useState(defaultDate || '')
+  const parseFlex = (raw: string, fallback: string) => {
+    const res = normalizeCompactTimeInput(raw)
+    return res.valid && res.normalized ? res.normalized : fallback
+  }
+const [callDate, setCallDate] = useState(defaultDate || '')
   const [startTime, setStartTime] = useState('08:00')
   const [endTime, setEndTime] = useState(effectiveDefaultEnd)
   const [phase, setPhase] = useState('LOAD_IN')
@@ -282,7 +286,8 @@ export function QuickCallBuilder({
     if (rows.length === 0) return
 
     setSaving(true)
-    const cleanEnd = enforceDefaultEndTime(startTime, endTime.trim() || effectiveDefaultEnd, effectiveDefaultEnd)
+    const cleanStart = parseFlex(startTime, '08:00')
+    const cleanEnd = enforceDefaultEndTime(cleanStart, endTime.trim() ? parseFlex(endTime, effectiveDefaultEnd) : effectiveDefaultEnd, effectiveDefaultEnd)
     const effectiveDate = callDate || getTodayLocalDate()
 
     // Mode A: onAddCalls prop (used in jobs/new draft intake)
@@ -293,8 +298,8 @@ export function QuickCallBuilder({
           const meta = resolveRowMeta(r.skill_id, r.position_id)
           return {
             date: r.date || effectiveDate,
-            start_time: r.start_time || startTime,
-            end_time: r.end_time || cleanEnd,
+            start_time: r.start_time ? parseFlex(r.start_time, cleanStart) : cleanStart,
+            end_time: r.end_time ? parseFlex(r.end_time, cleanEnd) : cleanEnd,
             phase: r.phase || phase,
             role_name: r.role_name || meta.roleName || 'Crew',
             qty: Number(r.qty) || 1,
@@ -421,7 +426,7 @@ export function QuickCallBuilder({
               placeholder="08:00"
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              onBlur={(e) => setStartTime(normalizeHHMM(e.target.value, '08:00'))}
+              onBlur={(e) => setStartTime(parseFlex(e.target.value, '08:00'))}
               className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 font-mono text-xs text-white focus:border-emerald-400 focus:outline-none"
             />
           </label>
@@ -437,7 +442,7 @@ export function QuickCallBuilder({
               value={endTime}
               onChange={(e) => setEndTime(e.target.value)}
               onBlur={(e) =>
-                setEndTime(enforceDefaultEndTime(startTime, e.target.value, effectiveDefaultEnd))
+                setEndTime(enforceDefaultEndTime(parseFlex(startTime, '08:00'), e.target.value.trim() ? parseFlex(e.target.value, effectiveDefaultEnd) : '', effectiveDefaultEnd))
               }
               className="w-full rounded border border-amber-500/50 bg-slate-800 px-2 py-1.5 font-mono text-xs text-amber-200 focus:border-amber-400 focus:outline-none"
             />

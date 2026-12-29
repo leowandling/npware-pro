@@ -32,14 +32,31 @@ export function DispatchCallTimeModal({
 
   if (!target) return null
 
+  const parseFlexibleTime = (raw: string): string | null => {
+    const s = raw.trim().toLowerCase().replace(/\s+/g, '')
+    if (!s) return null
+    const m = s.match(/^(\d{1,2})(?::?(\d{2}))?(a|am|p|pm)?$/)
+    if (!m) return null
+    let h = Number(m[1])
+    const min = m[2] !== undefined ? Number(m[2]) : 0
+    const mer = m[3]
+    if (min > 59) return null
+    if (mer) {
+      if (h < 1 || h > 12) return null
+      if (mer.startsWith('p') && h < 12) h += 12
+      if (mer.startsWith('a') && h === 12) h = 0
+    } else if (h > 23) {
+      return null
+    }
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!date || !/^\d{1,2}:\d{2}$/.test(startTime.trim())) return
-    await onSave({
-      date,
-      startTime: startTime.trim(),
-      endTime: endTime.trim() || defaultCallEndTime,
-    })
+    const st = parseFlexibleTime(startTime)
+    const et = endTime.trim() ? parseFlexibleTime(endTime) : defaultCallEndTime
+    if (!date || !st || !et) return
+    await onSave({ date, startTime: st, endTime: et })
   }
 
   return (
@@ -82,9 +99,9 @@ export function DispatchCallTimeModal({
             <input
               type="text"
               required
-              placeholder="08:00"
+              placeholder="07, 0700, 7am"
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
+              onChange={(e) => setStartTime(e.target.value)} onBlur={() => { const p = parseFlexibleTime(startTime); if (p) setStartTime(p) }}
               className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
             />
           </label>
@@ -94,7 +111,7 @@ export function DispatchCallTimeModal({
               type="text"
               placeholder={defaultCallEndTime}
               value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
+              onChange={(e) => setEndTime(e.target.value)} onBlur={() => { const p = parseFlexibleTime(endTime); if (p) setEndTime(p) }}
               className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-200"
             />
           </label>
