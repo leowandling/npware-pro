@@ -594,7 +594,7 @@ export default function AdminSkillsPage() {
       )
     );
     if (editPrefixNotice?.id === row.id) setEditPrefixNotice(null);
-    showNotice(`Deleted "${title}" from Skills & Positions.`, 'ok');
+    await load(); showNotice(`Deleted or Retired "${title}" (historical show records preserved).`, 'ok');
   };
 
   const exportCsv = () => {
