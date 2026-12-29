@@ -19,6 +19,11 @@ export interface SplitShiftItem {
   st_hours?: number
   ot_hours?: number
   dt_hours?: number
+  hdr_hours?: number
+  mp_hours?: number
+  num_show_calls?: number
+  show_call_rate?: number
+  num_ext_shows?: number
   base_rate?: number
 }
 
@@ -117,7 +122,7 @@ export function StewardSplitShiftRows({
   rightDividerCls = '',
 }: StewardSplitShiftRowsProps) {
   // Local drafts for active keystrokes in time & meal inputs
-  const [drafts, setDrafts] = useState<Record<string, { start?: string; end?: string; meals?: string }>>({})
+  const [drafts, setDrafts] = useState<Record<string, { start?: string; end?: string; st?: string; ot?: string; dt?: string; meals?: string; hdr?: string; mp?: string; sho?: string; ext?: string }>>({})
 
   if (!splits || splits.length === 0) {
     return null
@@ -193,7 +198,7 @@ export function StewardSplitShiftRows({
                   const nextResolved = resolvePosRate(nextPosId, 1)
                   onUpdateSplit(rowKey, sIdx, {
                     position_id: nextPosId,
-                    base_rate: nextResolved.base,
+                    base_rate: nextResolved.base, show_call_rate: nextResolved.showRate,
                   })
                 }}
                 onKeyDown={(ev) => handleSubRowKey(ev, 0)}
@@ -270,7 +275,7 @@ export function StewardSplitShiftRows({
 
             {/* 5. Start Time Input (to24h text input, e.g. 10:30 never snaps to 10:00) */}
             <td
-              style={{ width: 60, minWidth: 60 }}
+              style={{ width: 52, minWidth: 52 }}
               className={`border-b border-cyan-900/30 ${
                 showExtraRates ? 'px-0.5 py-1' : 'px-1 py-1'
               } text-center`}
@@ -278,8 +283,8 @@ export function StewardSplitShiftRows({
               <input
                 id={`${prefix}-${sIdx}-1`}
                 type="text"
-                inputMode="numeric"
-                maxLength={7}
+                inputMode="text"
+                maxLength={10}
                 placeholder="HH:MM"
                 value={startTimeDisplay}
                 onFocus={(ev) => ev.currentTarget.select()}
@@ -307,8 +312,8 @@ export function StewardSplitShiftRows({
                   }
                 }}
                 title="Split shift start time (24h HH:MM — e.g. 10:30, 800 -> 08:00)"
-                style={{ width: 54, minWidth: 54, maxWidth: 54 }}
-                className={`w-[54px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${
+                style={{ width: 46, minWidth: 46, maxWidth: 46 }}
+                className={`w-[46px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${
                   showExtraRates ? 'px-0.5 py-0.5 text-[10px]' : 'px-0.5 py-1 text-xs'
                 } text-center font-mono text-cyan-100 placeholder-slate-600 focus:border-cyan-400 focus:outline-none`}
               />
@@ -316,7 +321,7 @@ export function StewardSplitShiftRows({
 
             {/* 6. End Time Input (to24h text input, e.g. 10:30 never snaps to 10:00) */}
             <td
-              style={{ width: 60, minWidth: 60 }}
+              style={{ width: 52, minWidth: 52 }}
               className={`border-b border-cyan-900/30 ${
                 showExtraRates ? 'px-0.5 py-1' : 'px-1 py-1'
               } text-center`}
@@ -324,8 +329,8 @@ export function StewardSplitShiftRows({
               <input
                 id={`${prefix}-${sIdx}-2`}
                 type="text"
-                inputMode="numeric"
-                maxLength={7}
+                inputMode="text"
+                maxLength={10}
                 placeholder="HH:MM"
                 value={endTimeDisplay}
                 onFocus={(ev) => ev.currentTarget.select()}
@@ -353,8 +358,8 @@ export function StewardSplitShiftRows({
                   }
                 }}
                 title="Split shift end time (24h HH:MM — e.g. 14:30, 2230 -> 22:30)"
-                style={{ width: 54, minWidth: 54, maxWidth: 54 }}
-                className={`w-[54px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${
+                style={{ width: 46, minWidth: 46, maxWidth: 46 }}
+                className={`w-[46px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${
                   showExtraRates ? 'px-0.5 py-0.5 text-[10px]' : 'px-0.5 py-1 text-xs'
                 } text-center font-mono text-cyan-100 placeholder-slate-600 focus:border-cyan-400 focus:outline-none`}
               />
@@ -369,44 +374,25 @@ export function StewardSplitShiftRows({
               ${resolvedBaseRate.toFixed(2)}
             </td>
 
-            {/* 8, 9, 10. ST, OT, DT Columns (Consolidated on main row — never duplicated on sub-rows) */}
-            <td
-              style={
-                showExtraRates
-                  ? { width: 28, minWidth: 28, maxWidth: 28 }
-                  : { width: 50, minWidth: 50, maxWidth: 50 }
-              }
-              className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none"
-            >
-              —
-            </td>
-            <td
-              style={
-                showExtraRates
-                  ? { width: 28, minWidth: 28, maxWidth: 28 }
-                  : { width: 50, minWidth: 50, maxWidth: 50 }
-              }
-              className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none"
-            >
-              —
-            </td>
-            <td
-              style={
-                showExtraRates
-                  ? { width: 28, minWidth: 28, maxWidth: 28 }
-                  : { width: 50, minWidth: 50, maxWidth: 50 }
-              }
-              className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none"
-            >
-              —
-            </td>
-
+                        {/* 8, 9, 10. Editable ST, OT, DT Hours on Split Shift */}
+            {([
+              { key: 'st', fld: 'st_hours', label: 'ST' },
+              { key: 'ot', fld: 'ot_hours', label: 'OT' },
+              { key: 'dt', fld: 'dt_hours', label: 'DT' },
+            ] as const).map(({ key, fld, label }) => {
+              const disp = draft[key] !== undefined ? draft[key]! : String(split[fld] ?? 0)
+              return (
+                <td key={fld} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="border-b border-cyan-900/30 px-0.5 py-1 text-center">
+                  <input type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label} hours`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
+                </td>
+              )
+            })}
             {/* 11. # Meals Input (number, default 0, never auto-populated) */}
             <td
               style={
                 showExtraRates
                   ? { width: 28, minWidth: 28, maxWidth: 28 }
-                  : { width: 50, minWidth: 50, maxWidth: 50 }
+                  : { width: 40, minWidth: 40, maxWidth: 40 }
               }
               className={`border-b border-cyan-900/30 ${
                 showExtraRates ? 'px-0.5 py-1' : 'px-0.5 py-1'
@@ -445,20 +431,32 @@ export function StewardSplitShiftRows({
                     }
                   }}
                   title="Number of Meals on this split shift (count only, default 0, never auto-populated)"
-                  style={{ width: showExtraRates ? 24 : 44, minWidth: showExtraRates ? 24 : 44, maxWidth: showExtraRates ? 24 : 44 }}
+                  style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }}
                   className={`${
-                    showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[44px] px-1 py-1 text-xs'
+                    showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'
                   } !min-w-0 rounded border border-sky-700/60 bg-slate-900/90 text-center font-mono text-sky-200 focus:border-cyan-400 focus:outline-none`}
                 />
               </div>
             </td>
 
-            {/* Remaining standard columns: HDR, MP, Sho#, Sho$, Ext# */}
-            <td className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none">—</td>
-            <td className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none">—</td>
-            <td className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none">—</td>
-            <td className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none">—</td>
-            <td className="border-b border-cyan-900/30 px-0.5 py-1 text-center font-mono text-[11px] text-slate-600 select-none">—</td>
+                                    {([
+              { key: 'hdr', fld: 'hdr_hours', label: 'HDR' },
+              { key: 'mp', fld: 'mp_hours', label: 'MP' },
+              { key: 'sho', fld: 'num_show_calls', label: 'Sho#' },
+              { key: 'sho_rate', fld: 'show_call_rate', label: 'Sho$' },
+              { key: 'ext', fld: 'num_ext_shows', label: 'Ext#' },
+            ] as const).map(({ key, fld, label }) => {
+              if (fld === 'show_call_rate') {
+                const sr = Number(split.show_call_rate ?? resolved.showRate ?? 0)
+                return <td key={fld} title="Locked to Rate Sheet for split skill" className="border-b border-cyan-900/30 px-1 py-1 text-center"><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border border-emerald-500/30 bg-emerald-950/30 font-mono text-emerald-300/90 select-none ${showExtraRates ? 'py-0.5 text-[11px] font-semibold' : 'py-1 text-xs'}`}>{sr}</span></td>
+              }
+              const disp = draft[key] !== undefined ? draft[key]! : String(split[fld] ?? 0)
+              return (
+                <td key={fld} className="border-b border-cyan-900/30 px-1 py-1 text-center">
+                  <input type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label}`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
+                </td>
+              )
+            })}
 
             {/* Extra rate columns if expanded (11 columns) */}
             {showExtraRates && (
@@ -477,31 +475,13 @@ export function StewardSplitShiftRows({
               </>
             )}
 
-            {/* Pinned Totals & Benefits: Never duplicated on sub-rows (empty/dash placeholders to maintain sticky layout) */}
-            <td
-              style={stickySubTotCell}
-              className={`sticky right-[76px] z-20 bg-[#0a1222] border-b border-cyan-900/40 ${rightDividerCls} px-2 py-1 text-right font-mono text-slate-600 select-none`}
-            >
-              —
-            </td>
-            <td
-              style={stickyVacCell}
-              className="sticky right-0 z-20 bg-[#0a1222] border-b border-cyan-900/40 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1 text-right font-mono text-slate-600 select-none"
-            >
-              —
-            </td>
-            <td className="border-b border-cyan-900/30 border-r border-slate-700 px-2 py-1 text-right font-mono text-slate-600 select-none">
-              —
-            </td>
-            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">
-              —
-            </td>
-            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">
-              —
-            </td>
-            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">
-              —
-            </td>
+            {/* Pinned Totals & Benefits: Never duplicated on sub-rows */}
+            <td style={stickySubTotCell} className={`sticky right-[76px] z-20 bg-[#0a1222] border-b border-cyan-900/40 ${rightDividerCls} px-2 py-1 text-right font-mono text-slate-600 select-none`}>—</td>
+            <td style={stickyVacCell} className="sticky right-0 z-20 bg-[#0a1222] border-b border-cyan-900/40 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1 text-right font-mono text-slate-600 select-none">—</td>
+            <td className="border-b border-cyan-900/30 border-r border-slate-700 px-2 py-1 text-right font-mono text-slate-600 select-none">—</td>
+            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">—</td>
+            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">—</td>
+            <td className="border-b border-cyan-900/30 px-2 py-1 text-right font-mono text-slate-600 select-none">—</td>
           </tr>
         )
       })}

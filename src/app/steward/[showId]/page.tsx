@@ -781,21 +781,32 @@ function StewardReconciliationInner() {
       }
     }
     if (Object.keys(normalizedPatch).length === 0) return false
+    let savedRecord: StewardTimeEntryRecord | null = null
     if (row.entryId) {
-      const { error: updErr } = await supabase.from('steward_time_entries').update(normalizedPatch).eq('id', row.entryId)
-      if (updErr) { alert('Update error: ' + updErr.message); return false }
+      const { data: updData, error: updErr } = await supabase.from('steward_time_entries').update(normalizedPatch).eq('id', row.entryId).select('*').maybeSingle()
+      if (updErr) { await appAlert('Update error: ' + updErr.message, { title: 'Save Error' }); return false }
+      savedRecord = (updData as StewardTimeEntryRecord | null) || null
     } else {
-      const { error: insErr } = await supabase.from('steward_time_entries').insert({
+      const { data: insData, error: insErr } = await supabase.from('steward_time_entries').insert({
         show_id: showId, employee_id: empId, position_id: row.position_id, date_worked: row.date_worked,
         start_time: row.start_time || null, end_time: row.end_time || null,
         level_number: row.level_number, base_rate: row.base_rate, show_call_rate: row.show_call_rate,
         st_hours: row.st_hours, ot_hours: row.ot_hours, dt_hours: row.dt_hours, meals: row.meals ?? null, hdr_hours: row.hdr_hours ?? 0, mp_hours: row.mp_hours, num_show_calls: row.num_show_calls,
         num_ext_shows: row.num_ext_shows ?? 0, special_rate: row.special_rate ?? 0, special_rate_hours: row.special_rate_hours ?? 0,
         ta_rate1: row.ta_rate1 ?? 0, ta_rate1_hours: row.ta_rate1_hours ?? 0, ta_rate_spec: row.ta_rate_spec ?? 0, sp_sho1_hours: row.sp_sho1_hours ?? 0, sp_sho1_rate: row.sp_sho1_rate ?? 0, sp_sho2_hours: row.sp_sho2_hours ?? 0, sp_sho2_rate: row.sp_sho2_rate ?? 0, special_rate2: row.special_rate2 ?? 0, special_rate2_hours: row.special_rate2_hours ?? 0, ...normalizedPatch,
-      })
-      if (insErr) { alert('Save error: ' + insErr.message); return false }
+      }).select('*').single()
+      if (insErr) { await appAlert('Save error: ' + insErr.message, { title: 'Save Error' }); return false }
+      savedRecord = (insData as StewardTimeEntryRecord | null) || null
     }
-    if (!skipReload) { setSaveMsg('Saved'); await load() }
+    if (!skipReload) {
+      setSaveMsg('Saved'); await load()
+    } else if (savedRecord) {
+      setEntries((prev) => {
+        const idx = prev.findIndex((x) => String(x.id) === String(savedRecord!.id))
+        if (idx >= 0) { const copy = [...prev]; copy[idx] = { ...copy[idx], ...savedRecord! }; return copy }
+        return [...prev, savedRecord!]
+      })
+    }
     setDrafts((prev) => { const n = { ...prev }; delete n[row.rowKey]; return n })
     return true
   }
@@ -1122,11 +1133,29 @@ function StewardReconciliationInner() {
         splitDtHoursTotal += spDt
         splitMealsTotal += Number(sp.meals || 0)
 
-        const spRate = Number(sp.base_rate || resolvePosRate(sp.position_id, 1).base || 0)
-        const spOtRate = spRate * otMult
-        const spDtRate = spRate * dtMult
-
-        splitEarningsTotal += spSt * spRate + spOt * spOtRate + spDt * spDtRate
+        const hasManualHrs = Number(sp.st_hours || 0) > 0 || Number(sp.ot_hours || 0) > 0 || Number(sp.dt_hours || 0) > 0
+        const effSt = hasManualHrs ? Number(sp.st_hours || 0) : spSt
+        const effOt = hasManualHrs ? Number(sp.ot_hours || 0) : spOt
+        const effDt = hasManualHrs ? Number(sp.dt_hours || 0) : spDt
+        const spPos = resolvePosRate(sp.position_id, 1)
+        const spRate = Number(sp.base_rate || spPos.base || 0)
+        const spShowRate = Number(sp.show_call_rate ?? spPos.showRate ?? 0)
+        const spSub = calculateShiftPayroll(
+          {
+            cRate: spRate,
+            showCallRate: spShowRate,
+            stHours: effSt,
+            otHours: effOt,
+            dtHours: effDt,
+            hdtHours: Number(sp.hdr_hours || 0),
+            mpHours: Number(sp.mp_hours || 0),
+            numShowCalls: Number(sp.num_show_calls || 0),
+            numExtShows: Number(sp.num_ext_shows || 0),
+          },
+          { vacPlanRate: 0, flexPlanRate: 0, retPlanRate: 0, duesRate: 0 },
+          { hdtMultiplier: hdrMult }
+        )
+        splitEarningsTotal += spSub.CSubTotal
       }
 
       const consolidatedSub = baseRes.CSubTotal + splitEarningsTotal
@@ -1266,7 +1295,7 @@ function StewardReconciliationInner() {
   const adpW = 34
   const posW = showExtraRates ? 136 : 176
   const dateW = 74
-  const techW = showExtraRates ? 256 : 248
+  const techW = showExtraRates ? 380 : 380
   const subTotW = 78
   const vacW = 76
   const posLeft = adpW
@@ -1591,13 +1620,13 @@ function StewardReconciliationInner() {
               <th rowSpan={2} style={stickyPosHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 ${showExtraRates ? "px-1.5" : "px-2"} py-2 align-bottom`}>Pos</th>
               <th rowSpan={2} style={stickyDateHead} className="sticky z-30 w-[74px] bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Date</th>
               <th rowSpan={2} style={stickyTechHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom ${leftDividerCls}`}>Assigned Tech</th>
-              <th rowSpan={2} style={{ width: 60, minWidth: 60 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 — auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
-              <th rowSpan={2} style={{ width: 60, minWidth: 60 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 — auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 — auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 — auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
               <th rowSpan={2} className="bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Rate</th>
-              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 50, minWidth: 50, maxWidth: 50 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">ST</th>
-              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 50, minWidth: 50, maxWidth: 50 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">OT</th>
-              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 50, minWidth: 50, maxWidth: 50 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">DT</th>
-              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 50, minWidth: 50, maxWidth: 50 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker — blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
+              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">ST</th>
+              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">OT</th>
+              <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">DT</th>
+              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker — blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-amber-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Holiday Double Rate">Holiday Double Time ({hdrMult}x base rate).</HelpTip><span>HDR</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-rose-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Meal Premium">Meal Premium hours/penalties.</HelpTip><span>MP</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-emerald-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Show Calls">Standard show calls worked.</HelpTip><span>Sho#</span></div></th>
@@ -1620,13 +1649,13 @@ function StewardReconciliationInner() {
             {showExtraRates && (
             <tr className="text-[10px]">
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-teal-200 bg-teal-950/50 border-l border-teal-500/30">#</th>
-              <th style={{ width: 60, minWidth: 60 }} className="py-0.5 text-center text-teal-200 bg-teal-950/50 border-r border-teal-500/30">$</th>
+              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-teal-200 bg-teal-950/50 border-r border-teal-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-sky-200 bg-sky-950/50 border-l border-sky-500/30">#</th>
-              <th style={{ width: 60, minWidth: 60 }} className="py-0.5 text-center text-sky-200 bg-sky-950/50 border-r border-sky-500/30">$</th>
+              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-sky-200 bg-sky-950/50 border-r border-sky-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-violet-200 bg-violet-950/50 border-l border-violet-500/30">Hrs</th>
-              <th style={{ width: 60, minWidth: 60 }} className="py-0.5 text-center text-violet-200 bg-violet-950/50 border-r border-violet-500/30">$</th>
+              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-violet-200 bg-violet-950/50 border-r border-violet-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-l border-fuchsia-500/30">Hrs</th>
-              <th style={{ width: 60, minWidth: 60 }} className="py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-r border-fuchsia-500/30">$</th>
+              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-r border-fuchsia-500/30">$</th>
               <th style={{ width: 48, minWidth: 48 }} className="py-0.5 text-center text-amber-200 bg-amber-950/40 border-l border-amber-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-amber-200 bg-amber-950/40">Hrs</th>
               <th style={{ width: 48, minWidth: 48 }} className="py-0.5 text-center text-amber-200 bg-amber-950/40 border-r border-amber-500/30">Spec</th>
@@ -1708,7 +1737,7 @@ function StewardReconciliationInner() {
                         {w.last_name}, {w.first_name}
                       </button>
                       <span className="shrink-0 font-mono text-[10px] text-amber-400">#{w.sen_number ?? '—'}</span>
-                      <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'}`}>{e.asgStatus}</span>
+                      <span title={`Dispatch Status: ${e.asgStatus || 'CONFIRMED'}`} className={`cursor-help shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'}`}>{(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'Conf' : 'Pend'}</span>
                       <span className="shrink-0 inline-flex items-center gap-0.5">
                         <button type="button" onClick={() => { void ensureFullCrew(); setInfModal({ empId: String(e.employee_id), date: e.date_worked }) }} className="rounded border border-rose-500/50 bg-rose-950/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">! Inf</button>
                         <HelpTip title="Job Infraction">Log or view attendance, late, no-show, or conduct infractions for this technician on this job.</HelpTip>
@@ -1785,12 +1814,12 @@ function StewardReconciliationInner() {
                 const timeDisplay = hasDraftTime ? String(drafts[e.rowKey]?.[fld] ?? '') : String(e[fld] ?? '');
                 const navProps = gridCellProps('cell', rIdx, tIdx);
                 return (
-                  <td key={fld} style={{ width: 60, minWidth: 60 }} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1" : "px-1 py-1.5"} text-center`}>
+                  <td key={fld} style={{ width: 52, minWidth: 52 }} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1" : "px-1 py-1.5"} text-center`}>
                     <input
                       {...navProps}
                       type="text"
-                      inputMode="numeric"
-                      maxLength={7}
+                      inputMode="text"
+                      maxLength={10}
                       placeholder="HH:MM"
                       value={timeDisplay}
                       onFocus={(ev) => ev.currentTarget.select()}
@@ -1807,8 +1836,8 @@ function StewardReconciliationInner() {
                         !e.employee_id
                           ? 'Assign tech in Dispatch or add as Walk-In first'
                           : fld === 'start_time'
-                            ? 'Start time (24h HH:MM — pre-filled from Dispatch call, editable; type 800 -> 08:00)'
-                            : 'End time (24h HH:MM — blank by default; type 2230 -> 22:30)'
+                            ? 'Start time - type 7, 07, 0700, 7a, 7am, or 07:00'
+                            : 'End time - type 5p, 5pm, 17, 1700, 2230, or 17:00'
                       }
                       onBlur={(ev) => {
                         const res = normalizeCompactTimeInput(ev.target.value);
@@ -1835,8 +1864,8 @@ function StewardReconciliationInner() {
                           saveRowPatch(e, { [fld]: res.normalized }, true);
                         }
                       }}
-                      style={{ width: 54, minWidth: 54, maxWidth: 54, scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
-                      className={`w-[54px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${showExtraRates ? "px-0.5 py-0.5 text-[10px]" : "px-0.5 py-1 text-xs"} text-center font-mono text-cyan-100 placeholder-slate-600 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
+                      style={{ width: 46, minWidth: 46, maxWidth: 46, scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
+                      className={`w-[46px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${showExtraRates ? "px-0.5 py-0.5 text-[10px]" : "px-0.5 py-1 text-xs"} text-center font-mono text-cyan-100 placeholder-slate-600 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
                     />
                   </td>
                 );
@@ -1850,8 +1879,8 @@ function StewardReconciliationInner() {
                   const hasDraftMeals = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'meals');
                   const mealsDisplay = hasDraftMeals ? (drafts[e.rowKey]?.meals ?? '') : (e.meals == null ? '' : String(e.meals));
                   const navProps = gridCellProps('cell', rIdx, cIdx);
-                  const mealsBoxW = showExtraRates ? (String(mealsDisplay).includes('.') ? 34 : 22) : 44;
-                  const mealsCellW = showExtraRates ? 28 : 50;
+                  const mealsBoxW = showExtraRates ? (String(mealsDisplay).includes('.') ? 34 : 22) : 34;
+                  const mealsCellW = showExtraRates ? 28 : 40;
                   return (
                     <td key={fld} style={{ width: mealsCellW, minWidth: mealsCellW, maxWidth: mealsCellW }} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1" : "px-0.5 py-1.5"} text-center`}>
                       <div className="relative inline-flex items-center justify-center">
@@ -1881,7 +1910,7 @@ function StewardReconciliationInner() {
                             if (nextVal !== prevVal) saveRowPatch(e, { meals: nextVal }, true);
                           }}
                           style={{ width: mealsBoxW, minWidth: mealsBoxW, maxWidth: mealsBoxW, scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
-                          className={`${showExtraRates ? "px-0 py-0.5 text-[10px]" : "w-[44px] px-1 py-1 text-xs"} !min-w-0 rounded border border-sky-700/60 bg-slate-900/90 text-center font-mono text-sky-200 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
+                          className={`${showExtraRates ? "px-0 py-0.5 text-[10px]" : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border border-sky-700/60 bg-slate-900/90 text-center font-mono text-sky-200 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
                         />
                       </div>
                     </td>
@@ -1893,13 +1922,13 @@ function StewardReconciliationInner() {
                 const dotIdx = strVal.indexOf('.');
                 const hasDec = (isRateFld || isHourFld) && dotIdx >= 0;
                 const isCoreHourCol = fld === 'st_hours' || fld === 'ot_hours' || fld === 'dt_hours';
-                const boxW = showExtraRates ? (isRateFld ? 50 : (isHourFld && (isHalfHrContract || dotIdx >= 0) ? 34 : 22)) : 44;
+                const boxW = showExtraRates ? (isRateFld ? 50 : (isHourFld && (isHalfHrContract || dotIdx >= 0) ? 34 : 22)) : 34;
                 const cellStyle = showExtraRates
                   ? { width: isRateFld ? 54 : 28, minWidth: isRateFld ? 54 : 28, ...(isCoreHourCol ? { maxWidth: 28 } : {}) }
                   : isCoreHourCol
-                    ? { width: 50, minWidth: 50, maxWidth: 50 }
+                    ? { width: 40, minWidth: 40, maxWidth: 40 }
                     : undefined;
-                return (<td key={fld} style={cellStyle} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1 text-center" : isCoreHourCol ? "px-0.5 py-1.5 text-center" : "px-1 py-1.5 text-center"} ${grpBg}`}><div className="relative inline-flex items-center justify-center">{hasDec && (<div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[11px] tracking-tight"><span className="font-bold text-amber-200">{strVal.slice(0, dotIdx)}</span><span className="font-semibold text-cyan-300">{strVal.slice(dotIdx)}</span></div>)}<input {...gridCellProps('cell', rIdx, cIdx)} type="text" inputMode="decimal" step={fld === 'mp_hours' || fld === 'num_show_calls' || fld === 'num_ext_shows' || fld === 'sp_sho1_hours' || fld === 'sp_sho2_hours' ? '1' : String(Number(activeContract?.parsing_rules?.hour_increment || 1))} min="0" value={rawVal} onFocus={(ev) => { ev.currentTarget.style.color = ''; ev.currentTarget.select(); }} onMouseUp={(ev) => ev.preventDefault()} onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)} onChange={(ev) => { ev.currentTarget.style.color = ''; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value.replace(/^0+(?=\d)/, '') } })); }} disabled={!e.employee_id} title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : (!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : '')} onBlur={(ev) => { const val = Number(ev.target.value || 0); if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'; if (val !== Number(e[fld] ?? 0)) saveRowPatch(e, { [fld]: val }, true); }} style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }} className={`${showExtraRates ? (isRateFld ? "px-0.5 py-0.5 text-[11px] font-semibold text-amber-200" : "px-0 py-0.5 text-[10px]") : "w-[44px] px-1 py-1 text-xs"} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`} /></div></td>);
+                return (<td key={fld} style={cellStyle} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1 text-center" : isCoreHourCol ? "px-0.5 py-1.5 text-center" : "px-1 py-1.5 text-center"} ${grpBg}`}><div className="relative inline-flex items-center justify-center">{hasDec && (<div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[11px] tracking-tight"><span className="font-bold text-amber-200">{strVal.slice(0, dotIdx)}</span><span className="font-semibold text-cyan-300">{strVal.slice(dotIdx)}</span></div>)}<input {...gridCellProps('cell', rIdx, cIdx)} type="text" inputMode="decimal" step={fld === 'mp_hours' || fld === 'num_show_calls' || fld === 'num_ext_shows' || fld === 'sp_sho1_hours' || fld === 'sp_sho2_hours' ? '1' : String(Number(activeContract?.parsing_rules?.hour_increment || 1))} min="0" value={rawVal} onFocus={(ev) => { ev.currentTarget.style.color = ''; ev.currentTarget.select(); }} onMouseUp={(ev) => ev.preventDefault()} onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)} onChange={(ev) => { ev.currentTarget.style.color = ''; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value.replace(/^0+(?=\d)/, '') } })); }} disabled={!e.employee_id} title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : (!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : '')} onBlur={(ev) => { const val = Number(ev.target.value || 0); if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'; if (val !== Number(e[fld] ?? 0)) saveRowPatch(e, { [fld]: val }, true); }} style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }} className={`${showExtraRates ? (isRateFld ? "px-0.5 py-0.5 text-[11px] font-semibold text-amber-200" : "px-0 py-0.5 text-[10px]") : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`} /></div></td>);
               })}
               <td style={stickySubTotCell} className={`sticky right-[76px] z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${rightDividerCls} px-2 py-1 text-right font-mono font-bold text-emerald-300 ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.sub.toFixed(2)}</td>
               <td style={stickyVacCell} className={`sticky right-0 z-20 bg-[#0b2538] group-hover:bg-[#0f334d] border-b border-slate-700/80 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-[13px]"} font-bold text-cyan-300 tracking-tight`}>${c.vac.toFixed(2)}</td>
