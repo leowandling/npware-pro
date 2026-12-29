@@ -15,28 +15,34 @@ const DISPATCH_SHOW_COLS =
   'id, project_name, job_number, status, start_date, end_date, venue_id, employer_id, customer_id, owner_steward_id, payroll_company_id, master_contract_id, rate_sheet_id, contract_id, legacy_access_id, notes, pdf_storage_path, pdf_file_name, onsite_contact_name, onsite_contact_phone, site_logistics_notes, ppe_gear_notes, dispatch_notes, created_at, steward:crew_members!shows_owner_steward_id_fkey(id, first_name, last_name, full_name)'
 
 async function getSessionCached<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.sessionStorage.getItem(key)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed as T
-      }
-    } catch {
-      // Ignore storage errors
+const ttlMs = 60000
+if (typeof window !== 'undefined') {
+try {
+  const ver = window.sessionStorage.getItem('np_dispatch_cache_ver') || '0'
+  const raw = window.sessionStorage.getItem(key)
+  if (raw) {
+    const parsed = JSON.parse(raw) as { ver?: string; ts?: number; data?: T }
+    const freshEnough = parsed && parsed.ver === ver && typeof parsed.ts === 'number' && (Date.now() - parsed.ts) < ttlMs
+    if (freshEnough && Array.isArray(parsed.data) && parsed.data.length > 0) {
+      return parsed.data
     }
   }
-  const fresh = await fetcher()
-  if (typeof window !== 'undefined') {
-    try {
-      if (Array.isArray(fresh) && fresh.length > 0) {
-        window.sessionStorage.setItem(key, JSON.stringify(fresh))
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
+} catch {
+  // Ignore storage errors
+}
+}
+const fresh = await fetcher()
+if (typeof window !== 'undefined') {
+try {
+  const ver = window.sessionStorage.getItem('np_dispatch_cache_ver') || '0'
+  if (Array.isArray(fresh) && fresh.length > 0) {
+    window.sessionStorage.setItem(key, JSON.stringify({ ver, ts: Date.now(), data: fresh }))
   }
-  return fresh
+} catch {
+  // Ignore storage quota errors
+}
+}
+return fresh
 }
 
 interface DispatchStewardRef {

@@ -161,6 +161,9 @@ interface DraftCallRow {
   position_id: string
   skill_id: string
   level_override?: number | null
+  resolved_level?: number | null
+  base_pay_rate?: number | null
+  show_call_rate?: number | null
   _preAllHandsPositionId?: string | null
   _preAllHandsLevelOverride?: number | null
 }
@@ -177,6 +180,9 @@ interface ParsedApiCall {
   notes?: string | null
   alias_position_id?: string | number | null
   alias_skill_id?: string | number | null
+  resolved_level?: number | null
+  base_pay_rate?: number | null
+  show_call_rate?: number | null
 }
 
 interface ParseCallsheetApiResponse {
@@ -1224,6 +1230,9 @@ export default function NewJobCallSheetPage() {
             notes: c.notes || '',
             position_id: String(c.alias_position_id || fuzzyMatch(positions, (x) => x.position_title || '', c.role_name || '') || ''),
             skill_id: String(fuzzyMatch(skills, (x) => x.skill_name || '', c.role_name || '') || ''),
+            resolved_level: c.resolved_level ?? null,
+            base_pay_rate: c.base_pay_rate ?? null,
+            show_call_rate: c.show_call_rate ?? null,
           }
         })
         setCalls(mapped); if (data.project_name && !projectName) setProjectName(buildFinalProjectName(data.project_name, testMode, testPrefix)); if (data.start_date) setStartDate(data.start_date); if (data.end_date) setEndDate(data.end_date); setNeedsReview(true)
@@ -1277,6 +1286,9 @@ export default function NewJobCallSheetPage() {
             notes: c.notes || '',
             position_id: String(c.alias_position_id || fuzzyMatch(positions, (x) => x.position_title || '', c.role_name || '') || ''),
             skill_id: String(c.alias_skill_id || fuzzyMatch(skills, (x) => x.skill_name || '', c.role_name || '') || ''),
+            resolved_level: c.resolved_level ?? null,
+            base_pay_rate: c.base_pay_rate ?? null,
+            show_call_rate: c.show_call_rate ?? null,
           }
         })
         setCalls(mapped)
@@ -2062,7 +2074,13 @@ export default function NewJobCallSheetPage() {
               <input {...gridCellProps('newjob-call', idx, 2)} type="text" placeholder={defaultEnd} value={c.end_time} onChange={(e) => upd(idx, 'end_time', e.target.value)} onBlur={(e) => upd(idx, 'end_time', enforceDefaultEndTime(c.start_time, to24h(e.target.value, defaultEnd), defaultEnd))} className="rounded bg-slate-800 px-1.5 py-1" />
               <input {...gridCellProps('newjob-call', idx, 3)} type="number" min={1} value={c.qty} onChange={(e) => upd(idx, 'qty', e.target.value)} className="rounded bg-slate-800 px-1.5 py-1" />
               {(() => {
-                const info = resolveCallRate(c.position_id, c.level_override ?? null)
+                const rawInfo = resolveCallRate(c.position_id, c.level_override ?? null)
+const info = rawInfo.rate > 0 ? rawInfo : {
+...rawInfo,
+level: rawInfo.level || Number(c.resolved_level ?? 0),
+rate: Number(c.base_pay_rate ?? 0),
+showCallRate: rawInfo.showCallRate > 0 ? rawInfo.showCallRate : Number(c.show_call_rate ?? 0),
+}
                 return (<>
                   <select {...gridCellProps('newjob-call', idx, 4)} value={c.position_id} onChange={(e) => { upd(idx, 'position_id', e.target.value); upd(idx, 'level_override', null) }} className={`rounded bg-slate-800 px-1.5 py-1 md:col-span-2 ${!c.position_id ? 'border border-amber-500/70 text-amber-200' : ''}`}><option value="">Position...</option>{positions.map((p) => { const r = resolveCallRate(p.id); return <option key={p.id} value={p.id}>{p.position_title} (L{r.level}{r.rate > 0 ? `  -  $${r.rate.toFixed(2)}` : ''}{r.showCallRate > 0 ? ` / Sho $${r.showCallRate.toFixed(2)}` : ''})</option> })}</select>
                   {c.position_id ? (

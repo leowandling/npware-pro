@@ -218,7 +218,7 @@ export function CallAssignDrawer({
     })()
     return () => { active = false }
   }, [labelLists.length])
-  const effectiveLabelLists = labelLists.length > 0 ? labelLists : autoLists
+  const effectiveLabelLists = [...(labelLists.length > 0 ? labelLists : autoLists)].sort((a, b) => Number(a.sort_priority ?? 999) - Number(b.sort_priority ?? 999) || String(a.name).localeCompare(String(b.name)))
   const effectiveLabelMembers = labelMembers.length > 0 ? labelMembers : autoMembers
   const [listFilter, setListFilter] = useState('ALL')
   const [appliedDefaultList, setAppliedDefaultList] = useState(false)
@@ -879,8 +879,6 @@ export function CallAssignDrawer({
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
         >
           <option value="ALL">All Referral Lists</option>
-          <option value="MEMBER">{memberLabel}s</option>
-          <option value="OVERHIRE">{overhireLabel}</option>
           {effectiveLabelLists.map((l) => (
             <option key={String(l.id)} value={String(l.id)}>
               {l.name}
@@ -1119,7 +1117,7 @@ export function CallAssignDrawer({
                         inActiveList ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
                       }`}
                     >
-                      {inActiveList ? 'â˜…' : 'â˜†'}
+                      {inActiveList ? '\u2605' : '\u2606'}
                     </button>
                   )}
                   <div className="min-w-0 leading-tight">
@@ -1172,7 +1170,7 @@ export function CallAssignDrawer({
                     <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
                       {w.wishlistStatus === 'wished' && (
                         <span className="rounded bg-emerald-500/20 border border-emerald-400/50 px-1 font-bold text-emerald-300">
-                          â˜… Wished
+                          {'\u2605'} Wished
                         </span>
                       )}
                       {w.wishlistStatus === 'ignored' && (

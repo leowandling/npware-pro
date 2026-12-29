@@ -2584,26 +2584,41 @@ export type Database = {
       crew_label_lists: {
         Row: {
           active: boolean
+          badge_color: string | null
           created_at: string
           id: string
+          is_default: boolean
+          local_id: string | null
           name: string
+          priority_order: number | null
+          sort_mode: string | null
           sort_order: number
           sort_priority: number
         }
         ComputedFields: never
         Insert: {
           active?: boolean
+          badge_color?: string | null
           created_at?: string
           id?: string
+          is_default?: boolean
+          local_id?: string | null
           name: string
+          priority_order?: number | null
+          sort_mode?: string | null
           sort_order?: number
           sort_priority?: number
         }
         Update: {
           active?: boolean
+          badge_color?: string | null
           created_at?: string
           id?: string
+          is_default?: boolean
+          local_id?: string | null
           name?: string
+          priority_order?: number | null
+          sort_mode?: string | null
           sort_order?: number
           sort_priority?: number
         }
