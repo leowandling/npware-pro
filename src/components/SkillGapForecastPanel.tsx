@@ -189,7 +189,7 @@ export function SkillGapForecastPanel({
     <div
       className={`rounded-lg border p-3 space-y-2 text-xs ${
         hasCritical
-          ? 'border-rose-500/60 bg-rose-950/25'
+          ? 'border-yellow-500/60 bg-yellow-950/25'
           : hasTight
             ? 'border-amber-500/50 bg-amber-950/20'
             : 'border-cyan-500/40 bg-cyan-950/15'
@@ -199,7 +199,7 @@ export function SkillGapForecastPanel({
         <div className="flex flex-wrap items-center gap-2 font-bold">
           <span
             className={
-              hasCritical ? 'text-rose-300' : hasTight ? 'text-amber-300' : 'text-cyan-300'
+              hasCritical ? 'text-yellow-300' : hasTight ? 'text-amber-300' : 'text-cyan-300'
             }
           >
             Crew Headcount &amp; Skill Gap Prediction:
@@ -208,7 +208,7 @@ export function SkillGapForecastPanel({
           {!loading && forecast && (
             <>
               {forecast.criticalCount > 0 && (
-                <span className="rounded border border-rose-500/60 bg-rose-950/90 px-2 py-0.5 text-[11px] text-rose-200">
+                <span className="rounded border border-yellow-500/60 bg-yellow-950/80 px-2 py-0.5 text-[11px] text-yellow-200">
                   {forecast.criticalCount} Short-Handed ({forecast.totalShortfall} head shortfall)
                 </span>
               )}
@@ -271,7 +271,7 @@ export function SkillGapForecastPanel({
                   </td>
                   <td className="p-1.5 text-right">
                     {r.severity === 'CRITICAL' ? (
-                      <span className="rounded bg-rose-600 px-1.5 py-0.5 font-black text-white">
+                      <span className="rounded border border-yellow-400/70 bg-yellow-500/25 px-1.5 py-0.5 font-black text-yellow-200">
                         SHORT -{r.shortfall}
                       </span>
                     ) : r.severity === 'TIGHT' ? (

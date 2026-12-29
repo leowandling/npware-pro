@@ -721,7 +721,7 @@ export function CallAssignDrawer({
       appToast('Clear error: ' + error.message)
       return
     }
-    appToast(`Cleared ${displayName} â€” moved to Pending / Offered`)
+    appToast(`Cleared ${displayName} — moved to Pending / Offered`)
     onAssigned('offered', updated || [{ ...asg, status: 'offered', responded_at: null, response_code: null }], String(asg.id))
   }
 
@@ -761,7 +761,7 @@ export function CallAssignDrawer({
             )}
             {targetCalls.length > 1 && (
               <span className="rounded bg-indigo-950/90 border border-indigo-500/50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">
-                Bulk Block â€¢ {targetCalls.length} calls
+                Bulk Block • {targetCalls.length} calls
               </span>
             )}
             {requiredSkillId && (
@@ -776,15 +776,15 @@ export function CallAssignDrawer({
             <HelpBubble
               title="Candidate Status & Preferred Contact Badges"
               align="left"
-              text="Status priority: Available (Emerald), Booked: [Show Name] (Rose â€” overlapping shift or 23:59 same-day block; soft conflict override), Vacation / Day Off (Amber â€” active time-off block), Passed (Slate/Yellow â€” passed on this call/show while retaining list priority), and Declined (Gray/Red-Muted â€” declined this call/show). Each candidate displays their Preferred Contact pill (Instant Work Call Web Push, Email, or Phone/SMS) next to their contact details."
+              text="Status priority: Available (Emerald), Booked: [Show Name] (Rose — overlapping shift or 23:59 same-day block; soft conflict override), Vacation / Day Off (Amber — active time-off block), Passed (Slate/Yellow — passed on this call/show while retaining list priority), and Declined (Gray/Red-Muted — declined this call/show). Each candidate displays their Preferred Contact pill (Instant Work Call Web Push, Email, or Phone/SMS) next to their contact details."
             />
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400">
             {new Date(call.call_start).toLocaleDateString()} &bull;{' '}
             {new Date(call.call_start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             {call.call_end
-              ? `â€“${new Date(call.call_end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-              : `â€“${defaultCallEndTime}`}
+              ? `–${new Date(call.call_end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              : `–${defaultCallEndTime}`}
             {' '}&bull; <span className="font-bold text-amber-300">{neededRemaining} open</span> &bull;{' '}
             {candidates.length} of {qualifiedCandidates.length} qualified
           </div>
@@ -795,7 +795,7 @@ export function CallAssignDrawer({
             onClick={onClose}
             className="rounded bg-slate-800 px-2 py-1 text-slate-300 hover:text-white"
           >
-            âœ•
+            ✕
           </button>
         )}
       </div>
@@ -849,7 +849,7 @@ export function CallAssignDrawer({
                       type="button"
                       disabled={saving}
                       onClick={() => void clearCurrentAssignment(asg)}
-                      title="Clear to Pending â€” moves assignment to Pending / Offered in Notify Shelf"
+                      title="Clear to Pending — moves assignment to Pending / Offered in Notify Shelf"
                       className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-slate-700 transition"
                     >
                       Clear
@@ -1101,7 +1101,7 @@ export function CallAssignDrawer({
                       isVacationBlocked
                         ? 'Blocked: Active Vacation / Day Off'
                         : isBookedConflict
-                          ? 'Booked on overlapping call â€” use row Confirm/Offer to explicitly override'
+                          ? 'Booked on overlapping call — use row Confirm/Offer to explicitly override'
                           : 'Select for bulk Offer/Confirm'
                     }
                     onChange={() => {}}
@@ -1123,10 +1123,10 @@ export function CallAssignDrawer({
                     </button>
                   )}
                   <div className="min-w-0 leading-tight">
-                    <div className="font-bold text-amber-400">#{w.sen_number ?? 'â€”'}</div>
+                    <div className="font-bold text-amber-400">#{w.sen_number ?? '—'}</div>
                     <div
                       className="truncate text-[9px] font-semibold text-cyan-300/90"
-                      title={`${tierBadgeLabel} Â· Tier ${w.tier}`}
+                      title={`${tierBadgeLabel} · Tier ${w.tier}`}
                     >
                       {tierBadgeLabel} &bull; T{w.tier}
                     </div>
@@ -1161,7 +1161,7 @@ export function CallAssignDrawer({
                       {(w.phone || w.email) && (
                         <span
                           className="font-mono text-[10px] text-slate-300 truncate max-w-[140px]"
-                          title={[w.phone, w.email].filter(Boolean).join(' â€¢ ')}
+                          title={[w.phone, w.email].filter(Boolean).join(' • ')}
                         >
                           {w.contactChannel.kind === 'EMAIL' && w.email
                             ? w.email
@@ -1204,7 +1204,7 @@ export function CallAssignDrawer({
                         isVacationBlocked
                           ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
                           : isBookedConflict
-                            ? `${w.statusInfo.label} â€” click to override double-booking`
+                            ? `${w.statusInfo.label} — click to override double-booking`
                             : 'Confirm candidate on this call'
                       }
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-35 ${
@@ -1223,7 +1223,7 @@ export function CallAssignDrawer({
                         isVacationBlocked
                           ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
                           : isBookedConflict
-                            ? `${w.statusInfo.label} â€” click to override & offer`
+                            ? `${w.statusInfo.label} — click to override & offer`
                             : 'Send work call offer'
                       }
                       className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-35"
