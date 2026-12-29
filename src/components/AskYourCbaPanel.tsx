@@ -1050,7 +1050,7 @@ function AskYourCbaPanelInner({
           e.preventDefault()
           void submitQuestion(question, false)
         }}
-        className="flex shrink-0 items-center gap-2 border-t border-slate-800 bg-slate-900/95 p-3"
+        className="flex shrink-0 items-center gap-2 border-t border-slate-700 bg-slate-900 px-3.5 pt-3 pb-7"
       >
         <button
           type="button"
@@ -1100,7 +1100,7 @@ function AskYourCbaPanelInner({
               ? 'Master CBA access is restricted for your role.'
               : 'Ask a contract question or tap Voice...'
           }
-          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none disabled:opacity-50"
+          className="h-10 min-w-0 flex-1 rounded-lg border-2 border-slate-600 bg-slate-950 px-3 text-sm text-white placeholder-slate-300 focus:border-cyan-400 focus:outline-none disabled:opacity-50"
         />
 
         <button

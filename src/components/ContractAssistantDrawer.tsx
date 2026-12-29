@@ -31,7 +31,7 @@ export function ContractAssistantDrawer({
       ariaLabel="Ask CBA"
       size="xl"
       zIndex={9995}
-      bodyClassName="p-0"
+      bodyClassName="p-0 overflow-hidden"
       accentBorderClassName="border-cyan-400/70"
     >
       <AskYourCbaPanel {...panelProps} />

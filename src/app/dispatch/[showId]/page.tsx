@@ -1086,7 +1086,7 @@ function ShowDispatchInner() {
   async function removeAssignmentCompletely(a: CallAssignmentRecord) {
     const w = crewMap.get(String(a.employee_id))
     const label = w ? `${w.last_name}, ${w.first_name}` : 'this crew member'
-    if (!(await appConfirm(`Permanently delete assignment record for ${label}?`, 'Remove Completely', 'Delete Assignment'))) return
+    if (!(await appConfirm(`Clear ${label} from this call?`, 'Clear Employee', 'Clear'))) return
     setErrBanner(null)
     const aid = a.id
     setAssignments((prev) => prev.filter((x) => x.id !== aid))
@@ -2624,7 +2624,7 @@ function ShowDispatchInner() {
                                     ) : (
                                       <span className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400 text-slate-950 px-2 py-0.5 font-bold shadow-sm">
                                         <Clock className="h-3 w-3 text-slate-950" />
-                                        <span>Pending</span>
+                                        <span>Pend</span>
                                       </span>
                                     )}
                                   </td>
@@ -2640,7 +2640,7 @@ function ShowDispatchInner() {
                                         className="rounded border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 transition flex items-center gap-1 disabled:opacity-40"
                                       >
                                         <Check className="h-3 w-3 text-emerald-400" />
-                                        <span>Confirm</span>
+                                        <span>C</span>
                                       </button>
                                       <button
                                         type="button"
@@ -2673,11 +2673,11 @@ function ShowDispatchInner() {
                                         type="button"
                                         disabled={busyAction !== null}
                                         onClick={() => void removeAssignmentCompletely(item.assignment)}
-                                        title="Remove Completely — permanently delete assignment record"
+                                        title="Clear employee from this call"
                                         className="rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-900 transition disabled:opacity-40 flex items-center gap-0.5"
                                       >
-                                        <Trash2 className="h-2.5 w-2.5 text-rose-400" />
-                                        <span>Remove</span>
+                                        
+                                        <span>Clear</span>
                                       </button>
                                       <button
                                         type="button"
@@ -2723,7 +2723,7 @@ function ShowDispatchInner() {
 
       {/* Top Sub-Nav Tab Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-900/95 p-2 shadow-lg">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-nowrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setMainTab('calls')}
@@ -2850,7 +2850,7 @@ function ShowDispatchInner() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-nowrap items-center gap-1.5">
             {/* Calls-specific Toolbar Controls */}
             {mainTab === 'calls' && (
               <>
@@ -3452,7 +3452,7 @@ function ShowDispatchInner() {
                       return (
                         <tr key={c._rowKey} className="hover:bg-slate-900/70">
                           {/* AF Checkbox */}
-                          <td className="p-2 text-center">
+                          <td className="py-1 px-2 text-center">
                             <input
                               type="checkbox"
                               checked={isAfChecked}
@@ -3467,7 +3467,7 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Start / End + Edit Time Trigger */}
-                          <td className="p-2 whitespace-nowrap">
+                          <td className="py-1 px-2 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <div className="font-mono">
                                 <span className="font-semibold text-amber-300">
@@ -3498,8 +3498,8 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Position */}
-                          <td className="p-2 font-bold text-white">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <td className="py-1 px-2 font-bold text-white">
+                            <div className="flex flex-nowrap items-center gap-1.5">
                               <select
                                 aria-label={`Change position for ${skName}`}
                                 title="Change Call Position"
@@ -3511,7 +3511,7 @@ function ShowDispatchInner() {
                                     void handleCallPositionChange(c, val)
                                   }
                                 }}
-                                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-semibold text-white [color-scheme:dark] hover:border-slate-500 focus:border-cyan-400 focus:outline-none transition max-w-[200px] truncate disabled:opacity-50"
+                                className="min-w-0 flex-1 max-w-[165px] truncate rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs font-semibold text-white [color-scheme:dark] hover:border-slate-500 focus:border-cyan-400 focus:outline-none transition disabled:opacity-50"
                               >
                                 {(!c.position_id || !posMap.has(Number(c.position_id))) && (
                                   <option value="" disabled>
@@ -3533,7 +3533,7 @@ function ShowDispatchInner() {
                                 ))}
                               </select>
                               {!isConsolidatedGroup(c) && c._slotLabel && (
-                                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                                <span className="shrink-0 whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
                                   {c._slotLabel}
                                 </span>
                               )}
@@ -3546,7 +3546,7 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Assigned Employees */}
-                          <td className="p-2">
+                          <td className="py-1 px-2">
                             {cAsg.length > 0 ? (
                               <div className="flex flex-wrap gap-1">
                                 {cAsg.map((a) => {
@@ -3558,7 +3558,7 @@ function ShowDispatchInner() {
                                   return (
                                     <span
                                       key={String(a.id)}
-                                      className={`inline-flex flex-wrap items-center gap-1 rounded border px-1.5 py-0.5 ${
+                                      className={`inline-flex flex-nowrap items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 ${
                                         needsReconf
                                           ? 'border-amber-500/80 bg-amber-950/50'
                                           : reconfSent
@@ -3568,7 +3568,7 @@ function ShowDispatchInner() {
                                               : 'border-slate-700 bg-slate-900'
                                       }`}
                                     >
-                                      <span className="font-mono text-[10px] text-amber-400">
+                                      <span title="Union Seniority Rank (#Sen)" className="cursor-help font-mono text-[10px] text-amber-400">
                                         #{w?.sen_number ?? '-'}
                                       </span>
                                       <button
@@ -3587,7 +3587,7 @@ function ShowDispatchInner() {
                                           className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
                                         >
                                           <CheckCircle2 className="h-2.5 w-2.5" />
-                                          <span>Confirmed</span>
+                                          <span>Conf</span>
                                         </button>
                                       ) : (
                                         <button
@@ -3597,7 +3597,7 @@ function ShowDispatchInner() {
                                           className="inline-flex items-center gap-0.5 rounded bg-amber-400 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"
                                         >
                                           <Clock className="h-2.5 w-2.5" />
-                                          <span>Pending</span>
+                                          <span>Pend</span>
                                         </button>
                                       )}
                                       {needsReconf && (
@@ -3637,7 +3637,7 @@ function ShowDispatchInner() {
                                             className="inline-flex items-center gap-0.5 rounded bg-emerald-700 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-emerald-600 shadow-sm"
                                           >
                                             <CheckCircle2 className="h-2.5 w-2.5" />
-                                            <span>Confirm</span>
+                                            <span>C</span>
                                           </button>
                                           <button
                                             type="button"
@@ -3657,23 +3657,15 @@ function ShowDispatchInner() {
                                           </button>
                                         </>
                                       )}
-                                      <button
-                                        type="button"
-                                        onClick={() => clearAssignment(a)}
-                                        title="Clear to Pending — sets status to Offered / Pending in the Notify Shelf"
-                                        className="ml-0.5 inline-flex items-center gap-1 rounded border border-amber-500/60 bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-900/60 transition"
-                                      >
-                                        <Clock className="h-2.5 w-2.5 text-amber-400" />
-                                        <span>Clear</span>
-                                      </button>
+                                      <button type="button" onClick={() => openBatchNotify(a)} title="Send Message / Work Call Notice" className="ml-0.5 inline-flex items-center rounded border border-cyan-500/60 bg-cyan-950/50 px-1 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-900/70 transition"><MessageSquare className="h-2.5 w-2.5" /></button>
                                       <button
                                         type="button"
                                         onClick={() => removeAssignmentCompletely(a)}
-                                        title="Remove Completely — permanently delete assignment record"
-                                        className="ml-0.5 inline-flex items-center gap-1 rounded border border-rose-500/60 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"
+                                        title="Clear employee from this call"
+                                        className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-rose-500/60 bg-slate-950 px-1 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"
                                       >
-                                        <Trash2 className="h-2.5 w-2.5 text-rose-400" />
-                                        <span>Remove</span>
+                                        
+                                        <span>Clear</span>
                                       </button>
                                     </span>
                                   )
@@ -3685,7 +3677,7 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Rate/hr & Dispatcher Level Override */}
-                          <td className="p-2 whitespace-nowrap font-mono">
+                          <td className="py-1 px-2 whitespace-nowrap font-mono">
                             <div className="flex items-center gap-1.5">
                               <select
                                 aria-label={`Override pay level for ${skName}`}
@@ -3754,7 +3746,7 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Headcount Progress (filled / needed) */}
-                          <td className="p-2">
+                          <td className="py-1 px-2">
                             <div className="flex flex-col gap-1 min-w-[68px]">
                               <span
                                 className={`inline-block w-fit rounded px-2 py-0.5 font-mono font-bold ${
@@ -3789,7 +3781,7 @@ function ShowDispatchInner() {
                           </td>
 
                           {/* Assign / Bulk Assign */}
-                          <td className="p-2 whitespace-nowrap">
+                          <td className="py-1 px-2 whitespace-nowrap">
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
@@ -3797,7 +3789,7 @@ function ShowDispatchInner() {
                                 onClick={() => openAssignDrawerForRow(c)}
                                 className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
                               >
-                                {isLocked ? 'Confirmed' : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}
+                                {isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}
                               </button>
                               {isOpenForAf && (
                                 <button
@@ -3828,14 +3820,14 @@ function ShowDispatchInner() {
                                   className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"
                                 >
                                   <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                                  <span>Confirmed</span>
+                                  <span>Conf</span>
                                 </span>
                               )}
                             </div>
                           </td>
 
                           {/* Row Actions */}
-                          <td className="p-2 text-right whitespace-nowrap">
+                          <td className="py-1 px-2 text-right whitespace-nowrap">
                             <button
                               type="button"
                               disabled={busyAction !== null}

@@ -104,7 +104,7 @@ export function SlideOverDrawer({
       aria-modal="true"
       aria-label={resolvedAriaLabel}
       style={{ zIndex }}
-      className="fixed inset-0 flex justify-end bg-black/70 backdrop-blur-xs"
+      className="fixed inset-0 flex h-dvh max-h-dvh justify-end bg-black/70 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -142,7 +142,7 @@ export function SlideOverDrawer({
             </div>
           ))}
 
-        <div className={`min-h-0 flex-1 overflow-y-auto ${bodyClassName}`}>
+        <div className={`min-h-0 flex-1 flex flex-col overflow-y-auto ${bodyClassName}`}>
           {children}
         </div>
 

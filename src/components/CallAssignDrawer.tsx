@@ -653,9 +653,9 @@ export function CallAssignDrawer({
     const candidate = crew.find((c) => String(c.id) === String(asg.employee_id))
     const displayName = candidate ? `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim() : 'Candidate'
     const ok = await appConfirm(
-      `Permanently delete assignment record for ${displayName}?`,
-      'Remove Completely',
-      'Remove Completely'
+      `Clear ${displayName} from this call?`,
+      'Clear Employee',
+      'Clear'
     )
     if (!ok) return
     setSaving(true)
@@ -783,11 +783,11 @@ export function CallAssignDrawer({
                     type="button"
                     disabled={saving}
                     onClick={() => void removeCurrentAssignment(asg)}
-                    title="Remove Completely — permanently delete assignment record"
+                    title="Clear employee from this call"
                     className="inline-flex items-center gap-1 rounded border border-rose-700/60 bg-rose-950/60 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 hover:bg-rose-900 transition"
                   >
                     <Trash2 className="h-2.5 w-2.5 text-rose-400" />
-                    <span>Remove Completely</span>
+                    <span>Clear</span>
                   </button>
                 </div>
               )
