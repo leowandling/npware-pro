@@ -1,0 +1,1524 @@
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:12: type LabelList = {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:15: sort_priority: number | null
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:28: export default function DispatchListsAdminPage() {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:29: const [lists, setLists] = useState<LabelList[]>([])
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:30: const [selectedId, setSelectedId] = useState<string>('')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:39: const persistOrder = async (next: LabelList[]) => { const reindexed = next.map((item, idx) => ({ ...item, sort_priority: (idx + 1) * 10 })); setLists(reindexed); await Promise.all(reindexed.map((item) => sb.from('crew_label_lists').update({ sort_priority: item.sort_priority }).eq('id', item.id))); appToast('Booking dropdown order saved.') }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:40: const reorderByIndex = async (fromIdx: number, toIdx: number) => { if (toIdx < 0 || toIdx >= lists.length || fromIdx === toIdx) return; const copy = [...lists]; const [moved] = copy.splice(fromIdx, 1); copy.splice(toIdx, 0, moved); await persistOrder(copy) }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:41: const loadListsAndCrew = async () => {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:44: .from('crew_label_lists')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:45: .select('id, name, sort_priority, active, is_default')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:46: .order('sort_priority', { ascending: true })
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:51: .select('*')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:58: const rows = (lData || []) as LabelList[]
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:59: setLists(rows)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:61: setSelectedId((prev) => prev || rows.find((r) => r.is_default)?.id || rows[0]?.id || '')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:65: useEffect(() => { void loadListsAndCrew() }, [])
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:68: if (!selectedId) { setMemberIds(new Set()); return }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:73: const { data } = await sb.from('crew_label_members').select('employee_id').eq('list_id', selectedId).range(from, from + 999)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:81: }, [selectedId])
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:83: const setDefaultList = async (listId: string) => {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:85: await sb.from('crew_label_lists').update({ is_default: false }).neq('id', listId)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:86: const { error } = await sb.from('crew_label_lists').update({ is_default: true, active: true }).eq('id', listId)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:88: if (error) { appToast('Could not update default booking list.'); return }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:89: setLists((prev) => prev.map((l) => ({ ...l, is_default: l.id === listId, active: l.id === listId ? true : l.active })))
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:90: appToast('Default booking list updated.')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:92: const createList = async () => {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:96: const nextPri = (lists.reduce((m, l) => Math.max(m, l.sort_priority ?? 0), 0)) + 10
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:97: const { data, error } = await sb.from('crew_label_lists').insert({ name: trimmed, sort_priority: nextPri, active: true, is_default: false }).select('id, name, sort_priority, active, is_default').single()
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:99: if (error || !data) { appToast('Could not create dispatch list.'); return }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:100: setLists((prev) => [...prev, data as LabelList])
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:101: setSelectedId(String(data.id))
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:103: appToast('Dispatch list created.')
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:106: const moveMember = async (empId: string, targetListId: string) => {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:107: if (!selectedId || !targetListId || targetListId === selectedId) return
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:109: const { error: delErr } = await sb.from('crew_label_members').delete().eq('list_id', selectedId).eq('employee_id', empId)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:110: if (delErr) { appToast('Could not remove from current list.'); void loadListsAndCrew(); return }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:111: const { error: insErr } = await sb.from('crew_label_members').upsert({ list_id: targetListId, employee_id: empId }, { onConflict: 'list_id,employee_id' })
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:112: if (insErr) { appToast('Could not add to destination list.'); void loadListsAndCrew(); return }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:113: const destName = lists.find((l) => l.id === targetListId)?.name || 'target list'
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:118: if (!selectedId) return
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:119: const inList = memberIds.has(empId)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:120: setMemberIds((prev) => { const n = new Set(prev); inList ? n.delete(empId) : n.add(empId); return n })
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:121: const { error } = inList
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:122: ? await sb.from('crew_label_members').delete().eq('list_id', selectedId).eq('employee_id', empId)
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:123: : await sb.from('crew_label_members').insert({ list_id: selectedId, employee_id: empId })
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:124: if (error) { appToast('Could not update list membership.'); void loadListsAndCrew() }
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:127: const selectedList = lists.find((l) => l.id === selectedId) || null
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:143: <h1 className="text-lg font-bold text-white">Dispatch & Referral Lists</h1>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:144: <p className="mt-1 text-xs text-slate-400">Select the default list that opens automatically in the booking window.</p>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:146: <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New list name..." className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white" />
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:147: <button type="button" disabled={saving || !newName.trim()} onClick={() => void createList()} className="rounded bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-40">+ Add</button>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:150: {loading ? <p className="text-xs text-slate-400">Loading lists...</p> : lists.map((l, idx) => (
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:151: <div key={l.id} draggable onDragStart={() => setDragId(l.id)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!dragId || dragId === l.id) return; const fromIdx = lists.findIndex((x) => x.id === dragId); setDragId(null); void reorderByIndex(fromIdx, idx) }} onClick={() => setSelectedId(l.id)} className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${selectedId === l.id ? 'border-cyan-500/70 bg-slate-800' : 'border-slate-800 bg-slate-950/60 hover:bg-slate-800/50'}`}>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:153: <span title="Drag to reorder" className="cursor-grab select-none text-slate-500 hover:text-slate-300">::</span>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:154: <input type="number" aria-label="Order" value={idx + 1} onClick={(e) => e.stopPropagation()} onChange={(e) => { const n = Math.max(1, Math.min(lists.length, Number(e.target.value) || 1)); void reorderByIndex(idx, n - 1) }} className="w-10 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono text-[10px] text-cyan-300" />
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:162: <button type="button" disabled={idx === lists.length - 1} onClick={(e) => { e.stopPropagation(); void reorderByIndex(idx, idx + 1) }} title="Move down" className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-400 disabled:opacity-30">&#9660;</button>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:164: <button type="button" disabled={saving} onClick={(e) => { e.stopPropagation(); void setDefaultList(l.id) }} className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:border-amber-400">Set Default</button>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:173: <h2 className="text-sm font-bold text-cyan-300">{selectedList ? `${selectedList.name} (${memberIds.size} members)` : 'Select a list'}</h2>
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:178: {visibleCrew.map((c) => {
+src\app\admin\dispatch-lists\DispatchListsClient.tsx:183: <div className="flex items-center gap-1.5">{on && (<select value="" onChange={(e) => { if (e.target.value) void moveMember(c.id, e.target.value) }} className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-amber-200"><option value="">Move to...</option>{lists.filter((l) => l.id !== selectedId).map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}</select>)}<button type="button" onClick={() => void toggleMember(c.id)} className={`rounded px-2 py-0.5 text-[11px] font-bold ${on ? 'bg-emerald-600/30 text-emerald-300 hover:bg-rose-600/30 hover:text-rose-200' : 'bg-slate-800 text-slate-300 hover:bg-cyan-600 hover:text-white'}`}>{on ? 'Remove' : '+ Add'}</button></div>
+src\app\admin\dispatch-lists\page.tsx:1: import DispatchListsClient from './DispatchListsClient'
+src\app\admin\dispatch-lists\page.tsx:5: export default function DispatchListsPage() {
+src\app\admin\dispatch-lists\page.tsx:6: return <DispatchListsClient />
+src\app\api\admin\cleanup-test-jobs\route.ts:7: const ids: string[] = Array.isArray(body?.ids) ? body.ids.map(String).filter(Boolean) : []
+src\app\api\admin\cleanup-test-jobs\route.ts:10: return NextResponse.json({ error: 'Invalid test show selection or prefix.' }, { status: 400 })
+src\app\api\admin\cleanup-test-jobs\route.ts:18: const { data: shows, error: fetchErr } = await sb.from('shows').select('id, project_name').in('id', ids)
+src\app\api\admin\cleanup-test-jobs\route.ts:23: .map((s) => s.id)
+src\app\api\admin\cleanup-test-jobs\route.ts:26: const { data: calls } = await sb.from('labor_calls').select('id').in('show_id', safeIds)
+src\app\api\admin\cleanup-test-jobs\route.ts:27: const callIds = (calls || []).map((c) => c.id)
+src\app\api\admin\cleanup-test-jobs\route.ts:37: const { data: delShows } = await sb.from('shows').delete().in('id', safeIds).select('id')
+src\app\api\admin\cleanup-test-jobs\route.ts:39: return NextResponse.json({ deletedIds: delShows.map((r) => String(r.id)) })
+src\app\api\parse-callsheet\route.ts:144: .select('id, is_active, employer_id')
+src\app\api\parse-callsheet\route.ts:149: .select('contract_id, level_number, base_pay_rate, show_call_rate')
+src\app\api\parse-callsheet\route.ts:153: .select('rate_sheet_id, position_id, override_level, override_hourly_rate')
+src\app\api\parse-callsheet\route.ts:155: sb.from('positions').select('id, position_title, level_number, default_level'),
+src\app\api\parse-callsheet\route.ts:161: error: 'The selected Rate Sheet is inactive. Please pick an active Rate Sheet for this Employer.',
+src\app\api\parse-callsheet\route.ts:174: error: 'The selected Rate Sheet does not belong to the selected Employer.',
+src\app\api\parse-callsheet\route.ts:206: const posById = new Map(rateCtx.positions.map((p) => [String(p.id), p]))
+src\app\api\parse-callsheet\route.ts:207: const posByNormTitle = new Map(
+src\app\api\parse-callsheet\route.ts:208: rateCtx.positions.map((p) => [normalizeAliasKey(p.position_title), p])
+src\app\api\parse-callsheet\route.ts:210: const ovByPosId = new Map(
+src\app\api\parse-callsheet\route.ts:213: .map((o) => [String(o.position_id), o])
+src\app\api\parse-callsheet\route.ts:216: return calls.map((call) => {
+src\app\api\parse-callsheet\route.ts:254: { error: 'Please select an Employer before parsing a call sheet.' },
+src\app\api\parse-callsheet\route.ts:305: excelSheetNames = blocks.map((b) => b.sheetName)
+src\app\api\parse-callsheet\route.ts:307: extractedFileText = blocks.map((b) => b.text).join('\n\n')
+src\app\api\parse-callsheet\route.ts:313: .map((r) =>
+src\app\api\parse-callsheet\route.ts:316: .map((c) => c.trim())
+src\app\api\parse-callsheet\route.ts:334: 'This PDF appears to be a scanned image with no selectable text. Use AI Parse Call Sheet (Vision OCR) or paste text manually.',
+src\app\api\parse-callsheet\route.ts:390: .map((a) => `- "${a.alias_text}" -> "${a.canonical_skill_name}"`)
+src\app\api\parse-callsheet\route.ts:397: - Extract EVERY labor call row from EVERY day/section faithfully with its exact date (YYYY-MM-DD), 24h HH:MM start_time, role_name, integer qty, phase (LOAD_IN, SHOW, or STRIKE), and silo/room when grouped.
+src\app\api\parse-callsheet\route.ts:401: - Footer / Bottom-of-Page Date Lists: Match dates in chronological order to each non-empty day section that has labor rows. Ignore empty day headers with 0 labor rows.
+src\app\api\parse-callsheet\route.ts:444: slice.map((chunk: string, offset: number) =>
+src\app\api\parse-callsheet\route.ts:460: console.log('[parse-callsheet] batch ok:', successes.length, '/', batchResults.length, 'calls:', successes.map((s) => s.parsed?.calls?.length || 0))
+src\app\api\parse-callsheet\route.ts:471: new Set(successes.map((s) => String(s.parsed?.notes || '').trim()).filter(Boolean))
+src\app\api\parse-callsheet\route.ts:473: calls: successes.flatMap((s) => (Array.isArray(s.parsed?.calls) ? s.parsed.calls : [])),
+src\app\api\parse-callsheet\route.ts:490: .map((c: RawParsedCallRow) => {
+src\app\api\parse-callsheet\route.ts:530: .map((c) => c.date)
+src\app\api\parse-callsheet\route.ts:532: .sort()
+src\app\calendar\[showId]\calls\page.tsx:63: startSort: string
+src\app\calendar\[showId]\calls\page.tsx:73: type SortField = 'START_TIME' | 'POSITION' | 'EMPLOYEE' | 'STATUS'
+src\app\calendar\[showId]\calls\page.tsx:151: const [selectedDay, setSelectedDay] = useState<string>('ALL')
+src\app\calendar\[showId]\calls\page.tsx:152: const [sortBy, setSortBy] = useState<SortField>('START_TIME')
+src\app\calendar\[showId]\calls\page.tsx:198: .select('is_admin, role')
+src\app\calendar\[showId]\calls\page.tsx:240: supabase.from('org_settings').select('show_calendar_calls').limit(1).maybeSingle(),
+src\app\calendar\[showId]\calls\page.tsx:243: .select(
+src\app\calendar\[showId]\calls\page.tsx:250: .select(
+src\app\calendar\[showId]\calls\page.tsx:317: .select('id, first_name, last_name, full_name')
+src\app\calendar\[showId]\calls\page.tsx:325: setCrewMap(nextCrewMap)
+src\app\calendar\[showId]\calls\page.tsx:333: .select('id, first_name, last_name, full_name')
+src\app\calendar\[showId]\calls\page.tsx:352: // Build individual call rows (assigned employees + open slots) grouped by date
+src\app\calendar\[showId]\calls\page.tsx:358: const startSort = toLocalHHMM(c.call_start, '00:00')
+src\app\calendar\[showId]\calls\page.tsx:381: startSort,
+src\app\calendar\[showId]\calls\page.tsx:398: startSort,
+src\app\calendar\[showId]\calls\page.tsx:414: () => Array.from(new Set(allRows.map((r) => r.dateKey))).sort(),
+src\app\calendar\[showId]\calls\page.tsx:419: if (selectedDay === 'ALL' || !dayKeys.includes(selectedDay)) return dayKeys
+src\app\calendar\[showId]\calls\page.tsx:420: return [selectedDay]
+src\app\calendar\[showId]\calls\page.tsx:421: }, [dayKeys, selectedDay])
+src\app\calendar\[showId]\calls\page.tsx:423: const groupedByDay = useMemo(() => {
+src\app\calendar\[showId]\calls\page.tsx:425: if (sortBy === 'POSITION') {
+src\app\calendar\[showId]\calls\page.tsx:428: a.startSort.localeCompare(b.startSort) ||
+src\app\calendar\[showId]\calls\page.tsx:432: if (sortBy === 'EMPLOYEE') {
+src\app\calendar\[showId]\calls\page.tsx:436: a.startSort.localeCompare(b.startSort) ||
+src\app\calendar\[showId]\calls\page.tsx:440: if (sortBy === 'STATUS') {
+src\app\calendar\[showId]\calls\page.tsx:443: a.startSort.localeCompare(b.startSort) ||
+src\app\calendar\[showId]\calls\page.tsx:448: a.startSort.localeCompare(b.startSort) ||
+src\app\calendar\[showId]\calls\page.tsx:454: return visibleDayKeys.map((dk) => ({
+src\app\calendar\[showId]\calls\page.tsx:457: rows: allRows.filter((r) => r.dateKey === dk).sort(compareRows),
+src\app\calendar\[showId]\calls\page.tsx:459: }, [visibleDayKeys, allRows, sortBy])
+src\app\calendar\[showId]\calls\page.tsx:593: {Array.from({ length: 5 }).map((_, idx) => (
+src\app\calendar\[showId]\calls\page.tsx:603: {/* Optional Multi-Day Switcher */}
+src\app\calendar\[showId]\calls\page.tsx:615: onClick={() => setSelectedDay('ALL')}
+src\app\calendar\[showId]\calls\page.tsx:617: selectedDay === 'ALL'
+src\app\calendar\[showId]\calls\page.tsx:624: {dayKeys.map((dk) => (
+src\app\calendar\[showId]\calls\page.tsx:628: onClick={() => setSelectedDay(dk)}
+src\app\calendar\[showId]\calls\page.tsx:630: selectedDay === dk
+src\app\calendar\[showId]\calls\page.tsx:641: {/* Day-Grouped Call Cards */}
+src\app\calendar\[showId]\calls\page.tsx:642: {groupedByDay.map((group) => (
+src\app\calendar\[showId]\calls\page.tsx:644: key={group.dateKey}
+src\app\calendar\[showId]\calls\page.tsx:647: {/* Ordinal Date Heading + Inline Sort By Dropdown */}
+src\app\calendar\[showId]\calls\page.tsx:667: <span>{group.dateBanner}</span>
+src\app\calendar\[showId]\calls\page.tsx:679: <span style={{ fontWeight: 500 }}>Sort by:</span>
+src\app\calendar\[showId]\calls\page.tsx:680: <select
+src\app\calendar\[showId]\calls\page.tsx:681: value={sortBy}
+src\app\calendar\[showId]\calls\page.tsx:682: onChange={(e) => setSortBy(e.target.value as SortField)}
+src\app\calendar\[showId]\calls\page.tsx:694: <option value="START_TIME">Start Time</option>
+src\app\calendar\[showId]\calls\page.tsx:695: <option value="POSITION">Position</option>
+src\app\calendar\[showId]\calls\page.tsx:696: <option value="EMPLOYEE">Employee</option>
+src\app\calendar\[showId]\calls\page.tsx:697: <option value="STATUS">Status</option>
+src\app\calendar\[showId]\calls\page.tsx:698: </select>
+src\app\calendar\[showId]\calls\page.tsx:704: {group.rows.map((row) => (
+src\app\dispatch\911\page.tsx:75: const [selectedSkill, setSelectedSkill] = useState('')
+src\app\dispatch\911\page.tsx:85: supabase.from('skills').select('id, skill_name, skill_code').order('skill_name'),
+src\app\dispatch\911\page.tsx:86: supabase.from('employee_skills').select('employee_id, skill_id, priority_tier'),
+src\app\dispatch\911\page.tsx:87: supabase.from('employee_unavailability').select('employee_id, unavailable_date, reason'),
+src\app\dispatch\911\page.tsx:88: supabase.from('employee_blackouts').select('employee_id, start_at, end_at, reason'),
+src\app\dispatch\911\page.tsx:89: supabase.from('shows').select('id, project_name, job_number, start_date').in('status', ['active', 'open', 'draft']).order('start_date', { ascending: false }).limit(60),
+src\app\dispatch\911\page.tsx:90: supabase.from('labor_calls').select('id, show_id, call_phase, call_start, headcount_needed'),
+src\app\dispatch\911\page.tsx:91: supabase.from('call_assignments').select('call_id, employee_id, status').in('status', ['confirmed', 'offered']),
+src\app\dispatch\911\page.tsx:108: if (!targetCallId) return alert('Select a Target Show & Call at the top first!')
+src\app\dispatch\911\page.tsx:112: const showMap = useMemo(() => new Map(shows.map((s) => [s.id, s])), [shows])
+src\app\dispatch\911\page.tsx:113: const callMap = useMemo(() => new Map(calls.map((c) => [c.id, c])), [calls])
+src\app\dispatch\911\page.tsx:114: const skillNameMap = useMemo(() => new Map(skills.map((s) => [s.id, s.skill_name || s.skill_code || 'Skill'])), [skills])
+src\app\dispatch\911\page.tsx:119: const list = m.get(es.employee_id) || []
+src\app\dispatch\911\page.tsx:120: list.push({ id: es.skill_id, name: skillNameMap.get(es.skill_id) || 'Skill', tier: es.priority_tier || 1 })
+src\app\dispatch\911\page.tsx:121: m.set(es.employee_id, list)
+src\app\dispatch\911\page.tsx:153: if (selectedSkill && !mySkills.some((s) => s.id === selectedSkill)) return false
+src\app\dispatch\911\page.tsx:159: }).sort((a, b) => Number(Boolean(b.available_911)) - Number(Boolean(a.available_911)))
+src\app\dispatch\911\page.tsx:160: }, [crew, statusByEmp, availOnly, optInOnly, classFilter, selectedSkill, empSkillMap, search])
+src\app\dispatch\911\page.tsx:172: <select value={targetCallId} onChange={(e) => setTargetCallId(e.target.value)} className="max-w-xs rounded border border-amber-500/50 bg-slate-900 px-3 py-1.5 text-xs text-white">
+src\app\dispatch\911\page.tsx:173: <option value="">-- Select Open Call for 1-Click Fill --</option>
+src\app\dispatch\911\page.tsx:174: {calls.map((c) => {
+src\app\dispatch\911\page.tsx:177: return <option key={c.id} value={c.id}>{sh.project_name} • {c.call_phase || 'Call'} ({c.call_start?.slice(0, 10) || sh.start_date || 'TBD'})</option>
+src\app\dispatch\911\page.tsx:179: </select>
+src\app\dispatch\911\page.tsx:185: <select value={selectedSkill} onChange={(e) => setSelectedSkill(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+src\app\dispatch\911\page.tsx:186: <option value="">All Skills</option>
+src\app\dispatch\911\page.tsx:187: {skills.map((s) => <option key={s.id} value={s.id}>{s.skill_name || s.skill_code}</option>)}
+src\app\dispatch\911\page.tsx:188: </select>
+src\app\dispatch\911\page.tsx:189: <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+src\app\dispatch\911\page.tsx:190: {['ALL', 'A', 'B', 'C', 'OVERHIRE'].map((cl) => <option key={cl} value={cl}>{cl === 'ALL' ? 'All Classes' : `Class ${cl}`}</option>)}
+src\app\dispatch\911\page.tsx:191: </select>
+src\app\dispatch\911\page.tsx:203: {filteredCrew.slice(0, 60).map((c) => {
+src\app\dispatch\911\page.tsx:216: {mySkills.map((sk) => <span key={sk.id} className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">{sk.name} (T{sk.tier})</span>)}
+src\app\dispatch\[showId]\loading.tsx:23: {Array.from({ length: 8 }).map((_, idx) => (
+src\app\dispatch\[showId]\page.tsx:68: import type { WishlistStatus } from '@/lib/dispatchRanking'
+src\app\dispatch\[showId]\page.tsx:71: type ConsolidatedCallGroup,
+src\app\dispatch\[showId]\page.tsx:79: type LabelListRecord,
+src\app\dispatch\[showId]\page.tsx:81: buildConsolidatedCallGroups,
+src\app\dispatch\[showId]\page.tsx:171: _groupedCalls: LaborCallRecord[]
+src\app\dispatch\[showId]\page.tsx:172: _groupedCallIds: string[]
+src\app\dispatch\[showId]\page.tsx:193: type DisplayDispatchRow = IndividualSlotRow | ConsolidatedCallGroup
+src\app\dispatch\[showId]\page.tsx:195: function isConsolidatedGroup(row: DisplayDispatchRow): row is ConsolidatedCallGroup {
+src\app\dispatch\[showId]\page.tsx:243: const [labelLists, setLabelLists] = useState<LabelListRecord[]>([])
+src\app\dispatch\[showId]\page.tsx:253: const [selectedEmpId, setSelectedEmpId] = useState<string | null>(null)
+src\app\dispatch\[showId]\page.tsx:254: const [wishlistByCrewId, setWishlistByCrewId] = useState<Record<string, WishlistStatus>>({})
+src\app\dispatch\[showId]\page.tsx:262: const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>('DATE')
+src\app\dispatch\[showId]\page.tsx:263: const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>('INDIVIDUAL')
+src\app\dispatch\[showId]\page.tsx:265: const [didAutoSelectDay, setDidAutoSelectDay] = useState(false)
+src\app\dispatch\[showId]\page.tsx:266: const [afSelectedKeys, setAfSelectedKeys] = useState<Set<string>>(new Set())
+src\app\dispatch\[showId]\page.tsx:275: const [msgSortBy, setMsgSortBy] = useState<'seniority' | 'lastName' | 'status'>('seniority')
+src\app\dispatch\[showId]\page.tsx:277: const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(new Set())
+src\app\dispatch\[showId]\page.tsx:298: return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':')
+src\app\dispatch\[showId]\page.tsx:304: const [batchNotifySelectedEmpIds, setBatchNotifySelectedEmpIds] = useState<Set<string>>(new Set())
+src\app\dispatch\[showId]\page.tsx:322: const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
+src\app\dispatch\[showId]\page.tsx:323: const empSkillsByKeyRef = useRef<Map<string, EmployeeSkillRecord>>(new Map())
+src\app\dispatch\[showId]\page.tsx:365: .select(
+src\app\dispatch\[showId]\page.tsx:372: .select(
+src\app\dispatch\[showId]\page.tsx:379: const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
+src\app\dispatch\[showId]\page.tsx:385: .select('id, position_title, level_number, skill_id, is_active')
+src\app\dispatch\[showId]\page.tsx:392: .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name')
+src\app\dispatch\[showId]\page.tsx:460: // Lazy conflict/list context loader (runs ONCE per show when first drawer or Autofill opens)
+src\app\dispatch\[showId]\page.tsx:469: ...calls.map((r) => toLocalDateKey(r.call_start)),
+src\app\dispatch\[showId]\page.tsx:472: .sort()
+src\app\dispatch\[showId]\page.tsx:486: .select('id, employee_id, start_at, end_at, reason')
+src\app\dispatch\[showId]\page.tsx:490: .select('id, employee_id, unavailable_date, reason')
+src\app\dispatch\[showId]\page.tsx:494: .from('crew_label_lists')
+src\app\dispatch\[showId]\page.tsx:495: .select('id, name, sort_priority')
+src\app\dispatch\[showId]\page.tsx:496: .order('sort_priority'),
+src\app\dispatch\[showId]\page.tsx:497: supabase.from('crew_label_members').select('list_id, employee_id'),
+src\app\dispatch\[showId]\page.tsx:500: .select(
+src\app\dispatch\[showId]\page.tsx:508: .from('show_wishlists')
+src\app\dispatch\[showId]\page.tsx:509: .select('crew_id, status')
+src\app\dispatch\[showId]\page.tsx:513: .select('id, shows(venue_id, venues(venue_name)), call_assignments(employee_id, status)')
+src\app\dispatch\[showId]\page.tsx:521: const wlMap: Record<string, WishlistStatus> = {}
+src\app\dispatch\[showId]\page.tsx:527: setWishlistByCrewId(wlMap)
+src\app\dispatch\[showId]\page.tsx:560: const nearbyAsg = nearbyCalls.flatMap((x) => x.call_assignments || [])
+src\app\dispatch\[showId]\page.tsx:566: setLabelLists((llRes.data || []) as LabelListRecord[])
+src\app\dispatch\[showId]\page.tsx:595: .map((id) => String(id))
+src\app\dispatch\[showId]\page.tsx:629: .map((es) => String(es.employee_id))
+src\app\dispatch\[showId]\page.tsx:667: .select(
+src\app\dispatch\[showId]\page.tsx:716: const skillMap = useMemo(() => new Map(skills.map((s) => [Number(s.id), s.skill_name])), [skills])
+src\app\dispatch\[showId]\page.tsx:717: const posMap = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions])
+src\app\dispatch\[showId]\page.tsx:722: const crewMap = useMemo(() => new Map(crew.map((c) => [String(c.id), c])), [crew])
+src\app\dispatch\[showId]\page.tsx:723: const callMap = useMemo(() => new Map(calls.map((c) => [String(c.id), c])), [calls])
+src\app\dispatch\[showId]\page.tsx:752: () => Array.from(new Set(calls.map((c) => toLocalDateKey(c.call_start)).filter(Boolean))).sort(),
+src\app\dispatch\[showId]\page.tsx:758: if (!didAutoSelectDay && showDays.length > 1 && sum > 120 && !jumpDay) {
+src\app\dispatch\[showId]\page.tsx:760: setDidAutoSelectDay(true)
+src\app\dispatch\[showId]\page.tsx:762: }, [didAutoSelectDay, showDays, calls, jumpDay])
+src\app\dispatch\[showId]\page.tsx:765: if (fillMode === 'GROUPED') {
+src\app\dispatch\[showId]\page.tsx:766: return buildConsolidatedCallGroups(calls, assignments, resolvePositionLabel, groupMode, defaultCallEndTime)
+src\app\dispatch\[showId]\page.tsx:768: const sorted = [...calls].sort((a, b) => {
+src\app\dispatch\[showId]\page.tsx:771: return groupMode === 'POSITION'
+src\app\dispatch\[showId]\page.tsx:775: return sorted.flatMap((c): IndividualSlotRow[] => {
+src\app\dispatch\[showId]\page.tsx:788: _groupedCalls: [c],
+src\app\dispatch\[showId]\page.tsx:789: _groupedCallIds: [String(c.id)],
+src\app\dispatch\[showId]\page.tsx:792: }, [calls, assignments, fillMode, groupMode, resolvePositionLabel, defaultCallEndTime])
+src\app\dispatch\[showId]\page.tsx:859: prev.map((x) => (String(x.id) === String(assignmentId) ? { ...x, notes } : x))
+src\app\dispatch\[showId]\page.tsx:862: prev.map((x) => (String(x.id) === String(assignmentId) ? { ...x, notes } : x))
+src\app\dispatch\[showId]\page.tsx:897: setAssignments((prev) => prev.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x)))
+src\app\dispatch\[showId]\page.tsx:898: setAllAssignments((prev) => prev.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x)))
+src\app\dispatch\[showId]\page.tsx:910: const updatedAssignments = assignments.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:940: const unconfirmedIds = unconfirmed.map((a) => a.id)
+src\app\dispatch\[showId]\page.tsx:941: const unconfirmedIdSet = new Set(unconfirmedIds.map((id) => String(id)))
+src\app\dispatch\[showId]\page.tsx:962: prev.map((x) => (unconfirmedIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:965: prev.map((x) => (unconfirmedIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:969: const unconfirmedIdSet = new Set(unconfirmed.map((a) => String(a.id)))
+src\app\dispatch\[showId]\page.tsx:970: const allConfirmed = assignments.map((x) =>
+src\app\dispatch\[showId]\page.tsx:1009: const cAsg = isConsolidatedGroup(c) ? c._activeAssignments : c._slotAsg
+src\app\dispatch\[showId]\page.tsx:1019: const ids = unconfirmed.map((a) => a.id)
+src\app\dispatch\[showId]\page.tsx:1020: const idSet = new Set(ids.map((id) => String(id)))
+src\app\dispatch\[showId]\page.tsx:1037: prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1040: prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1043: const updatedAssignments = assignments.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1074: setAssignments((prev) => prev.map((x) => (x.id === a.id ? { ...x, ...patch } : x)))
+src\app\dispatch\[showId]\page.tsx:1119: row._groupedCallIds && row._groupedCallIds.length > 0
+src\app\dispatch\[showId]\page.tsx:1120: ? row._groupedCallIds
+src\app\dispatch\[showId]\page.tsx:1149: prev.map((c) =>
+src\app\dispatch\[showId]\page.tsx:1269: .map((a) => {
+src\app\dispatch\[showId]\page.tsx:1342: let list = [...activeQueueItems]
+src\app\dispatch\[showId]\page.tsx:1345: list = list.filter((item) => item.dateKey === msgDateFilter)
+src\app\dispatch\[showId]\page.tsx:1350: list = list.filter((item) => {
+src\app\dispatch\[showId]\page.tsx:1363: if (msgSortBy === 'seniority') {
+src\app\dispatch\[showId]\page.tsx:1364: list.sort((a, b) => {
+src\app\dispatch\[showId]\page.tsx:1370: } else if (msgSortBy === 'status') {
+src\app\dispatch\[showId]\page.tsx:1371: list.sort((a, b) => {
+src\app\dispatch\[showId]\page.tsx:1383: list.sort((a, b) => {
+src\app\dispatch\[showId]\page.tsx:1390: return list
+src\app\dispatch\[showId]\page.tsx:1391: }, [activeQueueItems, msgDateFilter, msgSearch, msgSortBy])
+src\app\dispatch\[showId]\page.tsx:1396: return Array.from(daySet).sort()
+src\app\dispatch\[showId]\page.tsx:1438: const ids = eligible.map((item) => item.assignment.id)
+src\app\dispatch\[showId]\page.tsx:1439: const idSet = new Set(ids.map((id) => String(id)))
+src\app\dispatch\[showId]\page.tsx:1442: prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1445: prev.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1457: const targetIds = unconfirmed.map((item) => item.assignment.id)
+src\app\dispatch\[showId]\page.tsx:1458: const targetIdSet = new Set(targetIds.map((id) => String(id)))
+src\app\dispatch\[showId]\page.tsx:1468: prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1471: prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1481: const updatedAssignments = assignments.map((x) =>
+src\app\dispatch\[showId]\page.tsx:1514: const targetIds = itemsToConfirm.map((item) => item.assignment.id)
+src\app\dispatch\[showId]\page.tsx:1515: const targetIdSet = new Set(targetIds.map((id) => String(id)))
+src\app\dispatch\[showId]\page.tsx:1531: const updatedAssignments = assignments.map((x) =>
+src\app\dispatch\[showId]\page.tsx:1536: prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
+src\app\dispatch\[showId]\page.tsx:1562: setSelectedQueueIds((prev) => {
+src\app\dispatch\[showId]\page.tsx:1580: preselectedEmpIds?: string[]
+src\app\dispatch\[showId]\page.tsx:1595: } else if (preselectedEmpIds && preselectedEmpIds.length > 0) {
+src\app\dispatch\[showId]\page.tsx:1598: setBatchNotifySelectedEmpIds(new Set(preselectedEmpIds))
+src\app\dispatch\[showId]\page.tsx:1614: if (!preselectedEmpIds || preselectedEmpIds.length === 0) {
+src\app\dispatch\[showId]\page.tsx:1615: setBatchNotifySelectedEmpIds(new Set(allMessageItems.map((m) => String(m.assignment.employee_id))))
+src\app\dispatch\[showId]\page.tsx:1632: batchNotifySelectedEmpIds.has(String(m.assignment.employee_id))
+src\app\dispatch\[showId]\page.tsx:1636: }, [allMessageItems, batchNotifyAudience, batchNotifyTargetAsg, batchNotifySelectedEmpIds])
+src\app\dispatch\[showId]\page.tsx:1653: }> = recipientItems.map((item) => {
+src\app\dispatch\[showId]\page.tsx:1683: .select(
+src\app\dispatch\[showId]\page.tsx:1693: notifRows.map((r) => ({
+src\app\dispatch\[showId]\page.tsx:1717: const asgIds = recipientItems.map((r) => r.assignment.id)
+src\app\dispatch\[showId]\page.tsx:1740: ...notifRows.map((n, i) => ({
+src\app\dispatch\[showId]\page.tsx:1769: const insertRows = sourceCalls.map((c) => {
+src\app\dispatch\[showId]\page.tsx:1797: .select('id')
+src\app\dispatch\[showId]\page.tsx:1842: async function cloneSingleOrGroup(row: DisplayDispatchRow) {
+src\app\dispatch\[showId]\page.tsx:1843: await cloneCallsPayload(row._groupedCalls, null, false)
+src\app\dispatch\[showId]\page.tsx:1864: const ids = row._groupedCallIds
+src\app\dispatch\[showId]\page.tsx:1867: ? `Delete all ${ids.length} grouped "${resolvePositionLabel(row)}" calls?`
+src\app\dispatch\[showId]\page.tsx:1912: affectedAssignments.map((a) => {
+src\app\dispatch\[showId]\page.tsx:1967: }> = reconfirmQueue.map((a) => {
+src\app\dispatch\[showId]\page.tsx:1998: .select('id, show_id, call_id, employee_id, channel, notification_type, recipient_address, message_body, delivery_status, created_at, sent_by')
+src\app\dispatch\[showId]\page.tsx:2006: const asgIds = reconfirmQueue.map((a) => a.id)
+src\app\dispatch\[showId]\page.tsx:2037: setAfSelectedKeys((prev) => {
+src\app\dispatch\[showId]\page.tsx:2050: const targetSkillIds = targetRows.map((row) => resolveSkillIdForCall(row))
+src\app\dispatch\[showId]\page.tsx:2052: const poolCallById = new Map(pool.allShowCalls.map((c) => [String(c.id), c]))
+src\app\dispatch\[showId]\page.tsx:2065: const targetCalls = row._groupedCalls
+src\app\dispatch\[showId]\page.tsx:2066: const activeCount = isConsolidatedGroup(row)
+src\app\dispatch\[showId]\page.tsx:2088: const empIds = picks.map((p) => String(p.id))
+src\app\dispatch\[showId]\page.tsx:2120: setAfSelectedKeys(new Set())
+src\app\dispatch\[showId]\page.tsx:2130: ...pendingInserts.map((p) => ({
+src\app\dispatch\[showId]\page.tsx:2180: {Array.from({ length: 6 }).map((_, idx) => (
+src\app\dispatch\[showId]\page.tsx:2191: const selectedAfRows = displayRows.filter((r) => afSelectedKeys.has(r._rowKey))
+src\app\dispatch\[showId]\page.tsx:2253: <select
+src\app\dispatch\[showId]\page.tsx:2258: <option value="">All Dates ({showDays.length || 1})</option>
+src\app\dispatch\[showId]\page.tsx:2259: {showDays.map((d, i) => (
+src\app\dispatch\[showId]\page.tsx:2260: <option key={d} value={d}>
+src\app\dispatch\[showId]\page.tsx:2262: </option>
+src\app\dispatch\[showId]\page.tsx:2264: </select>
+src\app\dispatch\[showId]\page.tsx:2267: {/* Sort By Dropdown */}
+src\app\dispatch\[showId]\page.tsx:2269: <span className="font-semibold text-slate-400">Sort By:</span>
+src\app\dispatch\[showId]\page.tsx:2270: <select
+src\app\dispatch\[showId]\page.tsx:2271: value={msgSortBy}
+src\app\dispatch\[showId]\page.tsx:2272: onChange={(e) => setMsgSortBy(e.target.value as 'seniority' | 'lastName' | 'status')}
+src\app\dispatch\[showId]\page.tsx:2275: <option value="seniority">Seniority</option>
+src\app\dispatch\[showId]\page.tsx:2276: <option value="lastName">Last Name</option>
+src\app\dispatch\[showId]\page.tsx:2277: <option value="status">Status</option>
+src\app\dispatch\[showId]\page.tsx:2278: </select>
+src\app\dispatch\[showId]\page.tsx:2310: if (selectedQueueIds.size > 0) {
+src\app\dispatch\[showId]\page.tsx:2311: const selectedItems = activeQueueItems.filter((m) =>
+src\app\dispatch\[showId]\page.tsx:2312: selectedQueueIds.has(String(m.assignment.id))
+src\app\dispatch\[showId]\page.tsx:2314: const empIds = selectedItems.map((m) => String(m.assignment.employee_id))
+src\app\dispatch\[showId]\page.tsx:2325: {selectedQueueIds.size > 0 ? `Batch Notify Selected (${selectedQueueIds.size})` : 'Batch Notify'}
+src\app\dispatch\[showId]\page.tsx:2358: <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-200 select-none">
+src\app\dispatch\[showId]\page.tsx:2363: filteredMessageItems.every((item) => selectedQueueIds.has(String(item.assignment.id)))
+src\app\dispatch\[showId]\page.tsx:2367: setSelectedQueueIds(
+src\app\dispatch\[showId]\page.tsx:2368: new Set(filteredMessageItems.map((m) => String(m.assignment.id)))
+src\app\dispatch\[showId]\page.tsx:2371: setSelectedQueueIds(new Set())
+src\app\dispatch\[showId]\page.tsx:2376: <span>Select All ({filteredMessageItems.length})</span>
+src\app\dispatch\[showId]\page.tsx:2379: {selectedQueueIds.size > 0 && (
+src\app\dispatch\[showId]\page.tsx:2385: selectedQueueIds.has(String(item.assignment.id))
+src\app\dispatch\[showId]\page.tsx:2392: <span>Confirm Selected ({selectedQueueIds.size})</span>
+src\app\dispatch\[showId]\page.tsx:2396: {activeQueueItems.length > 0 && selectedQueueIds.size === 0 && (
+src\app\dispatch\[showId]\page.tsx:2491: {/* Day Grouped Tables */}
+src\app\dispatch\[showId]\page.tsx:2494: {messageDays.map((dayStr, dayIdx) => {
+src\app\dispatch\[showId]\page.tsx:2496: const dayAllSelected =
+src\app\dispatch\[showId]\page.tsx:2498: dayItems.every((item) => selectedQueueIds.has(String(item.assignment.id)))
+src\app\dispatch\[showId]\page.tsx:2505: {/* Day Group Header */}
+src\app\dispatch\[showId]\page.tsx:2510: checked={dayAllSelected}
+src\app\dispatch\[showId]\page.tsx:2512: setSelectedQueueIds((prev) => {
+src\app\dispatch\[showId]\page.tsx:2522: title="Select all on this day"
+src\app\dispatch\[showId]\page.tsx:2562: {dayItems.map((item) => {
+src\app\dispatch\[showId]\page.tsx:2564: const isChecked = selectedQueueIds.has(String(item.assignment.id))
+src\app\dispatch\[showId]\page.tsx:2580: setSelectedQueueIds((prev) => {
+src\app\dispatch\[showId]\page.tsx:2613: onClick={() => setSelectedEmpId(empIdStr)}
+src\app\dispatch\[showId]\page.tsx:2888: {/* Individual vs Group/Bulk Calls Toggle */}
+src\app\dispatch\[showId]\page.tsx:2894: setAfSelectedKeys(new Set())
+src\app\dispatch\[showId]\page.tsx:2905: setFillMode('GROUPED')
+src\app\dispatch\[showId]\page.tsx:2906: setAfSelectedKeys(new Set())
+src\app\dispatch\[showId]\page.tsx:2909: fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+src\app\dispatch\[showId]\page.tsx:2912: Group / Bulk Calls
+src\app\dispatch\[showId]\page.tsx:2916: {/* Sort by Start Time vs Position */}
+src\app\dispatch\[showId]\page.tsx:2920: onClick={() => setGroupMode('DATE')}
+src\app\dispatch\[showId]\page.tsx:2922: groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+src\app\dispatch\[showId]\page.tsx:2929: onClick={() => setGroupMode('POSITION')}
+src\app\dispatch\[showId]\page.tsx:2931: groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+src\app\dispatch\[showId]\page.tsx:3081: onClick={() => setShowVenueMap((v) => !v)}
+src\app\dispatch\[showId]\page.tsx:3139: {/* Select Autofill Metric */}
+src\app\dispatch\[showId]\page.tsx:3142: <select
+src\app\dispatch\[showId]\page.tsx:3147: <option value="seniority">Seniority</option>
+src\app\dispatch\[showId]\page.tsx:3148: <option value="low_hours">Low Hours</option>
+src\app\dispatch\[showId]\page.tsx:3149: <option value="participation">Participation %</option>
+src\app\dispatch\[showId]\page.tsx:3150: <option value="continuity">Continuity</option>
+src\app\dispatch\[showId]\page.tsx:3151: </select>
+src\app\dispatch\[showId]\page.tsx:3202: <select
+src\app\dispatch\[showId]\page.tsx:3204: onChange={(e) => { setDidAutoSelectDay(true); handleJumpToDay(e.target.value) }}
+src\app\dispatch\[showId]\page.tsx:3207: <option value="">All ({showDays.length} days)</option>
+src\app\dispatch\[showId]\page.tsx:3208: {showDays.map((d, i) => (
+src\app\dispatch\[showId]\page.tsx:3209: <option key={d} value={d}>
+src\app\dispatch\[showId]\page.tsx:3211: </option>
+src\app\dispatch\[showId]\page.tsx:3213: </select>
+src\app\dispatch\[showId]\page.tsx:3219: {selectedAfRows.length > 0 && (
+src\app\dispatch\[showId]\page.tsx:3221: <select
+src\app\dispatch\[showId]\page.tsx:3226: <option value="offered">AF as Offered</option>
+src\app\dispatch\[showId]\page.tsx:3227: <option value="confirmed">AF as Confirmed</option>
+src\app\dispatch\[showId]\page.tsx:3228: </select>
+src\app\dispatch\[showId]\page.tsx:3232: onClick={() => runAutofillRows(selectedAfRows)}
+src\app\dispatch\[showId]\page.tsx:3233: title={!autofillEnabled ? 'Autofill is turned OFF in Dispatch Controls' : 'Autofill selected open slots'}
+src\app\dispatch\[showId]\page.tsx:3240: ? `Autofill OFF (${selectedAfRows.length})`
+src\app\dispatch\[showId]\page.tsx:3241: : `Autofill Selected (${selectedAfRows.length})`}
+src\app\dispatch\[showId]\page.tsx:3249: {/* Directly beneath "Jump to Day" dropdown bar and at bottom of top dispatch control box, immediately above the labor calls list */}
+src\app\dispatch\[showId]\page.tsx:3295: <select
+src\app\dispatch\[showId]\page.tsx:3300: <option value="auto">Auto (Preferred Channel)</option>
+src\app\dispatch\[showId]\page.tsx:3301: <option value="push">Instant Work Call Web Push</option>
+src\app\dispatch\[showId]\page.tsx:3302: <option value="sms">Phone / SMS</option>
+src\app\dispatch\[showId]\page.tsx:3303: <option value="email">Email</option>
+src\app\dispatch\[showId]\page.tsx:3304: </select>
+src\app\dispatch\[showId]\page.tsx:3350: {daysToRender.map((dayStr, dayIdx) => {
+src\app\dispatch\[showId]\page.tsx:3366: const active = isConsolidatedGroup(r) ? r._activeAssignments.length : r._slotAsg.length
+src\app\dispatch\[showId]\page.tsx:3370: dayOpenRows.length > 0 && dayOpenRows.every((r) => afSelectedKeys.has(r._rowKey))
+src\app\dispatch\[showId]\page.tsx:3385: ({dayRows.length} {fillMode === 'GROUPED' ? 'group' : 'slot'}
+src\app\dispatch\[showId]\page.tsx:3418: <th className="w-10 p-2 text-center" title="Select open calls for Autofill (AF)">
+src\app\dispatch\[showId]\page.tsx:3425: setAfSelectedKeys((prev) => {
+src\app\dispatch\[showId]\page.tsx:3450: {dayRows.map((c) => {
+src\app\dispatch\[showId]\page.tsx:3469: const cAsg = isConsolidatedGroup(c) ? c._activeAssignments : c._slotAsg
+src\app\dispatch\[showId]\page.tsx:3477: const isAfChecked = afSelectedKeys.has(c._rowKey)
+src\app\dispatch\[showId]\page.tsx:3517: label: `${skName}${c._groupedCallIds.length > 1 ? ` (${c._groupedCallIds.length} grouped calls)` : ''}`,
+src\app\dispatch\[showId]\page.tsx:3518: callIds: c._groupedCallIds,
+src\app\dispatch\[showId]\page.tsx:3534: <select
+src\app\dispatch\[showId]\page.tsx:3548: <option value="" disabled>
+src\app\dispatch\[showId]\page.tsx:3549: {skName || 'Select Position'}
+src\app\dispatch\[showId]\page.tsx:3550: </option>
+src\app\dispatch\[showId]\page.tsx:3554: <option value={Number(c.position_id)}>
+src\app\dispatch\[showId]\page.tsx:3558: </option>
+src\app\dispatch\[showId]\page.tsx:3560: {activePositions.map((p) => (
+src\app\dispatch\[showId]\page.tsx:3561: <option key={p.id} value={p.id}>
+src\app\dispatch\[showId]\page.tsx:3563: </option>
+src\app\dispatch\[showId]\page.tsx:3565: </select>
+src\app\dispatch\[showId]\page.tsx:3566: {!isConsolidatedGroup(c) && c._slotLabel && (
+src\app\dispatch\[showId]\page.tsx:3571: {isConsolidatedGroup(c) && c._groupedCallIds.length > 1 && (
+src\app\dispatch\[showId]\page.tsx:3573: {c._groupedCallIds.length} calls
+src\app\dispatch\[showId]\page.tsx:3583: {cAsg.map((a) => {
+src\app\dispatch\[showId]\page.tsx:3607: onClick={() => setSelectedEmpId(String(a.employee_id))}
+src\app\dispatch\[showId]\page.tsx:3713: <select
+src\app\dispatch\[showId]\page.tsx:3726: const targetIds = c._groupedCallIds
+src\app\dispatch\[showId]\page.tsx:3728: prev.map((row) =>
+src\app\dispatch\[showId]\page.tsx:3760: {Array.from({ length: 30 }, (_, n) => n + 1).map((n) => (
+src\app\dispatch\[showId]\page.tsx:3761: <option key={n} value={n}>
+src\app\dispatch\[showId]\page.tsx:3763: </option>
+src\app\dispatch\[showId]\page.tsx:3765: </select>
+src\app\dispatch\[showId]\page.tsx:3793: {fillMode === 'GROUPED' && (
+src\app\dispatch\[showId]\page.tsx:3823: {isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}
+src\app\dispatch\[showId]\page.tsx:3865: onClick={() => cloneSingleOrGroup(c)}
+src\app\dispatch\[showId]\page.tsx:3919: labelLists={labelLists}
+src\app\dispatch\[showId]\page.tsx:3921: wishlistByCrewId={wishlistByCrewId}
+src\app\dispatch\[showId]\page.tsx:3924: onListsChanged={(nl, mem) => {
+src\app\dispatch\[showId]\page.tsx:3925: if (nl) setLabelLists((prev) => [...prev, nl])
+src\app\dispatch\[showId]\page.tsx:3929: { list_id: mem.list_id, employee_id: mem.employee_id },
+src\app\dispatch\[showId]\page.tsx:3937: String(m.list_id) === String(mem.list_id) &&
+src\app\dispatch\[showId]\page.tsx:3944: onInspectEmployee={(empId) => setSelectedEmpId(String(empId))}
+src\app\dispatch\[showId]\page.tsx:3950: incoming.map((x) => `${String(x.call_id)}|${String(x.employee_id)}`)
+src\app\dispatch\[showId]\page.tsx:3952: const incomingIds = new Set(incoming.map((x) => String(x.id)))
+src\app\dispatch\[showId]\page.tsx:3953: const filterReplaced = (list: CallAssignmentRecord[]) =>
+src\app\dispatch\[showId]\page.tsx:3954: list.filter(
+src\app\dispatch\[showId]\page.tsx:3964: ...incoming.map((x) => ({
+src\app\dispatch\[showId]\page.tsx:3990: targetAssignmentIds: incoming.map((x) => x.id),
+src\app\dispatch\[showId]\page.tsx:4294: <select
+src\app\dispatch\[showId]\page.tsx:4305: <option value="single">Single Recipient</option>
+src\app\dispatch\[showId]\page.tsx:4308: <option value="unconfirmed">
+src\app\dispatch\[showId]\page.tsx:4310: </option>
+src\app\dispatch\[showId]\page.tsx:4311: <option value="all">
+src\app\dispatch\[showId]\page.tsx:4313: </option>
+src\app\dispatch\[showId]\page.tsx:4314: <option value="custom">Custom Selection</option>
+src\app\dispatch\[showId]\page.tsx:4317: </select>
+src\app\dispatch\[showId]\page.tsx:4324: <select
+src\app\dispatch\[showId]\page.tsx:4331: <option value="auto">Auto (Preferred Channel)</option>
+src\app\dispatch\[showId]\page.tsx:4332: <option value="push">Instant Work Call Web Push</option>
+src\app\dispatch\[showId]\page.tsx:4333: <option value="sms">Phone / SMS</option>
+src\app\dispatch\[showId]\page.tsx:4334: <option value="email">Email</option>
+src\app\dispatch\[showId]\page.tsx:4335: </select>
+src\app\dispatch\[showId]\page.tsx:4342: <select
+src\app\dispatch\[showId]\page.tsx:4366: <option value="work_call">Work Call Offer / Details</option>
+src\app\dispatch\[showId]\page.tsx:4367: <option value="time_change">Call Time Update / Reconfirmation</option>
+src\app\dispatch\[showId]\page.tsx:4368: <option value="general">General Show Announcement</option>
+src\app\dispatch\[showId]\page.tsx:4369: </select>
+src\app\dispatch\[showId]\page.tsx:4407: Recipients Preview ({batchNotifyRecipients.length} selected)
+src\app\dispatch\[showId]\page.tsx:4414: setBatchNotifySelectedEmpIds(
+src\app\dispatch\[showId]\page.tsx:4415: new Set(allMessageItems.map((m) => String(m.assignment.employee_id)))
+src\app\dispatch\[showId]\page.tsx:4420: Select All
+src\app\dispatch\[showId]\page.tsx:4425: onClick={() => setBatchNotifySelectedEmpIds(new Set())}
+src\app\dispatch\[showId]\page.tsx:4428: Deselect All
+src\app\dispatch\[showId]\page.tsx:4440: {batchNotifyRecipients.map((rec) => {
+src\app\dispatch\[showId]\page.tsx:4444: ? batchNotifySelectedEmpIds.has(empIdStr)
+src\app\dispatch\[showId]\page.tsx:4458: setBatchNotifySelectedEmpIds((prev) => {
+src\app\dispatch\[showId]\page.tsx:4630: const selectedCrew = selectedEmpId ? crewMap.get(selectedEmpId) : null
+src\app\dispatch\[showId]\page.tsx:4631: const drawerTitle = selectedCrew
+src\app\dispatch\[showId]\page.tsx:4632: ? `${selectedCrew.last_name || ''}, ${selectedCrew.first_name || ''}`.replace(
+src\app\dispatch\[showId]\page.tsx:4639: open={Boolean(selectedEmpId)}
+src\app\dispatch\[showId]\page.tsx:4640: onClose={() => setSelectedEmpId(null)}
+src\app\dispatch\[showId]\page.tsx:4647: selectedCrew ? (
+src\app\dispatch\[showId]\page.tsx:4650: Sen #{selectedCrew.sen_number ?? '—'}
+src\app\dispatch\[showId]\page.tsx:4652: {selectedCrew.roster_classification && (
+src\app\dispatch\[showId]\page.tsx:4654: {selectedCrew.roster_classification}
+src\app\dispatch\[showId]\page.tsx:4661: {selectedEmpId && (
+src\app\dispatch\[showId]\page.tsx:4663: key={selectedEmpId}
+src\app\dispatch\[showId]\page.tsx:4664: employeeId={selectedEmpId}
+src\app\dispatch\[showId]\page.tsx:4666: onCancel={() => setSelectedEmpId(null)}
+src\app\dispatch\[showId]\page.tsx:4712: setSelectedEmpId(null)
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:62: const [selectedCallId, setSelectedCallId] = useState('')
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:81: const m = new Map(prev.map((e) => [String(e.id), e]))
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:92: .select('id, project_name, job_number, start_date, end_date, status')
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:97: .select(
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:103: supabase.from('positions').select('id, position_code, position_title').order('skill_display_priority'),
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:112: const list = (cRes.data || []) as CallSheetLaborCall[]
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:113: setCalls(list)
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:117: for (const c of list) {
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:127: const m = new Map(prev.map((e) => [String(e.id), e]))
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:131: if (list.length > 0) {
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:132: setSelectedCallId((prev) => (list.some((c) => c.id === prev) ? prev : list[0].id))
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:146: const posMap = useMemo(() => new Map(positions.map((p) => [p.id, p])), [positions])
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:147: const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees])
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:162: if (!selectedCallId) return
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:164: call_id: selectedCallId, employee_id: employeeId, status, offer_type: 'direct', wave_number: 1,
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:177: const activeCall = calls.find((c) => c.id === selectedCallId) || null
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:178: const callAssigns = assigns.filter((a) => a.call_id === selectedCallId)
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:179: const assignedIds = new Set(callAssigns.map((a) => a.employee_id))
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:197: <select value={posId} onChange={(e) => setPosId(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:198: <option value="">General Stagehand</option>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:199: {positions.map((p) => <option key={p.id} value={p.id}>{p.position_code ? `[${p.position_code}] ` : ''}{p.position_title}</option>)}
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:200: </select>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:201: <select value={phase} onChange={(e) => setPhase(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:202: <option value="Load-In">Load-In</option><option value="Rehearsal">Rehearsal</option>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:203: <option value="Show Call">Show Call</option><option value="Strike">Strike / Load-Out</option>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:204: </select>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:216: ) : calls.map((c) => {
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:218: const cList = assigns.filter((a) => a.call_id === c.id)
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:219: const conf = cList.filter((a) => a.status === 'confirmed').length
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:220: const off = cList.filter((a) => a.status === 'offered').length
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:222: <button key={c.id} type="button" onClick={() => setSelectedCallId(c.id)} className={`w-full rounded-lg border p-3 text-left ${c.id === selectedCallId ? 'border-cyan-400 bg-slate-800' : 'border-slate-800 bg-[#1E293B]'}`}>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:236: <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-8 text-center text-xs text-slate-400">Select or add a call line on the left.</div>
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:243: {callAssigns.map((a) => {
+src\app\dispatch\[showId]\ShowCallSheetClient.tsx:266: {availableCrew.slice(0, 60).map((emp) => (
+src\app\dispatch\loading.tsx:5: {Array.from({ length: 8 }).map((_, idx) => (
+src\app\dispatch\page.tsx:124: const [sortBy, setSortBy] = useState('DATE')
+src\app\dispatch\page.tsx:133: const next = prev.map((v) => (String(v.id) === String(updated.id) ? { ...v, ...updated } : v))
+src\app\dispatch\page.tsx:144: supabase.from('shows').select(DISPATCH_SHOW_COLS).order('start_date', { ascending: false }).limit(250),
+src\app\dispatch\page.tsx:148: .select('id, venue_name, address, phone, dock_instructions, parking_instructions, latitude, longitude, map_url, calendar_color')
+src\app\dispatch\page.tsx:157: const { data } = await supabase.from('customers').select('id, company, contact_first_name, contact_last_name').order('company')
+src\app\dispatch\page.tsx:161: const { data } = await supabase.from('employers').select('id, legal_name')
+src\app\dispatch\page.tsx:164: supabase.from('org_settings').select('test_job_prefix').limit(1).maybeSingle(),
+src\app\dispatch\page.tsx:170: const showList = (s.data || []) as DispatchShowRow[]
+src\app\dispatch\page.tsx:172: for (const sh of showList) {
+src\app\dispatch\page.tsx:176: setShows(showList)
+src\app\dispatch\page.tsx:184: const sIds = showList.map((x) => x.id)
+src\app\dispatch\page.tsx:193: lcChunks.map((ch) =>
+src\app\dispatch\page.tsx:196: .select('id, show_id, headcount_needed, call_assignments(status)')
+src\app\dispatch\page.tsx:202: const allLc = lcRes.flatMap((r) => (r.data || []) as DispatchCallRow[])
+src\app\dispatch\page.tsx:205: allLc.flatMap((lc) =>
+src\app\dispatch\page.tsx:206: (lc.call_assignments || []).map((a) => ({ call_id: lc.id, status: a.status }))
+src\app\dispatch\page.tsx:223: const venueObjMap = useMemo(() => new Map(venues.map((v) => [String(v.id), v])), [venues])
+src\app\dispatch\page.tsx:224: const venMap = useMemo(() => new Map(venues.map((v) => [String(v.id), v.venue_name || ''])), [venues])
+src\app\dispatch\page.tsx:225: const custMap = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers])
+src\app\dispatch\page.tsx:226: const empMap = useMemo(() => new Map(employers.map((e) => [e.id, e.company_name || e.legal_name || e.name || ''])), [employers])
+src\app\dispatch\page.tsx:227: const crewMap = useMemo(() => new Map(employees.map((e) => [e.id, e.full_name || `${e.first_name || ''} ${e.last_name || ''}`.trim()])), [employees])
+src\app\dispatch\page.tsx:232: const cToS = new Map(calls.map((c) => [c.id, c.show_id]))
+src\app\dispatch\page.tsx:273: }).sort((a, b) => {
+src\app\dispatch\page.tsx:274: if (sortBy === 'EMPLOYER') return ((a.employer_id != null ? empMap.get(a.employer_id) : undefined) || 'zzz').localeCompare((b.employer_id != null ? empMap.get(b.employer_id) : undefined) || 'zzz')
+src\app\dispatch\page.tsx:275: if (sortBy === 'STEWARD') return ((a.owner_steward_id != null ? crewMap.get(a.owner_steward_id) : undefined) || 'zzz').localeCompare((b.owner_steward_id != null ? crewMap.get(b.owner_steward_id) : undefined) || 'zzz')
+src\app\dispatch\page.tsx:276: if (sortBy === 'VENUE') return ((a.venue_id != null ? venMap.get(String(a.venue_id)) : undefined) || 'zzz').localeCompare((b.venue_id != null ? venMap.get(String(b.venue_id)) : undefined) || 'zzz')
+src\app\dispatch\page.tsx:279: }, [shows, showDeleted, hideTestJobs, testPrefix, jobScope, filter, monthCursor, search, sortBy, statsMap, venMap, custMap, empMap, crewMap])
+src\app\dispatch\page.tsx:283: const reportMap = new Map()
+src\app\dispatch\page.tsx:309: text="Include archived or soft-deleted shows in the list so you can inspect or restore them."
+src\app\dispatch\page.tsx:318: text="Hides practice shows prefixed with your test prefix so the list stays focused on live events."
+src\app\dispatch\page.tsx:343: {['ALL', 'NEXT45', 'INCOMPLETE', 'TODAY', 'TOMORROW'].map((f) => (
+src\app\dispatch\page.tsx:358: <span className="text-slate-400">Sort By:</span>
+src\app\dispatch\page.tsx:359: {['DATE', 'EMPLOYER', 'STEWARD', 'VENUE'].map((s) => (
+src\app\dispatch\page.tsx:360: <button key={s} type="button" onClick={() => setSortBy(s)} className={`rounded px-2 py-1 ${sortBy === s ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-300'}`}>{s}</button>
+src\app\dispatch\page.tsx:363: title="Sort Shows"
+src\app\dispatch\page.tsx:365: text="Filter upcoming, active, or past shows by date, employer, or job number — click a pill to re-sort by Date, Employer, Steward, or Venue."
+src\app\dispatch\page.tsx:442: ? Array.from({ length: 8 }).map((_, idx) => (
+src\app\dispatch\page.tsx:452: : visible.map((s) => {
+src\app\dispatch\page.tsx:472: prev.map((row) =>
+src\app\jobs\new\page.tsx:21: buildDynamicPrefixList,
+src\app\jobs\new\page.tsx:255: const employerRef = useRef<HTMLSelectElement>(null)
+src\app\jobs\new\page.tsx:256: const rateSheetRef = useRef<HTMLSelectElement>(null)
+src\app\jobs\new\page.tsx:319: supabase.from('contract_level_rates').select('*').eq('contract_id', rateSheetId).order('level_number'),
+src\app\jobs\new\page.tsx:320: supabase.from('rate_sheet_position_overrides').select('*').eq('rate_sheet_id', rateSheetId),
+src\app\jobs\new\page.tsx:339: buildDynamicPrefixList(
+src\app\jobs\new\page.tsx:340: venues.map((v) => venName(v)),
+src\app\jobs\new\page.tsx:341: employers.map((e) => empName(e)),
+src\app\jobs\new\page.tsx:346: const selectedEmployer = employers.find((e) => String(e.id) === String(employerId))
+src\app\jobs\new\page.tsx:348: selectedEmployer?.format_memory_json && typeof selectedEmployer.format_memory_json === 'object'
+src\app\jobs\new\page.tsx:349: ? (selectedEmployer.format_memory_json as EmployerFormatMemory)
+src\app\jobs\new\page.tsx:378: const selectedSheet = rateSheets.find((s) => String(s.id) === String(rateSheetId))
+src\app\jobs\new\page.tsx:380: () => Array.from(new Set(calls.map((c) => String(c.silo || 'Main Call').trim() || 'Main Call'))),
+src\app\jobs\new\page.tsx:386: supabase.from('org_settings').select('default_call_end_time, test_job_prefix, job_number_seed, job_number_format').limit(1).maybeSingle(),
+src\app\jobs\new\page.tsx:387: supabase.from('employers').select('id, legal_name, format_memory_json'),
+src\app\jobs\new\page.tsx:388: supabase.from('venues').select('id, venue_name'),
+src\app\jobs\new\page.tsx:389: supabase.from('skills').select('id, skill_name').neq('active', false).order('skill_name'),
+src\app\jobs\new\page.tsx:390: supabase.from('rate_sheet_position_overrides').select('*').limit(10000),
+src\app\jobs\new\page.tsx:391: supabase.from('positions').select('id, position_title, level_number, skill_id').neq('is_active', false).order('position_title'),
+src\app\jobs\new\page.tsx:392: supabase.from('shows').select('id, project_name, job_number, start_date').order('start_date', { ascending: false }).limit(500),
+src\app\jobs\new\page.tsx:393: supabase.from('contracts').select('id, contract_name, is_active, contract_end_date, employer_id, parent_contract_id, split_by_room_silo, rules_json, parsing_rules, import_rules, notes, all_hands_position_id, all_hands_level, collapse_l2_to_all_hands, allow_all_hands_toggle').order('contract_name'),
+src\app\jobs\new\page.tsx:394: supabase.from('master_contracts').select('id, title, employer_id, contract_start_date, contract_end_date, is_test').order('title'),
+src\app\jobs\new\page.tsx:395: supabase.from('contract_level_rates').select('*').limit(10000),
+src\app\jobs\new\page.tsx:396: supabase.from('admin_global_settings').select('default_call_end_time, known_venue_employer_prefixes, strip_venue_prefixes, default_rules_json').limit(1).maybeSingle(),
+src\app\jobs\new\page.tsx:397: supabase.from('skill_aliases').select('id, alias_text, alias_normalized, canonical_skill_name, position_id, skill_id'),
+src\app\jobs\new\page.tsx:405: const emps = ((e.data || []) as NewJobEmployer[]).sort((a, b) => empName(a).localeCompare(empName(b)))
+src\app\jobs\new\page.tsx:406: const vens = ((v.data || []) as NewJobVenue[]).sort((a, b) => venName(a).localeCompare(venName(b)))
+src\app\jobs\new\page.tsx:407: setEmployers(emps); setVenues(vens); setSkills((s.data || []) as NewJobSkill[]); setOverrides((ov.data || []) as NewJobPositionOverride[]); setPositions((p.data || []) as NewJobPosition[]); setRateSheets(((rs.data || []) as Array<Omit<NewJobRateSheet, 'name'> & { name?: string | null }>).map((c) => ({ ...c, name: c.contract_name || c.name || c.title || 'Unnamed Rate Sheet' }))); setMasterContracts(((mc.data || []) as NewJobMasterCba[]).sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }))); setLevelRates((lr.data || []) as NewJobLevelRate[])
+src\app\jobs\new\page.tsx:417: .select('id', { count: 'exact', head: true })
+src\app\jobs\new\page.tsx:433: const nums = allShows.map((s) => Number(String(s.job_number || '').replace(/\D/g, ''))).filter((n) => n >= seed && n < seed * 10)
+src\app\jobs\new\page.tsx:441: .map((s) => String(s.job_number || '').replace(/\D/g, ''))
+src\app\jobs\new\page.tsx:443: .map((d) => Number(d.slice(-4)))
+src\app\jobs\new\page.tsx:450: function fuzzyMatch<T extends { id: string | number }>(list: T[], getTxt: (x: T) => string, needle: string): string | number {
+src\app\jobs\new\page.tsx:453: list = isHead ? list : list.filter((x) => !/\b(head|lead)\b/i.test(getTxt(x)))
+src\app\jobs\new\page.tsx:456: const strict = list.find((x) => safeTrim(getTxt(x).toLowerCase()) === n)
+src\app\jobs\new\page.tsx:458: const exact = list.find((x) => getTxt(x).toLowerCase().includes(n) || n.includes(getTxt(x).toLowerCase()))
+src\app\jobs\new\page.tsx:462: for (const item of list) {
+src\app\jobs\new\page.tsx:470: function applyEmployerSelection(nextEmpId: string) {
+src\app\jobs\new\page.tsx:546: function applyMasterContractSelection(nextCbaId: string) {
+src\app\jobs\new\page.tsx:581: const activeSheet = sheetOverride !== undefined ? sheetOverride : selectedSheet
+src\app\jobs\new\page.tsx:620: function applyRateSheetSelection(nextSheetId: string) {
+src\app\jobs\new\page.tsx:632: function applyVenueSelection(nextVenueId: string) { setVenueId(nextVenueId) }
+src\app\jobs\new\page.tsx:663: fd.append('sameCrewInOut', String((selectedSheet?.rules_json?.same_crew_in_out ?? selectedSheet?.parsing_rules?.same_crew_in_out ?? selectedSheet?.same_crew_in_out) ?? true))
+src\app\jobs\new\page.tsx:664: fd.append('expandShorthand', String((selectedSheet?.rules_json?.expand_shorthand ?? selectedSheet?.parsing_rules?.expand_shorthand ?? selectedSheet?.expand_shorthand) ?? true))
+src\app\jobs\new\page.tsx:665: fd.append('splitByRoomSilo', String(Boolean(splitBySilo || selectedSheet?.split_by_room_silo)))
+src\app\jobs\new\page.tsx:666: const customRulesText = selectedSheet?.import_rules || selectedSheet?.notes || ''
+src\app\jobs\new\page.tsx:690: if (empMatch && !employerId) applyEmployerSelection(String(empMatch))
+src\app\jobs\new\page.tsx:699: if (venMatch) applyVenueSelection(String(venMatch))
+src\app\jobs\new\page.tsx:700: const handPos = resolveAllHandsBasePosition(positions, selectedSheet?.all_hands_position_id);
+src\app\jobs\new\page.tsx:702: const sheetOvrList = overrides.filter((o) => String(o.rate_sheet_id || o.contract_id) === String(rateSheetId));
+src\app\jobs\new\page.tsx:703: const ovrPositions = sheetOvrList.map((o) => positions.find((p) => String(p.id) === String(o.position_id))).filter((p): p is NewJobPosition => Boolean(p));
+src\app\jobs\new\page.tsx:748: const rowsToInsert = Array.from(pendingNewSkills.values()).map((sk) => ({
+src\app\jobs\new\page.tsx:757: .select('id, position_title, level_number, skill_id')
+src\app\jobs\new\page.tsx:763: const rawMapped: DraftCallRow[] = ((data.calls || []) as ParsedApiCall[]).map((c) => {
+src\app\jobs\new\page.tsx:795: const ovr = sheetOvrList.find((o) => String(o.position_id) === matchedPosId)
+src\app\jobs\new\page.tsx:797: const rawRulesObj = typeof selectedSheet?.rules_json === 'string'
+src\app\jobs\new\page.tsx:798: ? (() => { try { return JSON.parse(selectedSheet.rules_json) } catch { return {} } })()
+src\app\jobs\new\page.tsx:799: : (selectedSheet?.rules_json || selectedSheet?.parsing_rules || {})
+src\app\jobs\new\page.tsx:801: ? (rawRulesObj.all_hands_exempt_position_ids as Array<string | number>).map(String)
+src\app\jobs\new\page.tsx:808: const allHandsTargetLevel = Math.min(30, Math.max(1, Math.round(Number(selectedSheet?.all_hands_level || 1))))
+src\app\jobs\new\page.tsx:837: const sheetsList: string[] = []
+src\app\jobs\new\page.tsx:838: setExcelSheets(sheetsList)
+src\app\jobs\new\page.tsx:839: setAcceptedSheets(sheetsList)
+src\app\jobs\new\page.tsx:841: const ruleSameCrew = isConsolidateInShowOutCrew(selectedSheet?.rules_json, selectedSheet?.parsing_rules)
+src\app\jobs\new\page.tsx:904: const { data: sk } = await supabase.from('skills').insert({ skill_name: cleanTitle, skill_code: code, level_number: quickPosModal.level }).select('id, skill_name').single()
+src\app\jobs\new\page.tsx:905: const { data: pos, error: pErr } = await supabase.from('positions').insert({ position_title: cleanTitle, position_code: code, department: quickPosModal.dept || 'Stagehand', level_number: quickPosModal.level, skill_id: sk?.id || null }).select('id, position_title, level_number, skill_id').single()
+src\app\jobs\new\page.tsx:923: if (sk) setSkills((prev) => [...prev, sk].sort((a, b) => String(a.skill_name).localeCompare(String(b.skill_name))))
+src\app\jobs\new\page.tsx:924: setPositions((prev) => [...prev, pos].sort((a, b) => String(a.position_title).localeCompare(String(b.position_title))))
+src\app\jobs\new\page.tsx:926: setCalls((prev) => prev.map((row, i) => (i === quickPosModal.idx || (!row.position_id && targetRole && String(row.role_name || '').toLowerCase() === targetRole)) ? { ...row, position_id: String(pos.id), skill_id: sk ? String(sk.id) : row.skill_id } : row))
+src\app\jobs\new\page.tsx:938: document.querySelector('#fast-call-builder input[placeholder*="shorthand"]') ||
+src\app\jobs\new\page.tsx:939: document.querySelector('#fast-call-builder input[type="text"]')) as HTMLInputElement | null
+src\app\jobs\new\page.tsx:948: setErr('Please select an Employer first.')
+src\app\jobs\new\page.tsx:954: setErr('Please select an active Rate Sheet for this Employer.')
+src\app\jobs\new\page.tsx:962: const input = document.querySelector<HTMLInputElement>('input[placeholder="Event / Show Name"]')
+src\app\jobs\new\page.tsx:999: master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
+src\app\jobs\new\page.tsx:1005: .select('id')
+src\app\jobs\new\page.tsx:1020: .map((c) => {
+src\app\jobs\new\page.tsx:1105: if (!employerId) { setErr('Please select an Employer first.'); employerRef.current?.focus(); return; }
+src\app\jobs\new\page.tsx:1106: if (!rateSheetId) { setErr('Please select an active Rate Sheet for this Employer.'); rateSheetRef.current?.focus(); return; }
+src\app\jobs\new\page.tsx:1117: master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
+src\app\jobs\new\page.tsx:1119: }).select('id').single();
+src\app\jobs\new\page.tsx:1122: const rows = activeCalls.filter((c) => Number(c.qty) > 0).map((c) => {
+src\app\jobs\new\page.tsx:1209: const mapped: DraftCallRow[] = ((data.calls || []) as ParsedApiCall[]).map((c) => {
+src\app\jobs\new\page.tsx:1262: const mapped: DraftCallRow[] = ((data.calls || []) as ParsedApiCall[]).map((c) => {
+src\app\jobs\new\page.tsx:1305: if (empMatch && !employerId) applyEmployerSelection(String(empMatch))
+src\app\jobs\new\page.tsx:1307: if (venMatch && !venueId) applyVenueSelection(String(venMatch))
+src\app\jobs\new\page.tsx:1308: const mapped = parsedOut.calls.map((c) => {
+src\app\jobs\new\page.tsx:1321: const sheetsList: string[] = []
+src\app\jobs\new\page.tsx:1322: setExcelSheets(sheetsList)
+src\app\jobs\new\page.tsx:1323: setAcceptedSheets(sheetsList)
+src\app\jobs\new\page.tsx:1361: setCalls((prev) => prev.map((c, idx) => (idx === i ? { ...c, [k]: v } : c)))
+src\app\jobs\new\page.tsx:1439: <QuickAddEmployerModal open={openNewEmp} onClose={() => setOpenNewEmp(false)} onCreated={(d) => { const emp = d as unknown as NewJobEmployer; setEmployers((p) => [...p, emp].sort((a, b) => empName(a).localeCompare(empName(b)))); applyEmployerSelection(String(emp.id)) }} />
+src\app\jobs\new\page.tsx:1440: <QuickAddVenueModal open={openNewVen} employers={employers} defaultEmployerId={employerId} onClose={() => setOpenNewVen(false)} onCreated={(d) => { const ven = d as unknown as NewJobVenue; setVenues((p) => [...p, ven].sort((a, b) => venName(a).localeCompare(venName(b)))); applyVenueSelection(String(ven.id)) }} />
+src\app\jobs\new\page.tsx:1447: <label className="space-y-1"><span className="text-slate-400">Default Level</span><select value={quickPosModal.level} onChange={(e) => setQuickPosModal({ ...quickPosModal, level: Number(e.target.value) })} className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-white">{Array.from({ length: 30 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Level {n}</option>)}</select></label>
+src\app\jobs\new\page.tsx:1466: Please select an <strong>Employer</strong> first, then pick an active <strong>Rate Sheet</strong> before dropping or parsing a call sheet so contract exceptions, All-Hands rules, and Level 1&ndash;30 pay rates apply automatically.
+src\app\jobs\new\page.tsx:1470: Please select an active <strong>Rate Sheet</strong> for this Employer before dropping or parsing a call sheet so All-Hands rules, contract exceptions, and pay rates apply automatically.
+src\app\jobs\new\page.tsx:1499: <select
+src\app\jobs\new\page.tsx:1504: onChange={(e) => applyEmployerSelection(e.target.value)}
+src\app\jobs\new\page.tsx:1507: <option value="">-- Required: Select Employer First --</option>
+src\app\jobs\new\page.tsx:1508: {employers.map((emp) => <option key={emp.id} value={emp.id}>{empName(emp)}</option>)}
+src\app\jobs\new\page.tsx:1509: </select>
+src\app\jobs\new\page.tsx:1527: <select
+src\app\jobs\new\page.tsx:1533: onChange={(e) => applyRateSheetSelection(e.target.value)}
+src\app\jobs\new\page.tsx:1536: <option value="" className="bg-slate-900 text-amber-300">
+src\app\jobs\new\page.tsx:1538: ? '-- Select an Employer first --'
+src\app\jobs\new\page.tsx:1541: : '-- Required: Select Active Rate Sheet --'}
+src\app\jobs\new\page.tsx:1542: </option>
+src\app\jobs\new\page.tsx:1543: {activeSheets.map((s) => (
+src\app\jobs\new\page.tsx:1544: <option key={s.id} value={s.id} className="bg-slate-900 text-slate-100">
+src\app\jobs\new\page.tsx:1547: </option>
+src\app\jobs\new\page.tsx:1549: </select>
+src\app\jobs\new\page.tsx:1557: <select form="new-job-form" value={venueId} onChange={(e) => applyVenueSelection(e.target.value)} className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white [color-scheme:dark]">
+src\app\jobs\new\page.tsx:1558: <option value="">Select Venue...</option>
+src\app\jobs\new\page.tsx:1559: {venues.map((v) => <option key={v.id} value={v.id}>{venName(v)}</option>)}
+src\app\jobs\new\page.tsx:1560: </select>
+src\app\jobs\new\page.tsx:1570: text="Select the governing collective bargaining agreement for this show. Powers Ask Your CBA, overtime/turnaround rules, and benefits."
+src\app\jobs\new\page.tsx:1579: <select
+src\app\jobs\new\page.tsx:1582: onChange={(e) => applyMasterContractSelection(e.target.value)}
+src\app\jobs\new\page.tsx:1585: <option value="">-- Optional / One-Off CBA --</option>
+src\app\jobs\new\page.tsx:1586: {visibleMasterCbas.map((mc) => (
+src\app\jobs\new\page.tsx:1587: <option key={mc.id} value={mc.id}>
+src\app\jobs\new\page.tsx:1592: </option>
+src\app\jobs\new\page.tsx:1594: </select>
+src\app\jobs\new\page.tsx:1661: {/* Row 3: Intake options, All-Hands toggle, and default locks */}
+src\app\jobs\new\page.tsx:1731: {selectedSheet && isRateSheetAllHandsDefault(selectedSheet) && allHandsMode && (
+src\app\jobs\new\page.tsx:1738: {selectedEmployer && (
+src\app\jobs\new\page.tsx:1741: <span className="font-bold text-cyan-300">Employer Format Memory ({empName(selectedEmployer)}):</span>
+src\app\jobs\new\page.tsx:1761: await supabase.from('employers').update({ format_memory_json: {} }).eq('id', selectedEmployer.id)
+src\app\jobs\new\page.tsx:1762: setEmployers((prev) => prev.map((e) => (String(e.id) === String(selectedEmployer.id) ? { ...e, format_memory_json: {} } : e)))
+src\app\jobs\new\page.tsx:1775: <span className="font-semibold text-cyan-300">Drag &amp; Drop Call Sheet (PDF, CSV, TXT, EML, MSG, Image) or Paste Email Below {(!employerId || !rateSheetId) && <span className="ml-2 rounded bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-300">{!employerId ? 'Select Employer first' : 'Select Rate Sheet first'}</span>}</span>
+src\app\jobs\new\page.tsx:1843: ? 'Select Employer Above'
+src\app\jobs\new\page.tsx:1845: ? 'Select Rate Sheet Above'
+src\app\jobs\new\page.tsx:1903: Rate-Sheet Cross-Check ({selectedSheet?.name || 'Active Sheet'}):
+src\app\jobs\new\page.tsx:1935: {crossCheck.unmappedUniqueRoles.map((u) => (
+src\app\jobs\new\page.tsx:1979: {excelSheets.map((tab) => {
+src\app\jobs\new\page.tsx:2002: {distinctSilos.map((silo) => (
+src\app\jobs\new\page.tsx:2054: {calls.map((c, idx) => {
+src\app\jobs\new\page.tsx:2067: <select {...gridCellProps('newjob-call', idx, 4)} value={c.position_id} onChange={(e) => { upd(idx, 'position_id', e.target.value); upd(idx, 'level_override', null) }} className={`rounded bg-slate-800 px-1.5 py-1 md:col-span-2 ${!c.position_id ? 'border border-amber-500/70 text-amber-200' : ''}`}><option value="">Position...</option>{positions.map((p) => { const r = resolveCallRate(p.id); return <option key={p.id} value={p.id}>{p.position_title} (L{r.level}{r.rate > 0 ? `  -  $${r.rate.toFixed(2)}` : ''}{r.showCallRate > 0 ? ` / Sho $${r.showCallRate.toFixed(2)}` : ''})</option> })}</select>
+src\app\jobs\new\page.tsx:2073: <select
+src\app\jobs\new\page.tsx:2079: {Array.from({ length: 30 }, (_, n) => n + 1).map((n) => (
+src\app\jobs\new\page.tsx:2080: <option key={n} value={n}>
+src\app\jobs\new\page.tsx:2082: </option>
+src\app\jobs\new\page.tsx:2084: </select>
+src\app\jobs\[id]\edit\page.tsx:112: .select(
+src\app\jobs\[id]\edit\page.tsx:117: supabase.from('employers').select('id, legal_name'),
+src\app\jobs\[id]\edit\page.tsx:118: supabase.from('venues').select('id, venue_name'),
+src\app\jobs\[id]\edit\page.tsx:121: .select('id, title, employer_id, contract_start_date, contract_end_date, is_test')
+src\app\jobs\[id]\edit\page.tsx:125: .select('id, contract_name, is_active, employer_id, parent_contract_id')
+src\app\jobs\[id]\edit\page.tsx:137: const emps = ((empRes.data || []) as EditJobEmployer[]).sort((a, b) =>
+src\app\jobs\[id]\edit\page.tsx:140: const vens = ((venRes.data || []) as EditJobVenue[]).sort((a, b) =>
+src\app\jobs\[id]\edit\page.tsx:143: const mcs = ((mcRes.data || []) as EditJobMasterCba[]).sort((a, b) =>
+src\app\jobs\[id]\edit\page.tsx:148: const sheets = ((rsRes.data || []) as Array<Omit<EditJobRateSheet, 'name'> & { name?: string | null }>).map(
+src\app\jobs\[id]\edit\page.tsx:216: const selectedSheet = rateSheets.find((s) => String(s.id) === String(rateSheetId))
+src\app\jobs\[id]\edit\page.tsx:218: function applyEmployerSelection(nextEmpId: string) {
+src\app\jobs\[id]\edit\page.tsx:275: function applyMasterContractSelection(nextCbaId: string) {
+src\app\jobs\[id]\edit\page.tsx:301: function applyRateSheetSelection(nextSheetId: string) {
+src\app\jobs\[id]\edit\page.tsx:327: master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
+src\app\jobs\[id]\edit\page.tsx:397: <select
+src\app\jobs\[id]\edit\page.tsx:399: onChange={(e) => applyEmployerSelection(e.target.value)}
+src\app\jobs\[id]\edit\page.tsx:402: <option value="">-- Select Employer --</option>
+src\app\jobs\[id]\edit\page.tsx:403: {employers.map((emp) => (
+src\app\jobs\[id]\edit\page.tsx:404: <option key={emp.id} value={emp.id}>
+src\app\jobs\[id]\edit\page.tsx:406: </option>
+src\app\jobs\[id]\edit\page.tsx:408: </select>
+src\app\jobs\[id]\edit\page.tsx:419: text="Select the governing collective bargaining agreement for this show. Powers Ask Your CBA, overtime/turnaround rules, and benefits."
+src\app\jobs\[id]\edit\page.tsx:428: <select
+src\app\jobs\[id]\edit\page.tsx:430: onChange={(e) => applyMasterContractSelection(e.target.value)}
+src\app\jobs\[id]\edit\page.tsx:433: <option value="">-- Optional / One-Off CBA --</option>
+src\app\jobs\[id]\edit\page.tsx:434: {visibleMasterCbas.map((mc) => (
+src\app\jobs\[id]\edit\page.tsx:435: <option key={mc.id} value={mc.id}>
+src\app\jobs\[id]\edit\page.tsx:440: </option>
+src\app\jobs\[id]\edit\page.tsx:442: </select>
+src\app\jobs\[id]\edit\page.tsx:450: <select
+src\app\jobs\[id]\edit\page.tsx:452: onChange={(e) => applyRateSheetSelection(e.target.value)}
+src\app\jobs\[id]\edit\page.tsx:455: <option value="">-- Select Rate Sheet --</option>
+src\app\jobs\[id]\edit\page.tsx:456: {activeSheets.map((s) => (
+src\app\jobs\[id]\edit\page.tsx:457: <option key={s.id} value={s.id}>
+src\app\jobs\[id]\edit\page.tsx:459: </option>
+src\app\jobs\[id]\edit\page.tsx:461: </select>
+src\app\jobs\[id]\edit\page.tsx:466: <select
+src\app\jobs\[id]\edit\page.tsx:471: <option value="">-- Select Venue --</option>
+src\app\jobs\[id]\edit\page.tsx:472: {venues.map((v) => (
+src\app\jobs\[id]\edit\page.tsx:473: <option key={v.id} value={v.id}>
+src\app\jobs\[id]\edit\page.tsx:475: </option>
+src\app\jobs\[id]\edit\page.tsx:477: </select>
+src\app\jobs\[id]\edit\page.tsx:536: <select
+src\app\jobs\[id]\edit\page.tsx:541: <option value="OPEN">OPEN</option>
+src\app\jobs\[id]\edit\page.tsx:542: <option value="active">Active</option>
+src\app\jobs\[id]\edit\page.tsx:543: <option value="draft">Draft</option>
+src\app\jobs\[id]\edit\page.tsx:544: <option value="closed">Closed</option>
+src\app\jobs\[id]\edit\page.tsx:545: </select>
+src\app\jobs\JobsClient.tsx:40: return (data || []).map((s) => {
+src\app\jobs\JobsClient.tsx:101: .select(
+src\app\jobs\JobsClient.tsx:135: supabase.from('shift_timecards').select('id').eq('show_id', sh.id).limit(1),
+src\app\jobs\JobsClient.tsx:136: supabase.from('project_payments').select('id').eq('show_id', sh.id).limit(1),
+src\app\jobs\JobsClient.tsx:137: supabase.from('labor_calls').select('id').eq('show_id', sh.id),
+src\app\jobs\JobsClient.tsx:144: const callIds = (lcsRes.data || []).map((x) => x.id)
+src\app\jobs\JobsClient.tsx:176: .select('id, project_name')
+src\app\jobs\JobsClient.tsx:178: await Promise.all((tests || []).map((t) => cascadeDeleteShow(t, true)))
+src\app\jobs\JobsClient.tsx:334: ? Array.from({ length: 8 }).map((_, idx) => (
+src\app\jobs\JobsClient.tsx:345: : shows.map((s) => (
+src\app\jobs\JobsClient.tsx:487: prev.map((row) =>
+src\app\jobs\page.tsx:24: .select(
+src\app\jobs\page.tsx:32: .select('id', { count: 'estimated', head: true })
+src\app\jobs\page.tsx:36: const initialShows: JobDirectoryRow[] = ((data || []) as RawShowQueryRow[]).map((s) => {
+src\app\schedule\page.tsx:80: supabase.from('labor_calls').select('*').is('cancelled_at', null).order('call_start', { ascending: true }).limit(500),
+src\app\schedule\page.tsx:81: supabase.from('shows').select('id, project_name, job_number, status, start_date, end_date, venue_id, employer_id, owner_steward_id, notes').order('start_date', { ascending: false }).limit(300),
+src\app\schedule\page.tsx:82: supabase.from('venues').select('id, venue_name, address, phone, dock_instructions, parking_instructions, latitude, longitude, map_url'),
+src\app\schedule\page.tsx:83: supabase.from('employers').select('id, legal_name'),
+src\app\schedule\page.tsx:84: supabase.from('positions').select('id, position_title').order('skill_display_priority'),
+src\app\schedule\page.tsx:85: supabase.from('skills').select('id, skill_name').neq('active', false).order('skill_name'),
+src\app\schedule\page.tsx:86: supabase.from('call_assignments').select('id, call_id, status').limit(5000),
+src\app\schedule\page.tsx:109: const showMap = useMemo(() => new Map(shows.map((s) => [String(s.id), s])), [shows])
+src\app\schedule\page.tsx:110: const venueMap = useMemo(() => new Map(venues.map((v) => [String(v.id), v])), [venues])
+src\app\schedule\page.tsx:111: const empMap = useMemo(() => new Map(employers.map((e) => [String(e.id), e.legal_name || ''])), [employers])
+src\app\schedule\page.tsx:112: const posMap = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions])
+src\app\schedule\page.tsx:113: const skillMap = useMemo(() => new Map(skills.map((s) => [Number(s.id), s.skill_name])), [skills])
+src\app\schedule\page.tsx:149: <select
+src\app\schedule\page.tsx:155: <option value="">Select Show / Event *</option>
+src\app\schedule\page.tsx:156: {shows.map((s) => (
+src\app\schedule\page.tsx:157: <option key={s.id} value={s.id}>
+src\app\schedule\page.tsx:159: </option>
+src\app\schedule\page.tsx:161: </select>
+src\app\schedule\page.tsx:162: <select
+src\app\schedule\page.tsx:167: <option value="">Position...</option>
+src\app\schedule\page.tsx:168: {positions.map((p) => (
+src\app\schedule\page.tsx:169: <option key={p.id} value={p.id}>
+src\app\schedule\page.tsx:171: </option>
+src\app\schedule\page.tsx:173: </select>
+src\app\schedule\page.tsx:174: <select
+src\app\schedule\page.tsx:179: <option value="">Required Skill...</option>
+src\app\schedule\page.tsx:180: {skills.map((s) => (
+src\app\schedule\page.tsx:181: <option key={s.id} value={s.id}>
+src\app\schedule\page.tsx:183: </option>
+src\app\schedule\page.tsx:185: </select>
+src\app\schedule\page.tsx:186: <select
+src\app\schedule\page.tsx:191: <option value="LOAD_IN">Load In</option>
+src\app\schedule\page.tsx:192: <option value="SHOW">Show</option>
+src\app\schedule\page.tsx:193: <option value="LOAD_OUT">Load Out</option>
+src\app\schedule\page.tsx:194: <option value="RIGGING">Rigging</option>
+src\app\schedule\page.tsx:195: </select>
+src\app\schedule\page.tsx:222: {calls.map((c) => {
+src\app\schedule\page.tsx:327: prev.map((v) =>
+src\components\ui\SlideOverDrawer.tsx:30: /** Optional custom header slot rendered instead of the default title bar. */
+src\components\ui\SlideOverDrawer.tsx:83: window.addEventListener('keydown', onKeyDown, true)
+src\components\ui\SlideOverDrawer.tsx:86: window.removeEventListener('keydown', onKeyDown, true)
+src\components\AccessJobsHoursImporter.tsx:82: interface CallGroup {
+src\components\AccessJobsHoursImporter.tsx:119: const hdrs = rows[0].map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''))
+src\components\AccessJobsHoursImporter.tsx:120: return rows.slice(1).map((vals) => { const o: Record<string, string> = {}; hdrs.forEach((h, i) => { o[h] = vals[i] || '' }); return o })
+src\components\AccessJobsHoursImporter.tsx:141: const { data } = await supabase.from('shows').select('id, job_number, project_name').range(sFrom, sFrom + 999)
+src\components\AccessJobsHoursImporter.tsx:160: const { data, error } = await supabase.from('shows').insert(newShows.slice(i, i + 75)).select('id, job_number, project_name')
+src\components\AccessJobsHoursImporter.tsx:181: const { data: insCrew, error: crewErr } = await supabase.from('crew_members').insert(Array.from(missingCrew.values())).select('id, first_name, last_name, last4_ssn')
+src\components\AccessJobsHoursImporter.tsx:191: const { data } = await supabase.from('steward_time_entries').select('show_id, employee_id, date_worked, st_hours, ot_hours, dt_hours').range(eFrom, eFrom + 999)
+src\components\AccessJobsHoursImporter.tsx:223: const { data } = await supabase.from('labor_calls').select('show_id, call_start').range(cFrom, cFrom + 999)
+src\components\AccessJobsHoursImporter.tsx:226: const hasCall = new Set((exCalls || []).map((x) => `${x.show_id}|${String(x.call_start || '').slice(0, 10)}`))
+src\components\AccessJobsHoursImporter.tsx:227: const callGroups = new Map<string, CallGroup>()
+src\components\AccessJobsHoursImporter.tsx:231: const g = callGroups.get(ck) || { show_id: e.show_id, call_start: `${e.date_worked}T08:00:00-08:00`, emps: new Set<string>() }
+src\components\AccessJobsHoursImporter.tsx:232: g.emps.add(e.employee_id); callGroups.set(ck, g)
+src\components\AccessJobsHoursImporter.tsx:234: let assigned = 0; const groups = Array.from(callGroups.values())
+src\components\AccessJobsHoursImporter.tsx:235: for (let i = 0; i < groups.length; i += 200) {
+src\components\AccessJobsHoursImporter.tsx:236: const chunk = groups.slice(i, i + 200)
+src\components\AccessJobsHoursImporter.tsx:237: const { data: lcs } = await supabase.from('labor_calls').insert(chunk.map((g) => ({ show_id: g.show_id, call_start: g.call_start, headcount_needed: g.emps.size, status: 'FILLED' }))).select('id, show_id, call_start')
+src\components\AccessJobsHoursImporter.tsx:238: const lcMap = new Map(((lcs || []) as InsertedLaborCallRow[]).map((x) => [`${x.show_id}|${String(x.call_start).slice(0, 10)}`, x.id]))
+src\components\AccessJobsHoursImporter.tsx:239: const asgBatch = chunk.flatMap((g) => {
+src\components\AccessJobsHoursImporter.tsx:241: return cid ? Array.from(g.emps).map((eid) => ({ call_id: cid, employee_id: eid, status: 'CONFIRMED' })) : []
+src\components\AccessJobsHoursImporter.tsx:255: const { data } = await supabase.from('steward_time_entries').select('show_id, employee_id, date_worked, position_id').range(from, from + 999)
+src\components\AccessJobsHoursImporter.tsx:258: const showIds = Array.from(new Set(all.map((e) => e.show_id).filter((id): id is string => Boolean(id))))
+src\components\AccessJobsHoursImporter.tsx:262: const { data: oldLc } = await supabase.from('labor_calls').select('id').in('show_id', ch)
+src\components\AccessJobsHoursImporter.tsx:263: const cids = ((oldLc || []) as IdRow[]).map((x) => x.id)
+src\components\AccessJobsHoursImporter.tsx:267: const groups = new Map<string, CallGroup>()
+src\components\AccessJobsHoursImporter.tsx:272: const g = groups.get(ck) || { show_id: e.show_id, position_id: pid, call_start: `${e.date_worked}T08:00:00-08:00`, emps: new Set<string>() }
+src\components\AccessJobsHoursImporter.tsx:273: g.emps.add(e.employee_id); groups.set(ck, g)
+src\components\AccessJobsHoursImporter.tsx:275: let assigned = 0; const list = Array.from(groups.values())
+src\components\AccessJobsHoursImporter.tsx:276: for (let i = 0; i < list.length; i += 100) {
+src\components\AccessJobsHoursImporter.tsx:277: const chunk = list.slice(i, i + 100)
+src\components\AccessJobsHoursImporter.tsx:278: const { data: lcs } = await supabase.from('labor_calls').insert(chunk.map((g) => ({ show_id: g.show_id, position_id: g.position_id, call_start: g.call_start, headcount_needed: g.emps.size, dispatch_status: 'published', call_phase: 'Show' }))).select('id, show_id, position_id, call_start')
+src\components\AccessJobsHoursImporter.tsx:279: const lcMap = new Map(((lcs || []) as InsertedLaborCallRow[]).map((x) => [`${x.show_id}|${String(x.call_start).slice(0, 10)}|${x.position_id ?? 'none'}`, x.id]))
+src\components\AccessJobsHoursImporter.tsx:280: const asgBatch = chunk.flatMap((g) => {
+src\components\AccessJobsHoursImporter.tsx:282: return cid ? Array.from(g.emps).map((eid) => ({ call_id: cid, employee_id: eid, status: 'confirmed' })) : []
+src\components\AccessJobsHoursImporter.tsx:290: setBusy(false); setStatus(`Dispatch Sync Complete! Mapped ${assigned.toLocaleString()} crew across ${list.length.toLocaleString()} position calls.`)
+src\components\AccessJobsHoursImporter.tsx:296: supabase.from('positions').select('id, position_title, level_number'),
+src\components\AccessJobsHoursImporter.tsx:300: const byNorm = new Map(dbPos.map((p) => [normTitle(p.position_title), p]))
+src\components\AccessJobsHoursImporter.tsx:310: const { data } = await supabase.from('shows').select('id, job_number, project_name').range(sFrom, sFrom + 999)
+src\components\AccessJobsHoursImporter.tsx:334: const groups = new Map<string, { pid: number; lvl: number; ids: string[] }>(); let from = 0
+src\components\AccessJobsHoursImporter.tsx:336: const { data } = await supabase.from('steward_time_entries').select('id, show_id, employee_id, date_worked').range(from, from + 999)
+src\components\AccessJobsHoursImporter.tsx:340: const gk = `${hit.id}|${hit.lvl}`; const g = groups.get(gk) || { pid: hit.id, lvl: hit.lvl, ids: [] }
+src\components\AccessJobsHoursImporter.tsx:341: g.ids.push(e.id); groups.set(gk, g)
+src\components\AccessJobsHoursImporter.tsx:346: for (const g of Array.from(groups.values())) {
+src\components\AccessJobsHoursImporter.tsx:351: await Promise.all(slice.map(async (ch) => {
+src\components\AccessJobsHoursImporter.tsx:360: const { data } = await supabase.from('labor_calls').select('id, show_id, call_start').range(cFrom, cFrom + 999)
+src\components\AccessJobsHoursImporter.tsx:368: setBusy(false); setStatus(`Positions Mapped! Updated ${updated.toLocaleString()} shift entries & ${callByPos.size} position groups out of Archived.`)
+src\components\AccessJobsHoursImporter.tsx:387: <ul className="list-disc pl-4 space-y-1 text-slate-400">
+src\components\AccessJobsHoursImporter.tsx:389: <li><strong>Optional Job &amp; Pay Headers:</strong> <code>Job_Number</code>, <code>Vendor_Job_Number</code>, <code>Begin</code>, <code>End</code>, <code>Rates</code>, <code>ST</code>, <code>OT</code>, <code>DT</code>, <code>HDT</code>, <code>M_P_Hrs</code>, <code>NumShowCalls</code>, <code>NumExtShows</code>, <code>SpecialRate</code>, <code>SpecialRateHrs</code>, <code>TARate1</code>, <code>TA_Rate1Hrs</code>, <code>TARateSpec</code>.</li>
+src\components\AccessJobsHoursImporter.tsx:396: <ul className="list-disc pl-4 space-y-1 text-slate-400">
+src\components\AccessJobsHoursImporter.tsx:397: <li><strong>Position Lookup CSV:</strong> If your Jobs &amp; Hours CSV uses numeric role codes in an <code>Assignment</code> column, select your 2-column Position Lookup CSV (<code>ID</code>, <code>Tech_Jobs</code>, optional <code>Level</code>) alongside your Jobs &amp; Hours CSV and click <strong>Map Positions to Imported Shifts</strong>.</li>
+src\components\AccessJobsHoursImporter.tsx:411: <span className="font-bold text-amber-300">1. Position Lookup CSV:</span> {lookupFile ? <span className="text-emerald-400 font-bold">&#10003; {lookupFile.name}</span> : <span className="text-slate-400">Select file...</span>}
+src\components\AccessJobsHoursImporter.tsx:415: <span className="font-bold text-amber-300">2. Jobs &amp; Hours CSV:</span> {hoursFile ? <span className="text-emerald-400 font-bold">&#10003; {hoursFile.name}</span> : <span className="text-slate-400">Select file...</span>}
+src\components\AccessJobsHoursImporter.tsx:419: {!lookupFile && !hoursFile ? 'Select Both CSVs First' : !lookupFile ? 'Select Position Lookup CSV (1)' : !hoursFile ? 'Select Jobs & Hours CSV (2)' : 'Map Positions to Imported Shifts'}
+src\components\CalendarJobCallsModal.tsx:26: export type WishlistStatus = 'wished' | 'ignored' | null
+src\components\CalendarJobCallsModal.tsx:28: const WISHLIST_STORAGE_KEY = 'np_show_wishlist_v1'
+src\components\CalendarJobCallsModal.tsx:142: function readLocalWishlist(showId: string): WishlistStatus {
+src\components\CalendarJobCallsModal.tsx:145: const raw = window.localStorage.getItem(WISHLIST_STORAGE_KEY)
+src\components\CalendarJobCallsModal.tsx:155: function writeLocalWishlist(showId: string, status: WishlistStatus): void {
+src\components\CalendarJobCallsModal.tsx:158: const raw = window.localStorage.getItem(WISHLIST_STORAGE_KEY)
+src\components\CalendarJobCallsModal.tsx:165: window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(map))
+src\components\CalendarJobCallsModal.tsx:242: const [wishlistState, setWishlistState] = useState<{
+src\components\CalendarJobCallsModal.tsx:244: status: WishlistStatus
+src\components\CalendarJobCallsModal.tsx:279: window.addEventListener('keydown', onKeyDown, true)
+src\components\CalendarJobCallsModal.tsx:282: window.removeEventListener('keydown', onKeyDown, true)
+src\components\CalendarJobCallsModal.tsx:293: // Load & sync Wishlist status (only for future events/jobs)
+src\components\CalendarJobCallsModal.tsx:301: const cachedStatus = readLocalWishlist(targetShowId)
+src\components\CalendarJobCallsModal.tsx:302: setWishlistState({
+src\components\CalendarJobCallsModal.tsx:321: .select('id')
+src\components\CalendarJobCallsModal.tsx:335: .from('show_wishlists')
+src\components\CalendarJobCallsModal.tsx:336: .select('status')
+src\components\CalendarJobCallsModal.tsx:342: const remoteStatus: WishlistStatus =
+src\components\CalendarJobCallsModal.tsx:344: writeLocalWishlist(targetShowId, remoteStatus)
+src\components\CalendarJobCallsModal.tsx:345: setWishlistState({
+src\components\CalendarJobCallsModal.tsx:356: setWishlistState((prev) =>
+src\components\CalendarJobCallsModal.tsx:366: const handleToggleWishlist = async (target: 'wished' | 'ignored') => {
+src\components\CalendarJobCallsModal.tsx:367: if (!targetShowId || !isFutureShow || wishlistState.saving) return
+src\components\CalendarJobCallsModal.tsx:368: const current = wishlistState.showId === targetShowId ? wishlistState.status : null
+src\components\CalendarJobCallsModal.tsx:369: const nextStatus: WishlistStatus = current === target ? null : target
+src\components\CalendarJobCallsModal.tsx:370: const { authUserId, crewId } = wishlistState
+src\components\CalendarJobCallsModal.tsx:372: writeLocalWishlist(targetShowId, nextStatus)
+src\components\CalendarJobCallsModal.tsx:373: setWishlistState((prev) => ({
+src\components\CalendarJobCallsModal.tsx:384: .from('show_wishlists')
+src\components\CalendarJobCallsModal.tsx:385: .select('id')
+src\components\CalendarJobCallsModal.tsx:394: await sb.from('show_wishlists').delete().eq('id', existing.id)
+src\components\CalendarJobCallsModal.tsx:398: .from('show_wishlists')
+src\components\CalendarJobCallsModal.tsx:402: await sb.from('show_wishlists').insert({
+src\components\CalendarJobCallsModal.tsx:410: setWishlistState((prev) =>
+src\components\CalendarJobCallsModal.tsx:433: .select(
+src\components\CalendarJobCallsModal.tsx:440: .select('role_label, contacts(first_name, last_name, phone, mobile_phone, email)')
+src\components\CalendarJobCallsModal.tsx:446: .select('role_label, contacts(first_name, last_name, phone, mobile_phone, email)')
+src\components\CalendarJobCallsModal.tsx:453: .select('published_by')
+src\components\CalendarJobCallsModal.tsx:459: .select(
+src\components\CalendarJobCallsModal.tsx:468: .select('id, first_name, last_name, full_name')
+src\components\CalendarJobCallsModal.tsx:484: const empById = new Map(empRows.map((e) => [String(e.id), e]))
+src\components\CalendarJobCallsModal.tsx:503: .select('id, first_name, last_name, full_name')
+src\components\CalendarJobCallsModal.tsx:554: .map((m) => {
+src\components\CalendarJobCallsModal.tsx:615: const activeWishlist: WishlistStatus =
+src\components\CalendarJobCallsModal.tsx:616: wishlistState.showId === targetShowId ? wishlistState.status : null
+src\components\CalendarJobCallsModal.tsx:794: {/* Left Column: Clean Metadata List + Wishlist Checkboxes + View calls */}
+src\components\CalendarJobCallsModal.tsx:815: {metaRows.map((row) => (
+src\components\CalendarJobCallsModal.tsx:856: {/* Wishlist Checkboxes: Wished / Ignored (Future events/jobs only) */}
+src\components\CalendarJobCallsModal.tsx:859: role="group"
+src\components\CalendarJobCallsModal.tsx:860: aria-label="Job Wishlist Preference"
+src\components\CalendarJobCallsModal.tsx:875: ).map((opt) => {
+src\components\CalendarJobCallsModal.tsx:876: const checked = activeWishlist === opt.value
+src\components\CalendarJobCallsModal.tsx:884: cursor: wishlistState.saving ? 'wait' : 'pointer',
+src\components\CalendarJobCallsModal.tsx:885: userSelect: 'none',
+src\components\CalendarJobCallsModal.tsx:894: disabled={wishlistState.saving}
+src\components\CalendarJobCallsModal.tsx:895: onChange={() => void handleToggleWishlist(opt.value)}
+src\components\CalendarJobCallsModal.tsx:1039: className="group hover:text-amber-300"
+src\components\CalendarJobCallsModal.tsx:1261: {activeDetails.documents.map((doc, idx) => (
+src\components\CalendarJobModal.tsx:8: ClipboardList,
+src\components\CalendarJobModal.tsx:65: interface PositionGroupBlock {
+src\components\CalendarJobModal.tsx:76: interface DayBreakdownGroup {
+src\components\CalendarJobModal.tsx:81: positions: PositionGroupBlock[]
+src\components\CalendarJobModal.tsx:171: window.addEventListener('keydown', onKeyDown, true)
+src\components\CalendarJobModal.tsx:172: return () => window.removeEventListener('keydown', onKeyDown, true)
+src\components\CalendarJobModal.tsx:182: .select(
+src\components\CalendarJobModal.tsx:221: const dayGroups = useMemo<DayBreakdownGroup[]>(() => {
+src\components\CalendarJobModal.tsx:223: const byDay = new Map<string, Map<string, PositionGroupBlock>>()
+src\components\CalendarJobModal.tsx:236: if (!byDay.has(dayKey)) byDay.set(dayKey, new Map())
+src\components\CalendarJobModal.tsx:273: .sort(([a], [b]) => a.localeCompare(b))
+src\components\CalendarJobModal.tsx:274: .map(([dayKey, posMap]) => {
+src\components\CalendarJobModal.tsx:275: const positions = Array.from(posMap.values()).sort((a, b) => {
+src\components\CalendarJobModal.tsx:280: p.techs.sort((a, b) => a.name.localeCompare(b.name))
+src\components\CalendarJobModal.tsx:300: const totalNeeded = dayGroups.reduce((s, d) => s + d.needed, 0)
+src\components\CalendarJobModal.tsx:301: const totalFilled = dayGroups.reduce((s, d) => s + d.filled, 0)
+src\components\CalendarJobModal.tsx:430: {dayGroups.length} day{dayGroups.length === 1 ? '' : 's'} &bull; {totalFilled}/
+src\components\CalendarJobModal.tsx:446: ) : dayGroups.length === 0 ? (
+src\components\CalendarJobModal.tsx:452: {dayGroups.map((day, idx) => (
+src\components\CalendarJobModal.tsx:478: {day.positions.map((pos) => {
+src\components\CalendarJobModal.tsx:509: {pos.techs.map((t) => (
+src\components\CalendarJobModal.tsx:562: <ClipboardList className="h-3.5 w-3.5" />
+src\components\CallAssignDrawer.tsx:17: type LabelListRecord,
+src\components\CallAssignDrawer.tsx:30: type WishlistStatus,
+src\components\CallAssignDrawer.tsx:53: labelLists?: LabelListRecord[]
+src\components\CallAssignDrawer.tsx:55: wishlistByCrewId?: Record<string, WishlistStatus>
+src\components\CallAssignDrawer.tsx:58: onListsChanged?: (
+src\components\CallAssignDrawer.tsx:59: newList: LabelListRecord | null,
+src\components\CallAssignDrawer.tsx:60: memberChange: { action: 'add' | 'remove'; list_id: string; employee_id: string } | null
+src\components\CallAssignDrawer.tsx:192: labelLists = [],
+src\components\CallAssignDrawer.tsx:194: wishlistByCrewId = {},
+src\components\CallAssignDrawer.tsx:197: onListsChanged,
+src\components\CallAssignDrawer.tsx:203: const [autoLists, setAutoLists] = useState<LabelListRecord[]>([])
+src\components\CallAssignDrawer.tsx:206: if (labelLists.length > 0) return
+src\components\CallAssignDrawer.tsx:209: const { data: lists } = await supabase.from('crew_label_lists').select('id, name, sort_priority, is_default').eq('active', true).order('sort_priority')
+src\components\CallAssignDrawer.tsx:212: const { data: m } = await supabase.from('crew_label_members').select('list_id, employee_id').range(from, from + 999)
+src\components\CallAssignDrawer.tsx:217: if (active) { setAutoLists(lists || []); setAutoMembers(allM) }
+src\components\CallAssignDrawer.tsx:220: }, [labelLists.length])
+src\components\CallAssignDrawer.tsx:221: const effectiveLabelLists = [...(labelLists.length > 0 ? labelLists : autoLists)].sort((a, b) => Number(a.sort_priority ?? 999) - Number(b.sort_priority ?? 999) || String(a.name).localeCompare(String(b.name)))
+src\components\CallAssignDrawer.tsx:223: const [listFilter, setListFilter] = useState('ALL')
+src\components\CallAssignDrawer.tsx:224: const [appliedDefaultList, setAppliedDefaultList] = useState(false)
+src\components\CallAssignDrawer.tsx:226: if (appliedDefaultList || effectiveLabelLists.length === 0) return
+src\components\CallAssignDrawer.tsx:227: const def = effectiveLabelLists.find((l) => l.is_default) || effectiveLabelLists.find((l) => l.name.trim().toLowerCase() === 'wr list')
+src\components\CallAssignDrawer.tsx:228: if (def) setListFilter(String(def.id))
+src\components\CallAssignDrawer.tsx:229: setAppliedDefaultList(true)
+src\components\CallAssignDrawer.tsx:230: }, [appliedDefaultList, effectiveLabelLists])
+src\components\CallAssignDrawer.tsx:235: const [floatListId, setFloatListId] = useState('')
+src\components\CallAssignDrawer.tsx:236: const [newListName, setNewListName] = useState('')
+src\components\CallAssignDrawer.tsx:237: const [showNewList, setShowNewList] = useState(false)
+src\components\CallAssignDrawer.tsx:238: type SortKey = 'TIER' | 'BEST_FIT' | 'SEN' | 'NAME' | 'NOTES' | 'WISHLIST' | 'LOCATION' | 'PART'
+src\components\CallAssignDrawer.tsx:239: const [sortBy, setSortBy] = useState<SortKey>('TIER')
+src\components\CallAssignDrawer.tsx:240: const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC')
+src\components\CallAssignDrawer.tsx:258: const toggleColSort = (key: SortKey, defaultDir: 'ASC' | 'DESC' = 'ASC') => {
+src\components\CallAssignDrawer.tsx:259: if (sortBy === key) setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
+src\components\CallAssignDrawer.tsx:260: else { setSortBy(key); setSortDir(defaultDir) }
+src\components\CallAssignDrawer.tsx:263: const [selectedState, setSelectedState] = useState<{
+src\components\CallAssignDrawer.tsx:274: const selectedIds = useMemo(
+src\components\CallAssignDrawer.tsx:275: () => (selectedState.scope === callScopeKey ? selectedState.ids : new Set<string>()),
+src\components\CallAssignDrawer.tsx:276: [selectedState, callScopeKey]
+src\components\CallAssignDrawer.tsx:278: const setSelectedIds = (ids: Set<string>) =>
+src\components\CallAssignDrawer.tsx:279: setSelectedState({ scope: callScopeKey, ids })
+src\components\CallAssignDrawer.tsx:283: () => (Array.isArray(call._groupedCalls) && call._groupedCalls.length > 0 ? call._groupedCalls : [call]),
+src\components\CallAssignDrawer.tsx:287: () => new Set(targetCalls.map((c) => String(c.id))),
+src\components\CallAssignDrawer.tsx:308: () => new Set(currentAssigned.map((a) => String(a.employee_id))),
+src\components\CallAssignDrawer.tsx:322: () => new Map(allShowCalls.map((c) => [String(c.id), c])),
+src\components\CallAssignDrawer.tsx:342: const uniqCrew = Array.from(new Map(crew.map((x) => [String(x.id), x])).values())
+src\components\CallAssignDrawer.tsx:352: if (listFilter === 'MEMBER') return !w.is_overhire
+src\components\CallAssignDrawer.tsx:353: if (listFilter === 'OVERHIRE') return Boolean(w.is_overhire)
+src\components\CallAssignDrawer.tsx:354: if (listFilter !== 'ALL') {
+src\components\CallAssignDrawer.tsx:356: (lm) => String(lm.list_id) === String(listFilter) && String(lm.employee_id) === String(w.id)
+src\components\CallAssignDrawer.tsx:361: .map((w) => {
+src\components\CallAssignDrawer.tsx:392: const wishlistStatus: WishlistStatus = wishlistByCrewId[wid] ?? null
+src\components\CallAssignDrawer.tsx:401: wishlistStatus,
+src\components\CallAssignDrawer.tsx:414: wishlistStatus,
+src\components\CallAssignDrawer.tsx:422: .sort((a, b) => {
+src\components\CallAssignDrawer.tsx:423: if (floatListId) {
+src\components\CallAssignDrawer.tsx:425: (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(a.id)
+src\components\CallAssignDrawer.tsx:428: (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(b.id)
+src\components\CallAssignDrawer.tsx:432: const mult = sortDir === 'ASC' ? 1 : -1
+src\components\CallAssignDrawer.tsx:433: if (sortBy === 'BEST_FIT') return compareBestFitCandidates(a, b)
+src\components\CallAssignDrawer.tsx:434: if (sortBy === 'NAME') {
+src\components\CallAssignDrawer.tsx:438: if (sortBy === 'NOTES') {
+src\components\CallAssignDrawer.tsx:444: if (sortBy === 'WISHLIST') {
+src\components\CallAssignDrawer.tsx:445: const rank = (s: WishlistStatus) => (s === 'wished' ? 0 : s === 'ignored' ? 2 : 1)
+src\components\CallAssignDrawer.tsx:446: const d = rank(a.wishlistStatus) - rank(b.wishlistStatus)
+src\components\CallAssignDrawer.tsx:449: if (sortBy === 'LOCATION') {
+src\components\CallAssignDrawer.tsx:455: if (sortBy === 'PART') {
+src\components\CallAssignDrawer.tsx:460: if (sortBy === 'SEN') {
+src\components\CallAssignDrawer.tsx:471: listFilter,
+src\components\CallAssignDrawer.tsx:473: sortBy,
+src\components\CallAssignDrawer.tsx:474: sortDir,
+src\components\CallAssignDrawer.tsx:487: floatListId,
+src\components\CallAssignDrawer.tsx:490: wishlistByCrewId,
+src\components\CallAssignDrawer.tsx:518: () => new Map(qualifiedCandidates.map((c) => [String(c.id), c])),
+src\components\CallAssignDrawer.tsx:522: async function createSpecialList() {
+src\components\CallAssignDrawer.tsx:523: const nm = newListName.trim()
+src\components\CallAssignDrawer.tsx:526: .from('crew_label_lists')
+src\components\CallAssignDrawer.tsx:527: .insert([{ name: nm, sort_priority: (effectiveLabelLists?.length || 0) + 1 }])
+src\components\CallAssignDrawer.tsx:528: .select('id, name, sort_priority, is_default')
+src\components\CallAssignDrawer.tsx:531: alert('List error: ' + error.message)
+src\components\CallAssignDrawer.tsx:534: setNewListName('')
+src\components\CallAssignDrawer.tsx:535: setShowNewList(false)
+src\components\CallAssignDrawer.tsx:537: setFloatListId(String(data.id))
+src\components\CallAssignDrawer.tsx:538: onListsChanged?.(data, null)
+src\components\CallAssignDrawer.tsx:542: async function toggleListMember(empId: string, targetListId: string) {
+src\components\CallAssignDrawer.tsx:543: if (!targetListId) return
+src\components\CallAssignDrawer.tsx:545: (lm) => String(lm.list_id) === String(targetListId) && String(lm.employee_id) === String(empId)
+src\components\CallAssignDrawer.tsx:548: onListsChanged?.(null, { action: 'remove', list_id: targetListId, employee_id: empId })
+src\components\CallAssignDrawer.tsx:552: .eq('list_id', targetListId)
+src\components\CallAssignDrawer.tsx:555: onListsChanged?.(null, { action: 'add', list_id: targetListId, employee_id: empId })
+src\components\CallAssignDrawer.tsx:556: alert('Remove list member error: ' + error.message)
+src\components\CallAssignDrawer.tsx:559: onListsChanged?.(null, { action: 'add', list_id: targetListId, employee_id: empId })
+src\components\CallAssignDrawer.tsx:562: .insert([{ list_id: targetListId, employee_id: empId }])
+src\components\CallAssignDrawer.tsx:564: onListsChanged?.(null, { action: 'remove', list_id: targetListId, employee_id: empId })
+src\components\CallAssignDrawer.tsx:565: alert('Add list member error: ' + error.message)
+src\components\CallAssignDrawer.tsx:582: if (!selectedIds.has(id)) next.add(id)
+src\components\CallAssignDrawer.tsx:583: setSelectedIds(next)
+src\components\CallAssignDrawer.tsx:653: .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
+src\components\CallAssignDrawer.tsx:662: async function assignSelected(status: 'offered' | 'confirmed') {
+src\components\CallAssignDrawer.tsx:665: setSelectedIds(new Set())
+src\components\CallAssignDrawer.tsx:668: const eligibleIds = [...selectedIds].filter((id) => {
+src\components\CallAssignDrawer.tsx:678: setSelectedIds(new Set())
+src\components\CallAssignDrawer.tsx:686: const rows = distributed.map((d) => ({
+src\components\CallAssignDrawer.tsx:697: .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
+src\components\CallAssignDrawer.tsx:700: setSelectedIds(new Set())
+src\components\CallAssignDrawer.tsx:718: .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
+src\components\CallAssignDrawer.tsx:769: title="Candidate list is locked to crew qualified for this call's skill/position"
+src\components\CallAssignDrawer.tsx:779: text="Status priority: Available (Emerald), Booked: [Show Name] (Rose — overlapping shift or 23:59 same-day block; soft conflict override), Vacation / Day Off (Amber — active time-off block), Passed (Slate/Yellow — passed on this call/show while retaining list priority), and Declined (Gray/Red-Muted — declined this call/show). Each candidate displays their Preferred Contact pill (Instant Work Call Web Push, Email, or Phone/SMS) next to their contact details."
+src\components\CallAssignDrawer.tsx:810: {currentAssigned.map((asg) => {
+src\components\CallAssignDrawer.tsx:876: <select
+src\components\CallAssignDrawer.tsx:877: value={listFilter}
+src\components\CallAssignDrawer.tsx:878: onChange={(e) => setListFilter(e.target.value)}
+src\components\CallAssignDrawer.tsx:881: <option value="ALL">All Referral Lists</option>
+src\components\CallAssignDrawer.tsx:882: <option value="MEMBER">{memberLabel}s</option>
+src\components\CallAssignDrawer.tsx:883: <option value="OVERHIRE">{overhireLabel}</option>
+src\components\CallAssignDrawer.tsx:884: {effectiveLabelLists.map((l) => (
+src\components\CallAssignDrawer.tsx:885: <option key={String(l.id)} value={String(l.id)}>
+src\components\CallAssignDrawer.tsx:887: </option>
+src\components\CallAssignDrawer.tsx:889: </select>
+src\components\CallAssignDrawer.tsx:891: <select
+src\components\CallAssignDrawer.tsx:892: value={sortBy}
+src\components\CallAssignDrawer.tsx:893: onChange={(e) => { const v = e.target.value as SortKey; setSortBy(v); setSortDir(v === 'PART' ? 'DESC' : 'ASC') }}
+src\components\CallAssignDrawer.tsx:896: <option value="TIER">Referral Tier &rarr; Sen #</option>
+src\components\CallAssignDrawer.tsx:897: <option value="BEST_FIT">Best-Fit Rank (Wishlist + Venue)</option>
+src\components\CallAssignDrawer.tsx:898: <option value="SEN">Sen(Emp)</option>
+src\components\CallAssignDrawer.tsx:899: <option value="NAME">Last, First</option>
+src\components\CallAssignDrawer.tsx:900: <option value="WISHLIST">Wishlist</option>
+src\components\CallAssignDrawer.tsx:901: <option value="NOTES">CS Notes</option>
+src\components\CallAssignDrawer.tsx:902: <option value="LOCATION">Location</option>
+src\components\CallAssignDrawer.tsx:903: <option value="PART">Participation %</option>
+src\components\CallAssignDrawer.tsx:904: </select>
+src\components\CallAssignDrawer.tsx:922: <select
+src\components\CallAssignDrawer.tsx:923: value={floatListId}
+src\components\CallAssignDrawer.tsx:924: onChange={(e) => setFloatListId(e.target.value)}
+src\components\CallAssignDrawer.tsx:925: title="Float Special List to Top"
+src\components\CallAssignDrawer.tsx:928: <option value="">Float List...</option>
+src\components\CallAssignDrawer.tsx:929: {effectiveLabelLists.map((l) => (
+src\components\CallAssignDrawer.tsx:930: <option key={String(l.id)} value={String(l.id)}>
+src\components\CallAssignDrawer.tsx:932: </option>
+src\components\CallAssignDrawer.tsx:934: </select>
+src\components\CallAssignDrawer.tsx:938: onClick={() => setShowNewList(!showNewList)}
+src\components\CallAssignDrawer.tsx:941: + List
+src\components\CallAssignDrawer.tsx:944: {showNewList && (
+src\components\CallAssignDrawer.tsx:947: value={newListName}
+src\components\CallAssignDrawer.tsx:948: onChange={(e) => setNewListName(e.target.value)}
+src\components\CallAssignDrawer.tsx:952: createSpecialList()
+src\components\CallAssignDrawer.tsx:955: placeholder="New special list name (e.g. Go-To Audio)..."
+src\components\CallAssignDrawer.tsx:960: onClick={createSpecialList}
+src\components\CallAssignDrawer.tsx:976: {parsedSearch.appliedChips.map((chip) => (
+src\components\CallAssignDrawer.tsx:1000: {STATUS_FILTER_ORDER.map((kind) => {
+src\components\CallAssignDrawer.tsx:1024: <button type="button" onClick={() => toggleColSort('SEN', 'ASC')} className="col-span-2 flex items-center gap-1 text-left hover:text-cyan-300">
+src\components\CallAssignDrawer.tsx:1025: <span>Sen(Emp)</span><span className="text-[9px] text-cyan-400">{sortBy === 'SEN' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1028: <button type="button" onClick={() => toggleColSort('NAME', 'ASC')} className="inline-flex items-center gap-1 hover:text-cyan-300">
+src\components\CallAssignDrawer.tsx:1029: <span>Last, First</span><span className="text-[9px] text-cyan-400">{sortBy === 'NAME' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1031: <button type="button" onClick={() => toggleColSort('WISHLIST', 'ASC')} className="inline-flex items-center gap-1 hover:text-emerald-300">
+src\components\CallAssignDrawer.tsx:1032: <span>Wishlist</span><span className="text-[9px] text-emerald-400">{sortBy === 'WISHLIST' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1036: <button type="button" onClick={() => toggleColSort('NOTES', 'ASC')} className="col-span-5 flex items-center gap-1 text-left hover:text-amber-300">
+src\components\CallAssignDrawer.tsx:1037: <span>CS Notes</span><span className="text-[9px] text-amber-400">{sortBy === 'NOTES' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1039: <button type="button" onClick={() => toggleColSort('LOCATION', 'ASC')} className="col-span-4 flex items-center gap-1 text-left hover:text-cyan-300">
+src\components\CallAssignDrawer.tsx:1040: <span>Location</span><span className="text-[9px] text-cyan-400">{sortBy === 'LOCATION' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1042: <button type="button" onClick={() => toggleColSort('PART', 'DESC')} className="col-span-3 flex items-center justify-end gap-1 text-right hover:text-emerald-300">
+src\components\CallAssignDrawer.tsx:1043: <span>Part %</span><span className="text-[9px] text-emerald-400">{sortBy === 'PART' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+src\components\CallAssignDrawer.tsx:1055: candidates.map((w) => {
+src\components\CallAssignDrawer.tsx:1057: const picked = selectedIds.has(wid)
+src\components\CallAssignDrawer.tsx:1061: const canBulkSelect = !isVacationBlocked && !isBookedConflict && neededRemaining > 0
+src\components\CallAssignDrawer.tsx:1065: const activeSpecialListId =
+src\components\CallAssignDrawer.tsx:1066: floatListId ||
+src\components\CallAssignDrawer.tsx:1067: (listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
+src\components\CallAssignDrawer.tsx:1068: ? listFilter
+src\components\CallAssignDrawer.tsx:1070: const inActiveList = activeSpecialListId
+src\components\CallAssignDrawer.tsx:1073: String(lm.list_id) === String(activeSpecialListId) &&
+src\components\CallAssignDrawer.tsx:1082: if (canBulkSelect) togglePick(wid)
+src\components\CallAssignDrawer.tsx:1094: {/* List Tier, Checkbox & Seniority */}
+src\components\CallAssignDrawer.tsx:1099: disabled={!canBulkSelect}
+src\components\CallAssignDrawer.tsx:1105: : 'Select for bulk Offer/Confirm'
+src\components\CallAssignDrawer.tsx:1110: {activeSpecialListId && (
+src\components\CallAssignDrawer.tsx:1115: toggleListMember(wid, String(activeSpecialListId))
+src\components\CallAssignDrawer.tsx:1117: title="Toggle on active special list"
+src\components\CallAssignDrawer.tsx:1119: inActiveList ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
+src\components\CallAssignDrawer.tsx:1122: {inActiveList ? 'â˜…' : 'â˜†'}
+src\components\CallAssignDrawer.tsx:1173: {w.wishlistStatus === 'wished' && (
+src\components\CallAssignDrawer.tsx:1178: {w.wishlistStatus === 'ignored' && (
+src\components\CallAssignDrawer.tsx:1188: {sortBy === 'BEST_FIT' && (
+src\components\CallAssignDrawer.tsx:1297: {selectedIds.size > 0 && (
+src\components\CallAssignDrawer.tsx:1300: {selectedIds.size} selected{' '}
+src\components\CallAssignDrawer.tsx:1306: onClick={() => setSelectedIds(new Set())}
+src\components\CallAssignDrawer.tsx:1314: onClick={() => void assignSelected('offered')}
+src\components\CallAssignDrawer.tsx:1317: Offer Selected ({selectedIds.size})
+src\components\CallAssignDrawer.tsx:1322: onClick={() => void assignSelected('confirmed')}
+src\components\CallAssignDrawer.tsx:1325: Confirm Selected ({selectedIds.size})
+src\components\CloneAnnualColaModal.tsx:21: export interface CloneAnnualOptions {
+src\components\CloneAnnualColaModal.tsx:62: onConfirm: (opts: CloneAnnualOptions) => Promise<void> | void
+src\components\CloneAnnualColaModal.tsx:140: window.addEventListener('keydown', onKeyDown)
+src\components\CloneAnnualColaModal.tsx:141: return () => window.removeEventListener('keydown', onKeyDown)
+src\components\CloneAnnualColaModal.tsx:156: return Array.from({ length: 30 }, (_, idx) => idx + 1).map((lvl) => {
+src\components\CloneAnnualColaModal.tsx:213: <h3 className="text-base font-bold text-cyan-300">Clone Annual Rate Sheet (+ Optional COLA %)</h3>
+src\components\CloneAnnualColaModal.tsx:329: {QUICK_COLA_PRESETS.map((preset) => (
+src\components\CloneAnnualColaModal.tsx:379: ).map((m) => (
+src\components\CloneAnnualColaModal.tsx:460: {visiblePreviewRows.map((r) => (
+src\components\CloneAnnualColaModal.tsx:552: .map((r) => ({
+src\components\DispatchAdvanceCloneModal.tsx:60: Clone all labor calls from a show day onto any target date, optionally copying assigned crew as offered.
+src\components\DispatchAdvanceCloneModal.tsx:75: <select
+src\components\DispatchAdvanceCloneModal.tsx:85: {days.map((d, idx) => (
+src\components\DispatchAdvanceCloneModal.tsx:86: <option key={d} value={d}>
+src\components\DispatchAdvanceCloneModal.tsx:88: </option>
+src\components\DispatchAdvanceCloneModal.tsx:90: </select>
+src\components\DispatchAdvanceCloneModal.tsx:105: {[1, 2, 3, 7].map((offset) => (
+src\components\DispatchCallTimeModal.tsx:73: <span>Edit Call Time {target.callIds.length > 1 ? `(${target.callIds.length} Grouped Calls)` : ''}</span>
+src\components\DispatchFilterDrawer.tsx:3: interface VenueOption {
+src\components\DispatchFilterDrawer.tsx:9: interface EmployerOption {
+src\components\DispatchFilterDrawer.tsx:16: interface StewardOption {
+src\components\DispatchFilterDrawer.tsx:24: venues: VenueOption[]
+src\components\DispatchFilterDrawer.tsx:25: employers: EmployerOption[]
+src\components\DispatchFilterDrawer.tsx:26: stewards: StewardOption[]
+src\components\DispatchFilterDrawer.tsx:40: <select value={venueId} onChange={(e) => setVenueId(e.target.value)} className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white">
+src\components\DispatchFilterDrawer.tsx:41: <option value="">All Venues</option>
+src\components\DispatchFilterDrawer.tsx:42: {venues.map((v) => <option key={v.id} value={v.id}>{v.venue_name || v.company}</option>)}
+src\components\DispatchFilterDrawer.tsx:43: </select>
+src\components\DispatchFilterDrawer.tsx:44: <select value={employerId} onChange={(e) => setEmployerId(e.target.value)} className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white">
+src\components\DispatchFilterDrawer.tsx:45: <option value="">All Employers</option>
+src\components\DispatchFilterDrawer.tsx:46: {employers.map((emp) => <option key={emp.id} value={emp.id}>{emp.legal_name || emp.company_name || emp.name}</option>)}
+src\components\DispatchFilterDrawer.tsx:47: </select>
+src\components\DispatchFilterDrawer.tsx:48: <select value={stewardId} onChange={(e) => setStewardId(e.target.value)} className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white">
+src\components\DispatchFilterDrawer.tsx:49: <option value="">All Stewards</option>
+src\components\DispatchFilterDrawer.tsx:50: {stewards.map((st) => <option key={st.id} value={st.id}>{st.last_name || ''}, {st.first_name || ''}</option>)}
+src\components\DispatchFilterDrawer.tsx:51: </select>
+src\components\DispatchNotifyLogDrawer.tsx:117: notifications.map((n, idx) => {
+src\components\DispatchNotifyLogDrawer.tsx:167: actionLog.map((entry) => {
+src\components\DispatchPhoneAndSignInView.tsx:108: const [y, m, d] = dayKey.split('-').map(Number)
+src\components\DispatchPhoneAndSignInView.tsx:136: headers.map(escapeCsv).join(','),
+src\components\DispatchPhoneAndSignInView.tsx:137: ...rows.map((r) =>
+src\components\DispatchPhoneAndSignInView.tsx:149: .map(escapeCsv)
+src\components\DispatchPhoneAndSignInView.tsx:195: const [selectedDay, setSelectedDay] = useState<string>('ALL')
+src\components\DispatchPhoneAndSignInView.tsx:197: const [sortBy, setSortBy] = useState<'time' | 'sen' | 'pos' | 'name'>('time')
+src\components\DispatchPhoneAndSignInView.tsx:203: const crewMap = useMemo(() => new Map(crew.map((c) => [String(c.id), c])), [crew])
+src\components\DispatchPhoneAndSignInView.tsx:204: const callMap = useMemo(() => new Map(calls.map((c) => [String(c.id), c])), [calls])
+src\components\DispatchPhoneAndSignInView.tsx:205: const posMap = useMemo(() => new Map(positions.map((p) => [p.id, p])), [positions])
+src\components\DispatchPhoneAndSignInView.tsx:206: const skillMap = useMemo(() => new Map(skills.map((s) => [s.id, s.skill_name])), [skills])
+src\components\DispatchPhoneAndSignInView.tsx:225: const list: PhoneSheetCrewRow[] = []
+src\components\DispatchPhoneAndSignInView.tsx:257: list.push({
+src\components\DispatchPhoneAndSignInView.tsx:278: return list
+src\components\DispatchPhoneAndSignInView.tsx:291: return Array.from(daySet).sort()
+src\components\DispatchPhoneAndSignInView.tsx:294: // Filter and sort rows
+src\components\DispatchPhoneAndSignInView.tsx:298: if (selectedDay !== 'ALL') {
+src\components\DispatchPhoneAndSignInView.tsx:299: rows = rows.filter((r) => r.dateKey === selectedDay)
+src\components\DispatchPhoneAndSignInView.tsx:314: // Sort
+src\components\DispatchPhoneAndSignInView.tsx:315: return [...rows].sort((a, b) => {
+src\components\DispatchPhoneAndSignInView.tsx:316: // Primary date sort when viewing all days
+src\components\DispatchPhoneAndSignInView.tsx:317: if (selectedDay === 'ALL' && a.dateKey !== b.dateKey) {
+src\components\DispatchPhoneAndSignInView.tsx:321: if (sortBy === 'time') {
+src\components\DispatchPhoneAndSignInView.tsx:325: } else if (sortBy === 'sen') {
+src\components\DispatchPhoneAndSignInView.tsx:330: } else if (sortBy === 'pos') {
+src\components\DispatchPhoneAndSignInView.tsx:341: }, [allCrewRows, selectedDay, searchQuery, sortBy])
+src\components\DispatchPhoneAndSignInView.tsx:343: // Group filtered rows by day for day-grouped view
+src\components\DispatchPhoneAndSignInView.tsx:344: const dayGroups = useMemo(() => {
+src\components\DispatchPhoneAndSignInView.tsx:345: const groups: Array<{ dayKey: string; rows: PhoneSheetCrewRow[] }> = []
+src\components\DispatchPhoneAndSignInView.tsx:349: const list = map.get(r.dateKey) || []
+src\components\DispatchPhoneAndSignInView.tsx:350: list.push(r)
+src\components\DispatchPhoneAndSignInView.tsx:351: map.set(r.dateKey, list)
+src\components\DispatchPhoneAndSignInView.tsx:354: const sortedDayKeys = Array.from(map.keys()).sort()
+src\components\DispatchPhoneAndSignInView.tsx:355: for (const dk of sortedDayKeys) {
+src\components\DispatchPhoneAndSignInView.tsx:356: groups.push({
+src\components\DispatchPhoneAndSignInView.tsx:362: return groups
+src\components\DispatchPhoneAndSignInView.tsx:517: {/* Day Selector */}
+src\components\DispatchPhoneAndSignInView.tsx:520: <select
+src\components\DispatchPhoneAndSignInView.tsx:521: value={selectedDay}
+src\components\DispatchPhoneAndSignInView.tsx:522: onChange={(e) => setSelectedDay(e.target.value)}
+src\components\DispatchPhoneAndSignInView.tsx:525: <option value="ALL">All Dates ({allCrewRows.length} calls)</option>
+src\components\DispatchPhoneAndSignInView.tsx:526: {availableDays.map((d) => (
+src\components\DispatchPhoneAndSignInView.tsx:527: <option key={d} value={d}>
+src\components\DispatchPhoneAndSignInView.tsx:529: </option>
+src\components\DispatchPhoneAndSignInView.tsx:531: </select>
+src\components\DispatchPhoneAndSignInView.tsx:534: {/* Sort By */}
+src\components\DispatchPhoneAndSignInView.tsx:536: <span className="font-semibold text-slate-400">Sort By:</span>
+src\components\DispatchPhoneAndSignInView.tsx:537: <select
+src\components\DispatchPhoneAndSignInView.tsx:538: value={sortBy}
+src\components\DispatchPhoneAndSignInView.tsx:540: setSortBy(e.target.value as 'time' | 'sen' | 'pos' | 'name')
+src\components\DispatchPhoneAndSignInView.tsx:544: <option value="time">Start Time</option>
+src\components\DispatchPhoneAndSignInView.tsx:545: <option value="sen">Seniority #</option>
+src\components\DispatchPhoneAndSignInView.tsx:546: <option value="pos">Position / Skill</option>
+src\components\DispatchPhoneAndSignInView.tsx:547: <option value="name">Name (Last, First)</option>
+src\components\DispatchPhoneAndSignInView.tsx:548: </select>
+src\components\DispatchPhoneAndSignInView.tsx:601: selectedDay === 'ALL' ? 'All_Dates' : selectedDay
+src\components\DispatchPhoneAndSignInView.tsx:612: {/* Phone Sheet Data Table (Day-Grouped) */}
+src\components\DispatchPhoneAndSignInView.tsx:614: {dayGroups.length === 0 ? (
+src\components\DispatchPhoneAndSignInView.tsx:625: dayGroups.map((group, groupIdx) => {
+src\components\DispatchPhoneAndSignInView.tsx:626: const dayConf = group.rows.filter((r) => r.status === 'confirmed').length
+src\components\DispatchPhoneAndSignInView.tsx:629: key={group.dayKey || `group-${groupIdx}`}
+src\components\DispatchPhoneAndSignInView.tsx:632: {/* Day Group Header */}
+src\components\DispatchPhoneAndSignInView.tsx:637: {formatFullDayHeader(group.dayKey)}
+src\components\DispatchPhoneAndSignInView.tsx:640: ({group.rows.length} call{group.rows.length === 1 ? '' : 's'})
+src\components\DispatchPhoneAndSignInView.tsx:644: {dayConf} / {group.rows.length} Confirmed
+src\components\DispatchPhoneAndSignInView.tsx:665: {group.rows.map((row, rowIdx) => {
+src\components\DispatchPhoneAndSignInView.tsx:783: {...gridCellProps('phone-notes', groupIdx * 100 + rowIdx, 0)}
+src\components\DispatchPhoneAndSignInView.tsx:866: <select
+src\components\DispatchPhoneAndSignInView.tsx:867: value={selectedDay}
+src\components\DispatchPhoneAndSignInView.tsx:868: onChange={(e) => setSelectedDay(e.target.value)}
+src\components\DispatchPhoneAndSignInView.tsx:871: <option value="ALL">All Dates ({allCrewRows.length} calls)</option>
+src\components\DispatchPhoneAndSignInView.tsx:872: {availableDays.map((d) => (
+src\components\DispatchPhoneAndSignInView.tsx:873: <option key={d} value={d}>
+src\components\DispatchPhoneAndSignInView.tsx:875: </option>
+src\components\DispatchPhoneAndSignInView.tsx:877: </select>
+src\components\DispatchPhoneAndSignInView.tsx:880: {/* Sort By */}
+src\components\DispatchPhoneAndSignInView.tsx:883: <select
+src\components\DispatchPhoneAndSignInView.tsx:884: value={sortBy}
+src\components\DispatchPhoneAndSignInView.tsx:886: setSortBy(e.target.value as 'time' | 'sen' | 'pos' | 'name')
+src\components\DispatchPhoneAndSignInView.tsx:890: <option value="time">By Start Time</option>
+src\components\DispatchPhoneAndSignInView.tsx:891: <option value="pos">By Position</option>
+src\components\DispatchPhoneAndSignInView.tsx:892: <option value="name">By Employee Name (A-Z)</option>
+src\components\DispatchPhoneAndSignInView.tsx:893: <option value="sen">By Seniority #</option>
+src\components\DispatchPhoneAndSignInView.tsx:894: </select>
+src\components\DispatchPhoneAndSignInView.tsx:900: <select
+src\components\DispatchPhoneAndSignInView.tsx:905: <option value={0}>0 blank rows</option>
+src\components\DispatchPhoneAndSignInView.tsx:906: <option value={3}>+ 3 blank rows</option>
+src\components\DispatchPhoneAndSignInView.tsx:907: <option value={5}>+ 5 blank rows</option>
+src\components\DispatchPhoneAndSignInView.tsx:908: <option value={10}>+ 10 blank rows</option>
+src\components\DispatchPhoneAndSignInView.tsx:909: </select>
+src\components\DispatchPhoneAndSignInView.tsx:968: {selectedDay === 'ALL'
+src\components\DispatchPhoneAndSignInView.tsx:976: : formatFullDayHeader(selectedDay)}
+src\components\DispatchPhoneAndSignInView.tsx:1025: {filteredRows.map((r, idx) => (
+src\components\DispatchPhoneAndSignInView.tsx:1074: {/* Optional blank walk-in lines */}
+src\components\DispatchPhoneAndSignInView.tsx:1075: {Array.from({ length: blankRowsCount }).map((_, bIdx) => (
+src\components\DispatchPhoneAndSignInView.tsx:1136: window.addEventListener('keydown', handleKeyDown)
+src\components\DispatchPhoneAndSignInView.tsx:1137: return () => window.removeEventListener('keydown', handleKeyDown)
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:94: window.addEventListener('keydown', onKeyDown)
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:95: return () => window.removeEventListener('keydown', onKeyDown)
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:113: .select(
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:122: .select(
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:283: {Array.from({ length: 10 }).map((_, idx) => (
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:305: {days.map((day) => {
+src\components\EmployeeConsecutiveHistoryDrawer.tsx:354: return day.shifts.map((shift, sIdx) => {
+src\components\EmployeeQuickViewModal.tsx:25: list_tier?: string | null
+src\components\EmployeeQuickViewModal.tsx:38: /** Optional preloaded skill names; when omitted, fetched automatically for the employee header. */
+src\components\EmployeeQuickViewModal.tsx:40: /** Optional ISO YYYY-MM-DD date (e.g., flagged 6th/7th-day date clicked from Steward Grid). */
+src\components\EmployeeQuickViewModal.tsx:42: /** Optional 6th/7th-day badge banner context. */
+src\components\EmployeeQuickViewModal.tsx:72: .select('skills(skill_name)')
+src\components\EmployeeQuickViewModal.tsx:76: .map((r) => {
+src\components\EmployeeQuickViewModal.tsx:81: .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+src\components\EmployeeQuickViewModal.tsx:96: const skillList = Array.isArray(skills) ? skills : loadedSkills
+src\components\EmployeeQuickViewModal.tsx:116: {employee.list_tier && (
+src\components\EmployeeQuickViewModal.tsx:118: {employee.list_tier}
+src\components\EmployeeQuickViewModal.tsx:153: {skillList.length > 0 && (
+src\components\EmployeeQuickViewModal.tsx:156: Skills ({skillList.length}):
+src\components\EmployeeQuickViewModal.tsx:158: {skillList.slice(0, 14).map((name) => (
+src\components\EmployeeQuickViewModal.tsx:166: {skillList.length > 14 && (
+src\components\EmployeeQuickViewModal.tsx:168: +{skillList.length - 14} more
+src\components\InfractionDrawer.tsx:8: interface InfractionCrewOption {
+src\components\InfractionDrawer.tsx:15: interface InfractionShowOption {
+src\components\InfractionDrawer.tsx:30: crew?: InfractionCrewOption[]
+src\components\InfractionDrawer.tsx:31: shows?: InfractionShowOption[]
+src\components\InfractionDrawer.tsx:47: let q = supabase.from('crew_infractions').select('*, shows(job_number, project_name), crew_members(first_name, last_name, sen_number)').order('infraction_date', { ascending: false })
+src\components\InfractionDrawer.tsx:98: <select required value={empId} onChange={(e) => setEmpId(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white">
+src\components\InfractionDrawer.tsx:99: <option value="">Select Technician...</option>
+src\components\InfractionDrawer.tsx:100: {crew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} (#{w.sen_number ?? '?'})</option>)}
+src\components\InfractionDrawer.tsx:101: </select>
+src\components\InfractionDrawer.tsx:104: <select value={jobId} onChange={(e) => setJobId(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-cyan-200">
+src\components\InfractionDrawer.tsx:105: <option value="">Optional: Link to Show / Job...</option>
+src\components\InfractionDrawer.tsx:106: {shows.map((s) => <option key={s.id} value={s.id}>#{s.job_number || '-'} ? {s.project_name}</option>)}
+src\components\InfractionDrawer.tsx:107: </select>
+src\components\InfractionDrawer.tsx:110: <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-amber-200">
+src\components\InfractionDrawer.tsx:111: <option>Attendance / Late</option><option>No Show</option><option>Safety / PPE</option><option>Conduct / Professionalism</option><option>Equipment Damage</option><option>Client Complaint / DND</option><option>Other</option>
+src\components\InfractionDrawer.tsx:112: </select>
+src\components\InfractionDrawer.tsx:113: <select value={severity} onChange={(e) => setSeverity(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-bold text-rose-300">
+src\components\InfractionDrawer.tsx:114: <option>Warning</option><option>Written Write-Up</option><option>Suspension</option><option>Employer DND</option>
+src\components\InfractionDrawer.tsx:115: </select>
+src\components\InfractionDrawer.tsx:123: {rows.length === 0 ? <div className="py-4 text-center text-slate-500">No infractions recorded yet.</div> : rows.map((r) => (
+src\components\QuickAddEntityModals.tsx:5: import { VenueEditorForm, type VenueEmployerOption } from '@/components/forms/VenueEditorForm'
+src\components\QuickAddEntityModals.tsx:49: employers: VenueEmployerOption[]
+src\components\QuickCallBuilder.tsx:226: const roleList = parsed.unmatched.map((u) => `"${u.token}" (qty ${u.headcount})`).join(', ')
+src\components\QuickCallBuilder.tsx:228: `Could not match ${roleList} to a configured position. Manual rows were added below so you can assign their position or rate level.`
+src\components\QuickCallBuilder.tsx:251: rows.map((r, i) => {
+src\components\QuickCallBuilder.tsx:297: .map((r) => {
+src\components\QuickCallBuilder.tsx:331: .map((r) => {
+src\components\QuickCallBuilder.tsx:456: <select
+src\components\QuickCallBuilder.tsx:461: <option value="LOAD_IN">Load-In</option>
+src\components\QuickCallBuilder.tsx:462: <option value="REHEARSAL">Rehearsal</option>
+src\components\QuickCallBuilder.tsx:463: <option value="SHOW">Show Call</option>
+src\components\QuickCallBuilder.tsx:464: <option value="STRIKE">Strike</option>
+src\components\QuickCallBuilder.tsx:465: </select>
+src\components\QuickCallBuilder.tsx:511: {activeChips.map((chip) => (
+src\components\QuickCallBuilder.tsx:562: {rows.map((r, idx) => (
+src\components\QuickCallBuilder.tsx:565: <select
+src\components\QuickCallBuilder.tsx:571: <option value="">Skill / Qualification...</option>
+src\components\QuickCallBuilder.tsx:572: {skills.map((s) => (
+src\components\QuickCallBuilder.tsx:573: <option key={s.id} value={s.id}>
+src\components\QuickCallBuilder.tsx:575: </option>
+src\components\QuickCallBuilder.tsx:577: </select>
+src\components\QuickCallBuilder.tsx:581: <select
+src\components\QuickCallBuilder.tsx:591: <option value="">Rate Level / Position...</option>
+src\components\QuickCallBuilder.tsx:592: {positions.map((p) => (
+src\components\QuickCallBuilder.tsx:593: <option key={p.id} value={p.id}>
+src\components\QuickCallBuilder.tsx:595: </option>
+src\components\QuickCallBuilder.tsx:597: </select>
+src\components\RateSheetLevelBoard.tsx:8: formatLevelOptionLabel,
+src\components\RateSheetLevelBoard.tsx:96: () => new Set((currentSheet?._parsedLevelNumbers || []).map((n) => Number(n))),
+src\components\RateSheetLevelBoard.tsx:100: () => new Set((currentSheet?._modifiedLevelNumbers || []).map((n) => Number(n))),
+src\components\RateSheetLevelBoard.tsx:104: () => new Set((currentSheet?._parsedOverrideKeys || []).map((k) => normalizeRoleKey(k))),
+src\components\RateSheetLevelBoard.tsx:119: return Array.from({ length: 30 }, (_, i) => i + 1).map((n) => {
+src\components\RateSheetLevelBoard.tsx:227: const payload = rows.map((r) => ({
+src\components\RateSheetLevelBoard.tsx:257: .map((o) => ({
+src\components\RateSheetLevelBoard.tsx:321: .select('id')
+src\components\RateSheetLevelBoard.tsx:336: const levelOptionLabels = useMemo(
+src\components\RateSheetLevelBoard.tsx:338: Array.from({ length: 30 }, (_, i) => i + 1).map((n) => ({
+src\components\RateSheetLevelBoard.tsx:340: label: formatLevelOptionLabel(n, rows),
+src\components\RateSheetLevelBoard.tsx:347: const baseList: PositionRef[] = [...(positions || [])];
+src\components\RateSheetLevelBoard.tsx:349: const exists = baseList.some(
+src\components\RateSheetLevelBoard.tsx:355: baseList.push({
+src\components\RateSheetLevelBoard.tsx:363: return baseList;
+src\components\RateSheetLevelBoard.tsx:400: .sort((a, b) => {
+src\components\RateSheetLevelBoard.tsx:447: {rows.slice(0, showExtendedLevels ? 30 : 12).map((r, idx) => {
+src\components\RateSheetLevelBoard.tsx:507: placeholder="0.00" value={r.base_pay_rate === 0 ? '' : r.base_pay_rate} onFocus={(e) => e.currentTarget.select()}
+src\components\RateSheetLevelBoard.tsx:538: placeholder="0.00" value={r.show_call_rate === 0 ? '' : r.show_call_rate} onFocus={(e) => e.currentTarget.select()}
+src\components\RateSheetLevelBoard.tsx:657: {manualExceptions.map((o) => {
+src\components\RateSheetLevelBoard.tsx:702: <select
+src\components\RateSheetLevelBoard.tsx:707: {levelOptionLabels.map((opt) => (
+src\components\RateSheetLevelBoard.tsx:708: <option key={opt.level} value={opt.level}>
+src\components\RateSheetLevelBoard.tsx:710: </option>
+src\components\RateSheetLevelBoard.tsx:712: </select>
+src\components\RateSheetLevelBoard.tsx:744: {visiblePositions.map((p, pIdx) => {
+src\components\RateSheetLevelBoard.tsx:754: const selectVal = p._isDraftOnly
+src\components\RateSheetLevelBoard.tsx:782: <select
+src\components\RateSheetLevelBoard.tsx:789: {Array.from({ length: 30 }, (_, i) => i + 1).map((n) => (
+src\components\RateSheetLevelBoard.tsx:790: <option key={n} value={n}>
+src\components\RateSheetLevelBoard.tsx:792: </option>
+src\components\RateSheetLevelBoard.tsx:794: </select>
+src\components\RateSheetLevelBoard.tsx:811: <select
+src\components\RateSheetLevelBoard.tsx:814: value={selectVal}
+src\components\RateSheetLevelBoard.tsx:823: <option value="default">
+src\components\RateSheetLevelBoard.tsx:824: Default ({formatLevelOptionLabel(globalLvl, rows)})
+src\components\RateSheetLevelBoard.tsx:825: </option>
+src\components\RateSheetLevelBoard.tsx:827: {levelOptionLabels.map((opt) => (
+src\components\RateSheetLevelBoard.tsx:828: <option key={opt.level} value={String(opt.level)}>
+src\components\RateSheetLevelBoard.tsx:830: </option>
+src\components\RateSheetLevelBoard.tsx:832: </select>
+src\components\StewardTechHistoryDrawer.tsx:11: list_tier?: string | null
+src\components\StewardTechHistoryDrawer.tsx:52: .select('id, date_worked, st_hours, ot_hours, dt_hours, hdr_hours, num_show_calls, shows(id, project_name, job_number, employers(company_name, legal_name))')
+src\components\StewardTechHistoryDrawer.tsx:71: {emp.list_tier && <span className="rounded bg-slate-800 px-2 py-0.5 text-cyan-300">{emp.list_tier}</span>}
+src\components\StewardTechHistoryDrawer.tsx:84: {rows.map((r) => {
+src\components\TestJobsCleanupModal.tsx:58: const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+src\components\TestJobsCleanupModal.tsx:68: setSelectedIds(new Set())
+src\components\TestJobsCleanupModal.tsx:82: .select('id, project_name, job_number, start_date, end_date, status, created_at')
+src\components\TestJobsCleanupModal.tsx:105: setSelectedIds(new Set())
+src\components\TestJobsCleanupModal.tsx:110: const ids = safeShows.map((s) => String(s.id))
+src\components\TestJobsCleanupModal.tsx:112: sb.from('labor_calls').select('show_id').in('show_id', ids).limit(5000),
+src\components\TestJobsCleanupModal.tsx:113: sb.from('invoices').select('show_id').in('show_id', ids).limit(2000),
+src\components\TestJobsCleanupModal.tsx:114: sb.from('project_payments').select('show_id').in('show_id', ids).limit(2000),
+src\components\TestJobsCleanupModal.tsx:143: const mapped: TestShowRow[] = safeShows.map((s) => {
+src\components\TestJobsCleanupModal.tsx:155: setSelectedIds(
+src\components\TestJobsCleanupModal.tsx:156: new Set(mapped.filter((r) => r.invoiceCount === 0 && r.paymentCount === 0).map((r) => r.id))
+src\components\TestJobsCleanupModal.tsx:184: window.addEventListener('keydown', onKeyDown, true)
+src\components\TestJobsCleanupModal.tsx:187: window.removeEventListener('keydown', onKeyDown, true)
+src\components\TestJobsCleanupModal.tsx:195: const selectedDeletableRows = useMemo(
+src\components\TestJobsCleanupModal.tsx:197: deletableRows.filter((r) => selectedIds.has(r.id) && isSafeTestShowToDelete(r, prefix)),
+src\components\TestJobsCleanupModal.tsx:198: [deletableRows, selectedIds, prefix]
+src\components\TestJobsCleanupModal.tsx:200: const allDeletableSelected =
+src\components\TestJobsCleanupModal.tsx:201: deletableRows.length > 0 && selectedDeletableRows.length === deletableRows.length
+src\components\TestJobsCleanupModal.tsx:205: setSelectedIds((prev) => {
+src\components\TestJobsCleanupModal.tsx:215: if (allDeletableSelected) {
+src\components\TestJobsCleanupModal.tsx:216: setSelectedIds(new Set())
+src\components\TestJobsCleanupModal.tsx:218: setSelectedIds(new Set(deletableRows.map((r) => r.id)))
+src\components\TestJobsCleanupModal.tsx:223: if (!prefixSafe || selectedDeletableRows.length === 0 || deleting) return
+src\components\TestJobsCleanupModal.tsx:228: const targetIds = selectedDeletableRows.map((r) => r.id)
+src\components\TestJobsCleanupModal.tsx:246: const deletedIds: string[] = Array.isArray(json?.deletedIds) ? json.deletedIds.map(String) : []
+src\components\TestJobsCleanupModal.tsx:343: title="Refresh test jobs list"
+src\components\TestJobsCleanupModal.tsx:422: can be listed or deleted here. Production shows are never touched, and any test show
+src\components\TestJobsCleanupModal.tsx:510: checked={allDeletableSelected}
+src\components\TestJobsCleanupModal.tsx:515: Select All Safe Test Jobs ({selectedDeletableRows.length}/{deletableRows.length})
+src\components\TestJobsCleanupModal.tsx:531: {rows.map((r, idx) => {
+src\components\TestJobsCleanupModal.tsx:533: const checked = !locked && selectedIds.has(r.id)
+src\components\TestJobsCleanupModal.tsx:661: {confirmStep && selectedDeletableRows.length > 0 && (
+src\components\TestJobsCleanupModal.tsx:684: Permanently delete {selectedDeletableRows.length} test job
+src\components\TestJobsCleanupModal.tsx:685: {selectedDeletableRows.length === 1 ? '' : 's'} and all cascaded calls/timecards?
+src\components\TestJobsCleanupModal.tsx:723: : `Yes, Delete ${selectedDeletableRows.length} Test Job${selectedDeletableRows.length === 1 ? '' : 's'}`}
+src\components\TestJobsCleanupModal.tsx:775: disabled={!prefixSafe || selectedDeletableRows.length === 0 || deleting || loading}
+src\components\TestJobsCleanupModal.tsx:781: !prefixSafe || selectedDeletableRows.length === 0 || deleting || loading
+src\components\TestJobsCleanupModal.tsx:789: !prefixSafe || selectedDeletableRows.length === 0 || deleting || loading
+src\components\TestJobsCleanupModal.tsx:793: !prefixSafe || selectedDeletableRows.length === 0 || deleting || loading
+src\components\TestJobsCleanupModal.tsx:798: Delete Selected ({selectedDeletableRows.length})
+src\lib\__tests__\dispatchConfirmStewardSync.test.ts:572: select: () => ({
+src\lib\__tests__\dispatchRanking.test.ts:16: wishlistStatus: 'wished',
+src\lib\__tests__\dispatchRanking.test.ts:27: wishlistStatus: null,
+src\lib\__tests__\dispatchRanking.test.ts:38: wishlistStatus: null,
+src\lib\__tests__\dispatchRanking.test.ts:54: ].sort(compareBestFitCandidates)
+src\lib\__tests__\dispatchRanking.test.ts:56: expect(ranked.map((r) => r.id)).toEqual(['pro', 'oh', 'dnd'])
+src\lib\__tests__\dispatchRanking.test.ts:76: wishlistStatus: 'wished' as const,
+src\lib\__tests__\payrollAndDispatch.test.ts:11: buildConsolidatedCallGroups,
+src\lib\__tests__\payrollAndDispatch.test.ts:343: // 6. Grouped/bulk block detects Passed on sibling call ID and sets hasVacationBlock when booked + vacation overlap
+src\lib\__tests__\payrollAndDispatch.test.ts:344: const groupedPassed = resolveCandidateStatus({
+src\lib\__tests__\payrollAndDispatch.test.ts:355: expect(groupedPassed.kind).toBe('PASSED')
+src\lib\__tests__\payrollAndDispatch.test.ts:392: it('sorts candidates strictly by Referral List Tier (Member -> Overhire), Skill Priority Tier, Seniority #, then Last Name', () => {
+src\lib\__tests__\payrollAndDispatch.test.ts:400: const sorted = [...roster].sort(compareByReferralTierAndSeniority)
+src\lib\__tests__\payrollAndDispatch.test.ts:401: expect(sorted.map((x) => x.id)).toEqual([
+src\lib\__tests__\payrollAndDispatch.test.ts:410: it('consolidates matching group calls, distributes bulk assignments by remaining capacity, and autofills qualified Available crew only', () => {
+src\lib\__tests__\payrollAndDispatch.test.ts:444: const groups = buildConsolidatedCallGroups(
+src\lib\__tests__\payrollAndDispatch.test.ts:451: expect(groups).toHaveLength(1)
+src\lib\__tests__\payrollAndDispatch.test.ts:452: expect(groups[0]._groupedCallIds).toEqual(['grp-1', 'grp-2'])
+src\lib\__tests__\payrollAndDispatch.test.ts:453: expect(groups[0].headcount_needed).toBe(5)
+src\lib\__tests__\payrollAndDispatch.test.ts:454: expect(groups[0]._activeAssignments).toHaveLength(2)
+src\lib\__tests__\payrollAndDispatch.test.ts:455: expect(groups[0]._reconfirmPendingCount).toBe(1)
+src\lib\__tests__\payrollAndDispatch.test.ts:467: // Autofill strictly filters to qualified + AVAILABLE crew sorted by tier & seniority
+src\lib\__tests__\payrollAndDispatch.test.ts:487: callById: new Map([
+src\lib\__tests__\payrollAndDispatch.test.ts:495: expect(picks.map((p) => p.id)).toEqual(['e-mem', 'e-oh'])
+src\lib\dispatchCandidates.ts:51: // Optional/future explicit contact preference columns
+src\lib\dispatchCandidates.ts:90: _groupedCallIds?: string[]
+src\lib\dispatchCandidates.ts:91: _groupedCalls?: LaborCallRecord[]
+src\lib\dispatchCandidates.ts:147: export interface LabelListRecord {
+src\lib\dispatchCandidates.ts:150: sort_priority?: number | null
+src\lib\dispatchCandidates.ts:155: list_id: string | number
+src\lib\dispatchCandidates.ts:230: const [y, m, d] = trimmed.split('-').map(Number)
+src\lib\dispatchCandidates.ts:574: * Referral list tier rank: primary list (Members) -> Overhire/WR, then skill priority tier, then seniority.
+src\lib\dispatchCandidates.ts:576: export function getReferralListRank(w: CrewMemberRecord): number {
+src\lib\dispatchCandidates.ts:585: const rankDiff = getReferralListRank(a) - getReferralListRank(b)
+src\lib\dispatchCandidates.ts:635: const [y, m, d] = dateStr.split('-').map(Number)
+src\lib\dispatchCandidates.ts:654: export interface ConsolidatedCallGroup extends LaborCallRecord {
+src\lib\dispatchCandidates.ts:657: _groupedCalls: LaborCallRecord[]
+src\lib\dispatchCandidates.ts:658: _groupedCallIds: string[]
+src\lib\dispatchCandidates.ts:667: * and position/skill into grouped bulk rows while preserving all underlying call IDs.
+src\lib\dispatchCandidates.ts:669: export function buildConsolidatedCallGroups(
+src\lib\dispatchCandidates.ts:673: sortMode: 'DATE' | 'POSITION',
+src\lib\dispatchCandidates.ts:675: ): ConsolidatedCallGroup[] {
+src\lib\dispatchCandidates.ts:676: const groups = new Map<string, LaborCallRecord[]>()
+src\lib\dispatchCandidates.ts:689: const groupKey = `${dayKey}|${startKey}|${endKey}|${posKey}`
+src\lib\dispatchCandidates.ts:690: const arr = groups.get(groupKey) || []
+src\lib\dispatchCandidates.ts:692: groups.set(groupKey, arr)
+src\lib\dispatchCandidates.ts:695: const out: ConsolidatedCallGroup[] = []
+src\lib\dispatchCandidates.ts:696: for (const [groupKey, list] of groups.entries()) {
+src\lib\dispatchCandidates.ts:697: const primary = list[0]
+src\lib\dispatchCandidates.ts:698: const callIds = list.map((x) => String(x.id))
+src\lib\dispatchCandidates.ts:700: const totalHeadcount = list.reduce((sum, x) => sum + Math.max(1, Number(x.headcount_needed) || 1), 0)
+src\lib\dispatchCandidates.ts:709: new Set(list.map((x) => String(x.call_instructions || '').trim()).filter(Boolean))
+src\lib\dispatchCandidates.ts:716: _rowKey: `grp:${groupKey}`,
+src\lib\dispatchCandidates.ts:718: _groupedCalls: list,
+src\lib\dispatchCandidates.ts:719: _groupedCallIds: callIds,
+src\lib\dispatchCandidates.ts:727: return out.sort((a, b) => {
+src\lib\dispatchCandidates.ts:730: if (sortMode === 'POSITION') {
+src\lib\dispatchCandidates.ts:738: * Distributes new assignments across one or more grouped underlying `labor_calls`
+src\lib\dispatchCandidates.ts:746: const remainingByCall = targetCalls.map((c) => {
+src\lib\dispatchCandidates.ts:799: const targetCallIds = new Set(targetCalls.map((c) => String(c.id)))
+src\lib\dispatchCandidates.ts:814: .map((a) => String(a.employee_id))
+src\lib\dispatchCandidates.ts:817: const uniqCrew = Array.from(new Map(crew.map((x) => [String(x.id), x])).values())
+src\lib\dispatchCandidates.ts:838: .map((w) => ({ ...w, tier: skillTierMap.get(String(w.id)) || 1 }))
+src\lib\dispatchCandidates.ts:839: .sort(compareByReferralTierAndSeniority)
+src\lib\dispatchConfirmStewardSync.ts:166: ? new Set(targetAssignmentIds.map((id) => String(id)))
+src\lib\dispatchConfirmStewardSync.ts:438: .select(
+src\lib\dispatchConfirmStewardSync.ts:521: const callIdSet = new Set(callIds.map((id) => String(id)))
+src\lib\dispatchConfirmStewardSync.ts:531: new Set(targetAssignments.map((a) => String(a.employee_id)))
+src\lib\dispatchConfirmStewardSync.ts:536: .select('id, employee_id, date_worked, position_id, start_time')
+src\lib\dispatchConfirmStewardSync.ts:591: const idList = Array.from(matchedEntryIds)
+src\lib\dispatchConfirmStewardSync.ts:595: .in('id', idList)
+src\lib\dispatchConfirmStewardSync.ts:601: return { success: true, updatedCount: idList.length }
+src\lib\dispatchRanking.ts:7: export type WishlistStatus = 'wished' | 'ignored' | null
+src\lib\dispatchRanking.ts:14: wishlistStatus?: WishlistStatus
+src\lib\dispatchRanking.ts:27: * - Referral list tier (Members > Overhire) & skill priority tier
+src\lib\dispatchRanking.ts:29: * - Wishlist match ("wished" boosted, "ignored" deprioritized)
+src\lib\dispatchRanking.ts:51: // Referral list tier & skill priority
+src\lib\dispatchRanking.ts:66: // Wishlist match
+src\lib\dispatchRanking.ts:67: if (input.wishlistStatus === 'wished') {
+src\lib\dispatchRanking.ts:70: } else if (input.wishlistStatus === 'ignored') {
+src\lib\dispatchRanking.ts:145: 'wishlist',
+src\lib\dispatchRanking.ts:207: const onlyOverhire = /\b(overhires?|wr\s*list)\b/.test(lower)
+src\lib\dispatchRanking.ts:210: const onlyWished = /\b(wished|wishlist|wish)\b/.test(lower)
+src\lib\dispatchRanking.ts:288: .map((t) => t.trim())
+src\lib\dispatchRanking.ts:311: wishlistStatus?: WishlistStatus
+src\lib\dispatchRanking.ts:322: if (parsed.onlyWished && candidate.wishlistStatus !== 'wished') return false
+src\lib\dispatchRanking.ts:335: const workedList = candidate.workedVenueNames || []
+src\lib\dispatchRanking.ts:336: const hitNamed = workedList.some((vn) => vn.toLowerCase().includes(needle))
+src\lib\dispatchRanking.ts:338: if (workedList.length > 0 && !hitNamed) return false
+src\lib\quickCallLineParser.ts:16: export interface QuickCallParserOptions {
+src\lib\quickCallLineParser.ts:78: * Finds the best matching position from the org's dynamic positions list.
+src\lib\quickCallLineParser.ts:186: * against the org's dynamic positions list.
+src\lib\quickCallLineParser.ts:191: options: QuickCallParserOptions = {}
+src\lib\quickCallLineParser.ts:200: const { rateSheetId = null, levelRates = [], overrides = [], defaultHeadcount = 1 } = options
+src\lib\quickCallLineParser.ts:205: .map((s) => s.trim())
+src\lib\quickCallLineParser.ts:276: const updatedSegments = segments.map((seg) => {

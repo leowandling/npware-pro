@@ -578,8 +578,16 @@ export function CallAssignDrawer({
       return
     }
     if (neededRemaining <= 0) return
-    const next = new Set<string>()
-    if (!selectedIds.has(id)) next.add(id)
+    const next = new Set<string>(selectedIds)
+    if (next.has(id)) {
+      next.delete(id)
+    } else {
+      if (next.size >= neededRemaining) {
+        appToast(`All ${neededRemaining} open slot(s) for this group are already selected.`)
+        return
+      }
+      next.add(id)
+    }
     setSelectedIds(next)
   }
 
@@ -679,8 +687,8 @@ export function CallAssignDrawer({
       return
     }
     setSaving(true)
-    const singleId = eligibleIds.slice(0, Math.min(1, neededRemaining))
-    const distributed = distributeAssignmentsToCalls(singleId, targetCalls, assignments)
+    const batchIds = eligibleIds.slice(0, neededRemaining)
+    const distributed = distributeAssignmentsToCalls(batchIds, targetCalls, assignments)
     const nowIso = new Date().toISOString()
     const responseCode = status === 'confirmed' ? 1 : null
     const rows = distributed.map((d) => ({
@@ -1056,7 +1064,8 @@ export function CallAssignDrawer({
             const isVacationBlocked =
               w.statusInfo.kind === 'VACATION' || Boolean(w.statusInfo.hasVacationBlock)
             const isBookedConflict = w.statusInfo.kind === 'BOOKED' && !isVacationBlocked
-            const canBulkSelect = !isVacationBlocked && !isBookedConflict && neededRemaining > 0
+            const slotsFull = !picked && selectedIds.size >= neededRemaining
+            const canBulkSelect = !isVacationBlocked && !isBookedConflict && neededRemaining > 0 && !slotsFull
             const tierBadgeLabel =
               w.roster_classification ||
               (!w.is_overhire ? normalizedMemberLabel : normalizedOverhireLabel)
@@ -1100,7 +1109,9 @@ export function CallAssignDrawer({
                         ? 'Blocked: Active Vacation / Day Off'
                         : isBookedConflict
                           ? 'Booked on overlapping call — use row Confirm/Offer to explicitly override'
-                          : 'Select for bulk Offer/Confirm'
+                          : slotsFull
+                            ? `All ${neededRemaining} open slot(s) selected`
+                            : 'Select for bulk Offer/Confirm'
                     }
                     onChange={() => {}}
                     className="disabled:cursor-not-allowed disabled:opacity-40"

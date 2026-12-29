@@ -1212,15 +1212,14 @@ function ShowDispatchInner() {
           )
         }
 
-        // 4. Log position change to the Action Log
-        const rateDisplay = nextRate != null ? `$${nextRate.toFixed(2)}/hr` : '$0.00/hr'
+        // 4. Log position change to the Action Log (synced to Steward Grid)
         const stewardMsg =
           stewardRes.updatedCount > 0
             ? ` (${stewardRes.updatedCount} steward time entr${stewardRes.updatedCount === 1 ? 'y' : 'ies'} updated)`
             : ''
         pushActionLog(
           'Position Changed',
-          `${targetIds.length > 1 ? `${targetIds.length} calls` : 'Call'} position updated to ${nextPosTitle} [Level ${nextLvl}, ${rateDisplay}]${stewardMsg}`,
+          `${targetIds.length > 1 ? `${targetIds.length} calls` : 'Call'} position updated to ${nextPosTitle}${stewardMsg}`,
           'success'
         )
       } finally {
@@ -2881,23 +2880,21 @@ function ShowDispatchInner() {
             </div>
           </div>
 
-          <div className="flex flex-nowrap items-center gap-1.5">
-            {/* Calls-specific Toolbar Controls */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {mainTab === 'calls' && (
               <>
-                {/* Individual vs Group/Bulk Calls Toggle */}
-                <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
+                <div className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setFillMode('INDIVIDUAL')
                       setAfSelectedKeys(new Set())
                     }}
-                    className={`rounded px-2.5 py-1 font-bold transition ${
+                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
                       fillMode === 'INDIVIDUAL' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    Individual Calls
+                    Individual
                   </button>
                   <button
                     type="button"
@@ -2905,29 +2902,28 @@ function ShowDispatchInner() {
                       setFillMode('GROUPED')
                       setAfSelectedKeys(new Set())
                     }}
-                    className={`rounded px-2.5 py-1 font-bold transition ${
+                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
                       fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    Group / Bulk Calls
+                    Bulk
                   </button>
                 </div>
 
-                {/* Sort by Start Time vs Position */}
-                <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
+                <div className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
                   <button
                     type="button"
                     onClick={() => setGroupMode('DATE')}
-                    className={`rounded px-2 py-1 font-bold transition ${
+                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
                       groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    By Start Time
+                    By Time
                   </button>
                   <button
                     type="button"
                     onClick={() => setGroupMode('POSITION')}
-                    className={`rounded px-2 py-1 font-bold transition ${
+                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
                       groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -2935,7 +2931,6 @@ function ShowDispatchInner() {
                   </button>
                 </div>
 
-                {/* Advance Clone */}
                 {showDays.length > 0 && (
                   <button
                     type="button"
@@ -2943,37 +2938,35 @@ function ShowDispatchInner() {
                       setAdvCloneDefaultDay(showDays[showDays.length - 1] || showDays[0])
                       setAdvCloneOpen(true)
                     }}
-                    className="inline-flex items-center gap-1 rounded border border-indigo-500/60 bg-indigo-950/70 px-2.5 py-1 font-bold text-indigo-200 hover:bg-indigo-900"
+                    className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    Advance Clone
+                    <Copy className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                    <span>Advance Clone</span>
                   </button>
                 )}
               </>
             )}
 
-            {/* Notify Log / Action Log */}
             <button
               type="button"
               onClick={openNotifyLogDrawer}
-              className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-slate-900 px-2.5 py-1 font-bold text-cyan-200 hover:bg-slate-800"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
             >
-              <History className="h-3.5 w-3.5" />
-              Notify / Action Log
-              <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.2 font-mono text-[10px] text-cyan-300">
+              <History className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+              <span>Logs</span>
+              <span className="rounded-full bg-slate-800 px-1.5 py-0.2 font-mono text-[10px] text-cyan-300">
                 {notifications.length + actionLog.length}
               </span>
             </button>
 
-            {/* Phone Sheet / Sign-In */}
             <button
               type="button"
               onClick={() => setPhoneSheetOpen(true)}
               title="Open Phone Sheet roster and printable Sign-In Sheet"
-              className="inline-flex items-center gap-1.5 rounded border border-amber-500/60 bg-amber-950/70 px-2.5 py-1 font-bold text-amber-200 hover:bg-amber-900 transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
             >
-              <Phone className="h-3.5 w-3.5" />
-              <span>Phone Sheet / Sign-In</span>
+              <Phone className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span>Phone / Sign-In</span>
             </button>
 
             {(() => {
@@ -2990,47 +2983,46 @@ function ShowDispatchInner() {
                   type="button"
                   onClick={() => setCbaDrawerOpen(true)}
                   title="Ask a typed or spoken question about this show's governing Master CBA before dispatching crew"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-1 font-extrabold text-slate-950 shadow-md shadow-cyan-500/25 transition hover:bg-cyan-300"
+                  className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-slate-900/90 px-2.5 font-semibold text-cyan-300 hover:bg-slate-800 hover:text-white transition"
                 >
-                  <BookOpenCheck className="h-4 w-4 shrink-0" />
+                  <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
                   <span>Ask CBA</span>
                 </button>
               )
             })()}
 
-            {/* Confirm All Assigned Action Button */}
             <button
               type="button"
               disabled={busyAction !== null || totalAssignedCount === 0}
               onClick={handleConfirmAllAssigned}
               title="Confirm all assigned and offered crew on this show in one click and sync start times & pay rates to the Steward Grid"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-extrabold shadow-md transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 unconfirmedAssignedCount > 0
-                  ? 'border border-emerald-400 bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-emerald-500/25'
-                  : 'border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 hover:bg-emerald-900/80 shadow-emerald-950/50'
+                  ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-sm shadow-emerald-500/20'
+                  : 'border border-emerald-500/40 bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/70'
               }`}
             >
-              <CheckCircle2 className={`h-4 w-4 shrink-0 ${unconfirmedAssignedCount > 0 ? 'text-slate-950' : 'text-emerald-400'}`} />
+              <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${unconfirmedAssignedCount > 0 ? 'text-slate-950' : 'text-emerald-400'}`} />
               <span>
                 {busyAction === 'confirm-all'
                   ? 'Confirming...'
                   : unconfirmedAssignedCount > 0
-                    ? `Confirm All Assigned (${unconfirmedAssignedCount})`
-                    : 'Confirm All Assigned'}
+                    ? `Confirm All (${unconfirmedAssignedCount})`
+                    : 'Confirm All'}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => setAddingCall(!addingCall)}
-              className="rounded bg-emerald-500 px-3 py-1 font-bold text-slate-950 hover:bg-emerald-400"
+              className="inline-flex h-8 whitespace-nowrap items-center rounded-lg bg-emerald-500 px-3 font-bold text-slate-950 hover:bg-emerald-400 transition"
             >
               + Add Calls
             </button>
 
             <Link
               href={`/jobs/${showId}/edit`}
-              className="rounded border border-slate-600 bg-slate-900 px-2.5 py-1 font-bold text-slate-200 hover:border-cyan-400/60 hover:text-cyan-200"
+              className="inline-flex h-8 whitespace-nowrap items-center rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
               title="Edit show details, Master CBA, or Rate Sheet"
             >
               Edit Job
@@ -3039,10 +3031,10 @@ function ShowDispatchInner() {
             <Link
               href={`/steward/${showId}`}
               prefetch={true}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/80 bg-cyan-950/90 px-3 py-1 font-bold text-cyan-200 shadow-md shadow-cyan-950/50 hover:border-cyan-300 hover:bg-cyan-900 hover:text-white transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-cyan-500/60 bg-cyan-950/80 px-2.5 font-semibold text-cyan-200 hover:bg-cyan-900 hover:text-white transition"
               title="Open Steward Grid to enter end times, meal penalties, and reconcile payroll hours"
             >
-              <span>Open Steward Grid</span>
+              <span>Steward Grid</span>
               <ArrowRight className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
             </Link>
           </div>
@@ -3112,6 +3104,26 @@ function ShowDispatchInner() {
               <span className="text-slate-400 font-semibold font-mono text-[11px]">Default End:</span>
               <strong className="text-slate-200 font-mono text-[11px]">{defaultCallEndTime}</strong>
             </div>
+            {(() => {
+              const missingRateCalls = calls.filter(
+                (r) => !r.cancelled_at && !(Number(r.base_pay_rate) > 0)
+              ).length
+              if (!dispatchRateSheet) {
+                return (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/60 bg-amber-950/80 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                    &#9888; No Rate Sheet Attached
+                  </span>
+                )
+              }
+              if (missingRateCalls > 0) {
+                return (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/60 bg-amber-950/80 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                    &#9888; {missingRateCalls} {missingRateCalls === 1 ? 'call' : 'calls'} missing rate
+                  </span>
+                )
+              }
+              return null
+            })()}
           </div>
 
           {/* Top-Right Dispatch Controls */}
@@ -3438,7 +3450,6 @@ function ShowDispatchInner() {
                       <th className="p-2">Start / End</th>
                       <th className="p-2">Position</th>
                       <th className="p-2">Employee</th>
-                      <th className="p-2">Rate/hr</th>
                       <th className="p-2">Filled / Needed</th>
                       <th className="p-2">Notes</th>
                       <th className="p-2">Assign</th>
@@ -3707,74 +3718,7 @@ function ShowDispatchInner() {
                             )}
                           </td>
 
-                          {/* Rate/hr & Dispatcher Level Override */}
-                          <td className="py-1 px-2 whitespace-nowrap font-mono">
-                            <div className="flex items-center gap-1.5">
-                              <select
-                                aria-label={`Override pay level for ${skName}`}
-                                title="Dispatcher Pay Level Override (1-30)"
-                                value={lvl}
-                                onChange={async (e) => {
-                                  const nextLvl = Number(e.target.value)
-                                  const nextPay = resolveCallLinePay({
-                                    position: pos || null,
-                                    override: ovr || null,
-                                    levelRates,
-                                    rateSheetId: cid || null,
-                                    manualLevelOverride: nextLvl,
-                                  })
-                                  const targetIds = c._groupedCallIds
-                                  setCalls((prev) =>
-                                    prev.map((row) =>
-                                      targetIds.includes(String(row.id))
-                                        ? {
-                                            ...row,
-                                            resolved_level: nextLvl,
-                                            base_pay_rate:
-                                              nextPay.basePayRate > 0 ? nextPay.basePayRate : null,
-                                          }
-                                        : row
-                                    )
-                                  )
-                                  const { error } = await supabase
-                                    .from('labor_calls')
-                                    .update({
-                                      resolved_level: nextLvl,
-                                      base_pay_rate:
-                                        nextPay.basePayRate > 0 ? nextPay.basePayRate : null,
-                                    })
-                                    .in('id', targetIds)
-                                  if (error) {
-                                    setErrBanner(`Level override error: ${error.message}`)
-                                    void load()
-                                  } else {
-                                    pushActionLog(
-                                      'Level Override',
-                                      `${skName} set to Level ${nextLvl} ($${nextPay.basePayRate.toFixed(2)}/hr)`,
-                                      'info'
-                                    )
-                                  }
-                                }}
-                                className="rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[10px] font-bold text-cyan-300 [color-scheme:dark] focus:border-cyan-400 focus:outline-none"
-                              >
-                                {Array.from({ length: 30 }, (_, n) => n + 1).map((n) => (
-                                  <option key={n} value={n}>
-                                    L{n}
-                                  </option>
-                                ))}
-                              </select>
-                              <div className="leading-tight">
-                                <div className="text-emerald-300 font-bold">
-                                  ${rate.toFixed(2)}
-                                </div>
-                                {showCallRate > 0 && (
-                                  <div className="text-[10px] text-amber-300">
-                                    Sho ${showCallRate.toFixed(2)}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </td>
+
 
                           {/* Headcount Progress (filled / needed) */}
                           <td className="py-1 px-2">
