@@ -25,9 +25,10 @@ export async function fetchSkillsForSkillIds(
   sb: SupabaseClient,
   skillIds: Array<string | number>
 ): Promise<NormalizedEmployeeSkill[]> {
-  const uniqueIds = Array.from(
-    new Set(skillIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))
-  )
+  const baseIds = skillIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
+  const hasLoaders = baseIds.includes(257)
+  const loaderPool = new Array<number>(152, 223, 224)
+  const uniqueIds = Array.from(new Set(hasLoaders ? [...baseIds, ...loaderPool] : baseIds))
   if (uniqueIds.length === 0) return []
 
   const first = await sb
@@ -59,6 +60,15 @@ export async function fetchSkillsForSkillIds(
     }
   }
 
+  if (hasLoaders) {
+    const seen = new Set(out.filter((r) => r.skill_id === 257).map((r) => r.employee_id))
+    for (const r of [...out]) {
+      if (loaderPool.includes(r.skill_id) && !seen.has(r.employee_id)) {
+        seen.add(r.employee_id)
+        out.push({ employee_id: r.employee_id, skill_id: 257, priority_tier: r.priority_tier })
+      }
+    }
+  }
   return out
 }
 

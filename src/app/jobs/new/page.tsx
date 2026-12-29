@@ -719,12 +719,18 @@ export default function NewJobCallSheetPage() {
           const exactSk = skills.find((s) => deplural(s.skill_name || '') === dc)
           if (exactSk) return exactSk
         }
+        const hasFlyWord = /\bfly\b/i.test(combined)
+        const safeSkills = hasFlyWord ? skills : skills.filter((s) => !/\bfly\b/i.test(s.skill_name || ''))
         for (const cand of candidates) {
-          const fId = fuzzyMatch(skills, (x) => x.skill_name || '', cand)
+          const fId = fuzzyMatch(safeSkills, (x) => x.skill_name || '', cand)
           if (fId) {
-            const fSk = skills.find((s) => String(s.id) === String(fId))
+            const fSk = safeSkills.find((s) => String(s.id) === String(fId))
             if (fSk) return fSk
           }
+        }
+        if (/\bloaders?\b/i.test(combined) && !hasFlyWord) {
+          return safeSkills.find((s) => /^(truck\s*)?loaders?$/i.test(safeTrim(s.skill_name || ''))) ||
+            safeSkills.find((s) => /^(hand|stagehand)$/i.test(safeTrim(s.skill_name || ''))) || null
         }
         return null
       }

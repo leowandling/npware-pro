@@ -143,10 +143,11 @@ export function resolveCanonicalSkillName(params: {
   matchedAlias: SkillAliasRecord | null
 } {
   const { rawRole, aliases = [], knownPrefixes = [], stripPrefixes = true } = params
-  const stripped = stripPrefixes
+  let stripped = stripPrefixes
     ? stripVenueEmployerPrefixes(rawRole, knownPrefixes)
     : String(rawRole || '').trim()
 
+  if (/^truck\s*loaders?$|^loaders?$/i.test(stripped)) stripped = 'Loaders'
   const normStripped = normalizeAliasKey(stripped)
   const normRaw = normalizeAliasKey(rawRole)
 

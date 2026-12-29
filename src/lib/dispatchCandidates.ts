@@ -9,6 +9,9 @@ export type ContactChannelKind = 'WEB_PUSH' | 'EMAIL' | 'PHONE_SMS' | 'NONE'
 
 export interface CandidateStatusBadgeInfo {
   kind: CandidateStatusKind
+  lastCallLabel?: string
+  nextCallLabel?: string
+  shortTurnaround?: boolean
   label: string
   detail?: string
   showName?: string
@@ -145,6 +148,7 @@ export interface LabelListRecord {
   id: string | number
   name: string
   sort_priority?: number | null
+  is_default?: boolean | null
 }
 
 export interface LabelMemberRecord {

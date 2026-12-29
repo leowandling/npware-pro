@@ -194,3 +194,8 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 - **1-Click Annual Renewal:** Support **Clone Annual + COLA %** on any rate sheet to advance wage schedule dates, apply % raises across Levels 1-30, inherit parent CBA dates, and preserve ules_json.
 - **AI Parse & Side-by-Side Review:** Let BAs upload a CBA or Rate Sheet PDF (/api/.../pdf server-side pattern) and verify/edit extracted Level 1-30 rates, canonical skills (no venue prefixes), and rule toggles before saving.
 - **Uncluttered Rule Accordions:** Group ules_json toggles into collapsible plain-English accordions (*Overtime/Turnaround*, *Minimum/Show Calls*, *Meals*, *Benefits/Dues*) with contextual Help Bubbles everywhere and clear "Inherited from Local Defaults" indicators.
+## Session Checkpoint (Dec 28–29, 2026)
+- **Dispatch Lists Manager (`/admin/dispatch-lists`):** Live under `Admin -> Crew & Roster -> Dispatch Lists` with `is_default` booking list selector (`WR List`), `+ Add` / `Remove`, and 1-click `Move to...` employee transfers. *(Backlog: grant Dispatchers access later without full Admin rights.)*
+- **CS Notes (`CallAssignDrawer.tsx`):** Populated `crew_members.cs_notes` and enabled full-text wrapping + inline Supabase save.
+- **Parser Rule (`Loader` vs `Fly Loader`):** Verified across **both** AI parser (`/api/parse-callsheet`) and Local/Offline parser (`parserCore.ts` + `jobs/new/page.tsx`) that `Loader` / `Loaders` / `Truck Loader` maps to `Loaders` (L1) and never fuzzy-matches `Fly Loader` unless `"fly"` is in the source text.
+- **Admin Navigation Help Bubble Rule:** Every top-level navigation category `?` help bubble must automatically list all submenu shortcuts inside that section (`Submenus: ...`) in plain English.

@@ -217,3 +217,13 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 ## Dual-Parser Parity Rule (AI + Local/Offline)
 - Every parser enhancement, role/note-to-skill mapping, and rate-sheet resolution update in NPware Pro MUST be applied to and verified across **both** the Cloud AI Parser and the Local / Offline Parser.
 - Shared post-parse resolution (reading notes + role text, matching default_level from skills, and auto-syncing missing positions) must run in the unified handleParse pipeline so both modes produce consistent results.
+
+- **2026-12-28 Parser Rule (Loader vs Fly Loader):** Verified across both AI parser (/api/parse-callsheet) and Local/Offline parser (parserCore.ts + jobs/new/page.tsx) that Loader / Loaders / Truck Loader never fuzzy-matches Fly Loader unless ly is explicitly present in the source call sheet.
+
+- **UI Help Bubble Rule (Top-Level Menus):** Every top-level navigation category help bubble must explicitly list all submenu pages/shortcuts inside that section (e.g., Crew & Roster -> Seniority List, Dispatch Lists) in plain English so admins immediately see where every sub-screen lives.
+
+## Session Checkpoint (Dec 28–29, 2026)
+- **Dispatch Lists Manager (`/admin/dispatch-lists`):** Live under `Admin -> Crew & Roster -> Dispatch Lists` with `is_default` booking list selector (`WR List`), `+ Add` / `Remove`, and 1-click `Move to...` employee transfers. *(Backlog: grant Dispatchers access later without full Admin rights.)*
+- **CS Notes (`CallAssignDrawer.tsx`):** Populated `crew_members.cs_notes` and enabled full-text wrapping + inline Supabase save.
+- **Parser Rule (`Loader` vs `Fly Loader`):** Verified across **both** AI parser (`/api/parse-callsheet`) and Local/Offline parser (`parserCore.ts` + `jobs/new/page.tsx`) that `Loader` / `Loaders` / `Truck Loader` maps to `Loaders` (L1) and never fuzzy-matches `Fly Loader` unless `"fly"` is in the source text.
+- **Admin Navigation Help Bubble Rule:** Every top-level navigation category `?` help bubble must automatically list all submenu shortcuts inside that section (`Submenus: ...`) in plain English.

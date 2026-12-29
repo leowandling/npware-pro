@@ -1,5 +1,5 @@
 'use client'
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { AlertTriangle, Ban, BellRing, CheckCircle2, Clock, Lock, Mail, MessageSquare, Phone, Sparkles, Trash2 } from 'lucide-react'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
@@ -81,10 +81,10 @@ const STATUS_BADGE_STYLES: Record<
     shortLabel: 'Booked',
   },
   VACATION: {
-    badge: 'bg-amber-950 border-amber-500 text-amber-200 font-bold',
-    dot: 'bg-amber-400',
-    filterActive: 'border-amber-400 bg-amber-950 text-amber-200',
-    shortLabel: 'Vacation / Day Off',
+    badge: 'bg-slate-800/95 border-slate-500/70 text-slate-200 font-semibold',
+    dot: 'bg-slate-400',
+    filterActive: 'border-slate-400 bg-slate-800 text-slate-100',
+    shortLabel: 'Vacation',
   },
   PASSED: {
     badge: 'bg-slate-900 border-yellow-500/80 text-yellow-200 font-semibold',
@@ -110,44 +110,37 @@ const STATUS_FILTER_ORDER: CandidateStatusKind[] = [
 
 function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) {
   const style = STATUS_BADGE_STYLES[status.kind]
-  const showReasonSubtitle =
-    status.kind === 'VACATION' &&
-    Boolean(status.detail) &&
-    status.detail!.toLowerCase() !== 'vacation / day off'
-
+  if (status.kind === 'AVAILABLE' && status.lastCallLabel && status.nextCallLabel) {
+    return (
+      <div
+        title={status.detail || status.label}
+        className={`flex w-full flex-col items-center justify-center rounded-md border px-2.5 py-1 text-center text-[10.5px] leading-tight ${
+          status.shortTurnaround
+            ? 'border-amber-500/80 bg-amber-950/80 text-amber-100 font-semibold'
+            : style.badge
+        }`}
+      >
+        <span className="truncate">{status.lastCallLabel}</span>
+        <span className="truncate opacity-90">{status.nextCallLabel}</span>
+      </div>
+    )
+  }
   return (
     <div
       title={status.detail || status.label}
-      className={`flex w-full items-center justify-between gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${style.badge}`}
+      className={`flex w-full items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] ${style.badge}`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         {status.kind === 'BOOKED' ? (
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-300" />
         ) : status.kind === 'VACATION' ? (
-          <Ban className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-        ) : (
-          <span className={`h-2 w-2 shrink-0 rounded-full ${style.dot}`} />
-        )}
+          <Ban className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+        ) : null}
         <span className="truncate">{status.label}</span>
       </div>
       {status.kind === 'BOOKED' && (
-        <div
-          className="flex shrink-0 items-center gap-1"
-          onClick={(ev) => ev.stopPropagation()}
-        >
-          <span className="rounded border border-rose-400/50 bg-rose-900/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-rose-100">
-            {status.hasVacationBlock ? 'Blocked' : 'Conflict'}
-          </span>
-          <HelpBubble
-            title="Double-Booking Soft Conflict"
-            align="right"
-            text={`${status.detail || status.label}. Standard dispatch blocks same-day double-bookings; use the row Override button only if the show times are approved to overlap.`}
-          />
-        </div>
-      )}
-      {showReasonSubtitle && (
-        <span className="max-w-[90px] shrink-0 truncate text-[10px] font-medium text-amber-200/90">
-          {status.detail}
+        <span className="shrink-0 rounded border border-orange-400/50 bg-orange-900/90 px-1 py-0.2 text-[9px] font-extrabold uppercase text-orange-100">
+          {status.hasVacationBlock ? 'Blocked' : 'Conflict'}
         </span>
       )}
     </div>
@@ -207,7 +200,34 @@ export function CallAssignDrawer({
   onAssigned,
 }: CallAssignDrawerProps) {
   const callScopeKey = `${call?.id ?? ''}-${call?._slotIndex ?? ''}`
+  const [autoLists, setAutoLists] = useState<LabelListRecord[]>([])
+  const [autoMembers, setAutoMembers] = useState<LabelMemberRecord[]>([])
+  useEffect(() => {
+    if (labelLists.length > 0) return
+    let active = true
+    ;(async () => {
+      const { data: lists } = await supabase.from('crew_label_lists').select('id, name, sort_priority, is_default').eq('active', true).order('sort_priority')
+      const allM: LabelMemberRecord[] = []
+      for (let from = 0; ; from += 1000) {
+        const { data: m } = await supabase.from('crew_label_members').select('list_id, employee_id').range(from, from + 999)
+        if (!m?.length) break
+        allM.push(...m)
+        if (m.length < 1000) break
+      }
+      if (active) { setAutoLists(lists || []); setAutoMembers(allM) }
+    })()
+    return () => { active = false }
+  }, [labelLists.length])
+  const effectiveLabelLists = labelLists.length > 0 ? labelLists : autoLists
+  const effectiveLabelMembers = labelMembers.length > 0 ? labelMembers : autoMembers
   const [listFilter, setListFilter] = useState('ALL')
+  const [appliedDefaultList, setAppliedDefaultList] = useState(false)
+  useEffect(() => {
+    if (appliedDefaultList || effectiveLabelLists.length === 0) return
+    const def = effectiveLabelLists.find((l) => l.is_default) || effectiveLabelLists.find((l) => l.name.trim().toLowerCase() === 'wr list')
+    if (def) setListFilter(String(def.id))
+    setAppliedDefaultList(true)
+  }, [appliedDefaultList, effectiveLabelLists])
   const [statusFilterState, setStatusFilterState] = useState<{
     scope: string
     value: 'ALL' | CandidateStatusKind
@@ -215,7 +235,30 @@ export function CallAssignDrawer({
   const [floatListId, setFloatListId] = useState('')
   const [newListName, setNewListName] = useState('')
   const [showNewList, setShowNewList] = useState(false)
-  const [sortBy, setSortBy] = useState<'TIER' | 'BEST_FIT' | 'SEN' | 'NAME' | 'PART'>('TIER')
+  type SortKey = 'TIER' | 'BEST_FIT' | 'SEN' | 'NAME' | 'NOTES' | 'WISHLIST' | 'LOCATION' | 'PART'
+  const [sortBy, setSortBy] = useState<SortKey>('TIER')
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC')
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
+  const [noteSavingId, setNoteSavingId] = useState<string | null>(null)
+  const [localNotesById, setLocalNotesById] = useState<Record<string, string>>({})
+  const saveCsNote = async (crewId: string) => {
+    const trimmed = noteDraft.trim()
+    setNoteSavingId(crewId)
+    const { error } = await supabase.from('crew_members').update({ cs_notes: trimmed || null }).eq('id', crewId)
+    setNoteSavingId(null)
+    if (error) {
+      appToast('Could not save employee note. Please check your connection and try again.')
+      return
+    }
+    setLocalNotesById((prev) => ({ ...prev, [crewId]: trimmed }))
+    setEditingNoteId(null)
+    appToast('Employee note saved.')
+  }
+  const toggleColSort = (key: SortKey, defaultDir: 'ASC' | 'DESC' = 'ASC') => {
+    if (sortBy === key) setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
+    else { setSortBy(key); setSortDir(defaultDir) }
+  }
   const [search, setSearch] = useState('')
   const [selectedState, setSelectedState] = useState<{
     scope: string
@@ -309,7 +352,7 @@ export function CallAssignDrawer({
         if (listFilter === 'MEMBER') return !w.is_overhire
         if (listFilter === 'OVERHIRE') return Boolean(w.is_overhire)
         if (listFilter !== 'ALL') {
-          return labelMembers.some(
+          return effectiveLabelMembers.some(
             (lm) => String(lm.list_id) === String(listFilter) && String(lm.employee_id) === String(w.id)
           )
         }
@@ -378,23 +421,45 @@ export function CallAssignDrawer({
       .filter((w) => matchesNaturalDispatchQuery(w, parsedSearch))
       .sort((a, b) => {
         if (floatListId) {
-          const aIn = labelMembers.some(
+          const aIn = effectiveLabelMembers.some(
             (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(a.id)
           )
-          const bIn = labelMembers.some(
+          const bIn = effectiveLabelMembers.some(
             (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(b.id)
           )
           if (aIn !== bIn) return aIn ? -1 : 1
         }
+        const mult = sortDir === 'ASC' ? 1 : -1
         if (sortBy === 'BEST_FIT') return compareBestFitCandidates(a, b)
-        if (sortBy === 'NAME') return String(a.last_name || '').localeCompare(String(b.last_name || ''))
-        if (sortBy === 'PART' && (a.partPct ?? -1) !== (b.partPct ?? -1)) {
-          return (b.partPct ?? -1) - (a.partPct ?? -1)
+        if (sortBy === 'NAME') {
+          const d = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(`${b.last_name || ''} ${b.first_name || ''}`)
+          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+        }
+        if (sortBy === 'NOTES') {
+          const an = String(a.cs_notes || '').trim(), bn = String(b.cs_notes || '').trim()
+          if (Boolean(an) !== Boolean(bn)) return an ? -1 : 1
+          const d = an.localeCompare(bn)
+          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+        }
+        if (sortBy === 'WISHLIST') {
+          const rank = (s: WishlistStatus) => (s === 'wished' ? 0 : s === 'ignored' ? 2 : 1)
+          const d = rank(a.wishlistStatus) - rank(b.wishlistStatus)
+          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+        }
+        if (sortBy === 'LOCATION') {
+          const al = `${a.city || ''} ${a.postal_code || ''}`.trim(), bl = `${b.city || ''} ${b.postal_code || ''}`.trim()
+          if (Boolean(al) !== Boolean(bl)) return al ? -1 : 1
+          const d = al.localeCompare(bl)
+          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+        }
+        if (sortBy === 'PART') {
+          const ap = a.partPct ?? -1, bp = b.partPct ?? -1
+          if (ap !== bp) return (ap - bp) * mult
+          return compareByReferralTierAndSeniority(a, b)
         }
         if (sortBy === 'SEN') {
-          const senDiff = (a.sen_number ?? 99999) - (b.sen_number ?? 99999)
-          if (senDiff !== 0) return senDiff
-          return compareByReferralTierAndSeniority(a, b)
+          const senDiff = ((a.sen_number ?? 99999) - (b.sen_number ?? 99999)) * mult
+          return senDiff !== 0 ? senDiff : compareByReferralTierAndSeniority(a, b)
         }
         return compareByReferralTierAndSeniority(a, b)
       })
@@ -406,6 +471,7 @@ export function CallAssignDrawer({
     listFilter,
     parsedSearch,
     sortBy,
+    sortDir,
     callIdStr,
     targetCallIdSet,
     call.show_id,
@@ -417,7 +483,7 @@ export function CallAssignDrawer({
     blackouts,
     unavailabilities,
     defaultCallEndTime,
-    labelMembers,
+    effectiveLabelMembers,
     floatListId,
     employerName,
     venueName,
@@ -458,8 +524,8 @@ export function CallAssignDrawer({
     if (!nm) return
     const { data, error } = await supabase
       .from('crew_label_lists')
-      .insert([{ name: nm, sort_priority: (labelLists?.length || 0) + 1 }])
-      .select('id, name, sort_priority')
+      .insert([{ name: nm, sort_priority: (effectiveLabelLists?.length || 0) + 1 }])
+      .select('id, name, sort_priority, is_default')
       .single()
     if (error) {
       alert('List error: ' + error.message)
@@ -475,7 +541,7 @@ export function CallAssignDrawer({
 
   async function toggleListMember(empId: string, targetListId: string) {
     if (!targetListId) return
-    const exists = labelMembers.find(
+    const exists = effectiveLabelMembers.find(
       (lm) => String(lm.list_id) === String(targetListId) && String(lm.employee_id) === String(empId)
     )
     if (exists) {
@@ -511,9 +577,9 @@ export function CallAssignDrawer({
     ) {
       return
     }
-    const next = new Set(selectedIds)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
+    if (neededRemaining <= 0) return
+    const next = new Set<string>()
+    if (!selectedIds.has(id)) next.add(id)
     setSelectedIds(next)
   }
 
@@ -522,6 +588,10 @@ export function CallAssignDrawer({
     const isAssignAction = st === 'offered' || st === 'confirmed'
     let overrideReason: string | null = null
 
+    if (isAssignAction && neededRemaining <= 0) {
+      appToast('All positions for this call are already filled. Clear an existing assignment first.')
+      return
+    }
     if (isAssignAction && candidate) {
       if (candidate.statusInfo.kind === 'VACATION' || candidate.statusInfo.hasVacationBlock) {
         appToast(
@@ -590,6 +660,11 @@ export function CallAssignDrawer({
   }
 
   async function assignSelected(status: 'offered' | 'confirmed') {
+    if (neededRemaining <= 0) {
+      appToast('All positions for this call are already filled.')
+      setSelectedIds(new Set())
+      return
+    }
     const eligibleIds = [...selectedIds].filter((id) => {
       const c = candidateById.get(id)
       if (!c) return false
@@ -604,7 +679,8 @@ export function CallAssignDrawer({
       return
     }
     setSaving(true)
-    const distributed = distributeAssignmentsToCalls(eligibleIds, targetCalls, assignments)
+    const singleId = eligibleIds.slice(0, Math.min(1, neededRemaining))
+    const distributed = distributeAssignmentsToCalls(singleId, targetCalls, assignments)
     const nowIso = new Date().toISOString()
     const responseCode = status === 'confirmed' ? 1 : null
     const rows = distributed.map((d) => ({
@@ -645,7 +721,7 @@ export function CallAssignDrawer({
       appToast('Clear error: ' + error.message)
       return
     }
-    appToast(`Cleared ${displayName} — moved to Pending / Offered`)
+    appToast(`Cleared ${displayName} â€” moved to Pending / Offered`)
     onAssigned('offered', updated || [{ ...asg, status: 'offered', responded_at: null, response_code: null }], String(asg.id))
   }
 
@@ -685,7 +761,7 @@ export function CallAssignDrawer({
             )}
             {targetCalls.length > 1 && (
               <span className="rounded bg-indigo-950/90 border border-indigo-500/50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">
-                Bulk Block • {targetCalls.length} calls
+                Bulk Block â€¢ {targetCalls.length} calls
               </span>
             )}
             {requiredSkillId && (
@@ -700,15 +776,15 @@ export function CallAssignDrawer({
             <HelpBubble
               title="Candidate Status & Preferred Contact Badges"
               align="left"
-              text="Status priority: Available (Emerald), Booked: [Show Name] (Rose — overlapping shift or 23:59 same-day block; soft conflict override), Vacation / Day Off (Amber — active time-off block), Passed (Slate/Yellow — passed on this call/show while retaining list priority), and Declined (Gray/Red-Muted — declined this call/show). Each candidate displays their Preferred Contact pill (Instant Work Call Web Push, Email, or Phone/SMS) next to their contact details."
+              text="Status priority: Available (Emerald), Booked: [Show Name] (Rose â€” overlapping shift or 23:59 same-day block; soft conflict override), Vacation / Day Off (Amber â€” active time-off block), Passed (Slate/Yellow â€” passed on this call/show while retaining list priority), and Declined (Gray/Red-Muted â€” declined this call/show). Each candidate displays their Preferred Contact pill (Instant Work Call Web Push, Email, or Phone/SMS) next to their contact details."
             />
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400">
             {new Date(call.call_start).toLocaleDateString()} &bull;{' '}
             {new Date(call.call_start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             {call.call_end
-              ? `–${new Date(call.call_end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-              : `–${defaultCallEndTime}`}
+              ? `â€“${new Date(call.call_end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              : `â€“${defaultCallEndTime}`}
             {' '}&bull; <span className="font-bold text-amber-300">{neededRemaining} open</span> &bull;{' '}
             {candidates.length} of {qualifiedCandidates.length} qualified
           </div>
@@ -719,7 +795,7 @@ export function CallAssignDrawer({
             onClick={onClose}
             className="rounded bg-slate-800 px-2 py-1 text-slate-300 hover:text-white"
           >
-            ✕
+            âœ•
           </button>
         )}
       </div>
@@ -773,7 +849,7 @@ export function CallAssignDrawer({
                       type="button"
                       disabled={saving}
                       onClick={() => void clearCurrentAssignment(asg)}
-                      title="Clear to Pending — moves assignment to Pending / Offered in Notify Shelf"
+                      title="Clear to Pending â€” moves assignment to Pending / Offered in Notify Shelf"
                       className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-slate-700 transition"
                     >
                       Clear
@@ -805,7 +881,7 @@ export function CallAssignDrawer({
           <option value="ALL">All Referral Lists</option>
           <option value="MEMBER">{memberLabel}s</option>
           <option value="OVERHIRE">{overhireLabel}</option>
-          {labelLists.map((l) => (
+          {effectiveLabelLists.map((l) => (
             <option key={String(l.id)} value={String(l.id)}>
               {l.name}
             </option>
@@ -814,13 +890,16 @@ export function CallAssignDrawer({
 
         <select
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as 'TIER' | 'BEST_FIT' | 'SEN' | 'NAME' | 'PART')}
+          onChange={(e) => { const v = e.target.value as SortKey; setSortBy(v); setSortDir(v === 'PART' ? 'DESC' : 'ASC') }}
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
         >
           <option value="TIER">Referral Tier &rarr; Sen #</option>
           <option value="BEST_FIT">Best-Fit Rank (Wishlist + Venue)</option>
-          <option value="SEN">Sen #</option>
-          <option value="NAME">Last Name</option>
+          <option value="SEN">Sen(Emp)</option>
+          <option value="NAME">Last, First</option>
+          <option value="WISHLIST">Wishlist</option>
+          <option value="NOTES">CS Notes</option>
+          <option value="LOCATION">Location</option>
           <option value="PART">Participation %</option>
         </select>
 
@@ -847,7 +926,7 @@ export function CallAssignDrawer({
           className="rounded border border-amber-500/50 bg-slate-900 px-2 py-1 text-[11px] text-amber-200"
         >
           <option value="">Float List...</option>
-          {labelLists.map((l) => (
+          {effectiveLabelLists.map((l) => (
             <option key={String(l.id)} value={String(l.id)}>
               Float: {l.name}
             </option>
@@ -942,10 +1021,29 @@ export function CallAssignDrawer({
 
       {/* Broadcast Console Column Header (Dispatching Window Reference Layout) */}
       <div className="mb-1 grid grid-cols-12 items-center gap-2 rounded border border-slate-800 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-        <div className="col-span-2">List / Sen #</div>
-        <div className="col-span-4">Candidate, Contact &amp; Actions</div>
-        <div className="col-span-3">Notes / Location / Part %</div>
-        <div className="col-span-3 text-right">Availability &amp; Conflicts</div>
+        <button type="button" onClick={() => toggleColSort('SEN', 'ASC')} className="col-span-2 flex items-center gap-1 text-left hover:text-cyan-300">
+          <span>Sen(Emp)</span><span className="text-[9px] text-cyan-400">{sortBy === 'SEN' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+        </button>
+        <div className="col-span-4 flex items-center gap-2">
+          <button type="button" onClick={() => toggleColSort('NAME', 'ASC')} className="inline-flex items-center gap-1 hover:text-cyan-300">
+            <span>Last, First</span><span className="text-[9px] text-cyan-400">{sortBy === 'NAME' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          </button>
+          <button type="button" onClick={() => toggleColSort('WISHLIST', 'ASC')} className="inline-flex items-center gap-1 hover:text-emerald-300">
+            <span>Wishlist</span><span className="text-[9px] text-emerald-400">{sortBy === 'WISHLIST' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          </button>
+        </div>
+        <div className="col-span-4 grid grid-cols-12 items-center gap-1.5">
+          <button type="button" onClick={() => toggleColSort('NOTES', 'ASC')} className="col-span-5 flex items-center gap-1 text-left hover:text-amber-300">
+            <span>CS Notes</span><span className="text-[9px] text-amber-400">{sortBy === 'NOTES' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          </button>
+          <button type="button" onClick={() => toggleColSort('LOCATION', 'ASC')} className="col-span-4 flex items-center gap-1 text-left hover:text-cyan-300">
+            <span>Location</span><span className="text-[9px] text-cyan-400">{sortBy === 'LOCATION' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          </button>
+          <button type="button" onClick={() => toggleColSort('PART', 'DESC')} className="col-span-3 flex items-center justify-end gap-1 text-right hover:text-emerald-300">
+            <span>Part %</span><span className="text-[9px] text-emerald-400">{sortBy === 'PART' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          </button>
+        </div>
+        <div className="col-span-2 text-right">Availability</div>
       </div>
 
       <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
@@ -960,7 +1058,7 @@ export function CallAssignDrawer({
             const isVacationBlocked =
               w.statusInfo.kind === 'VACATION' || Boolean(w.statusInfo.hasVacationBlock)
             const isBookedConflict = w.statusInfo.kind === 'BOOKED' && !isVacationBlocked
-            const canBulkSelect = !isVacationBlocked && !isBookedConflict
+            const canBulkSelect = !isVacationBlocked && !isBookedConflict && neededRemaining > 0
             const tierBadgeLabel =
               w.roster_classification ||
               (!w.is_overhire ? normalizedMemberLabel : normalizedOverhireLabel)
@@ -970,7 +1068,7 @@ export function CallAssignDrawer({
                 ? listFilter
                 : '')
             const inActiveList = activeSpecialListId
-              ? labelMembers.some(
+              ? effectiveLabelMembers.some(
                   (lm) =>
                     String(lm.list_id) === String(activeSpecialListId) &&
                     String(lm.employee_id) === wid
@@ -1003,7 +1101,7 @@ export function CallAssignDrawer({
                       isVacationBlocked
                         ? 'Blocked: Active Vacation / Day Off'
                         : isBookedConflict
-                          ? 'Booked on overlapping call — use row Confirm/Offer to explicitly override'
+                          ? 'Booked on overlapping call â€” use row Confirm/Offer to explicitly override'
                           : 'Select for bulk Offer/Confirm'
                     }
                     onChange={() => {}}
@@ -1021,14 +1119,14 @@ export function CallAssignDrawer({
                         inActiveList ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
                       }`}
                     >
-                      {inActiveList ? '★' : '☆'}
+                      {inActiveList ? 'â˜…' : 'â˜†'}
                     </button>
                   )}
                   <div className="min-w-0 leading-tight">
-                    <div className="font-bold text-amber-400">#{w.sen_number ?? '—'}</div>
+                    <div className="font-bold text-amber-400">#{w.sen_number ?? 'â€”'}</div>
                     <div
                       className="truncate text-[9px] font-semibold text-cyan-300/90"
-                      title={`${tierBadgeLabel} · Tier ${w.tier}`}
+                      title={`${tierBadgeLabel} Â· Tier ${w.tier}`}
                     >
                       {tierBadgeLabel} &bull; T{w.tier}
                     </div>
@@ -1063,7 +1161,7 @@ export function CallAssignDrawer({
                       {(w.phone || w.email) && (
                         <span
                           className="font-mono text-[10px] text-slate-300 truncate max-w-[140px]"
-                          title={[w.phone, w.email].filter(Boolean).join(' • ')}
+                          title={[w.phone, w.email].filter(Boolean).join(' â€¢ ')}
                         >
                           {w.contactChannel.kind === 'EMAIL' && w.email
                             ? w.email
@@ -1074,7 +1172,7 @@ export function CallAssignDrawer({
                     <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
                       {w.wishlistStatus === 'wished' && (
                         <span className="rounded bg-emerald-500/20 border border-emerald-400/50 px-1 font-bold text-emerald-300">
-                          ★ Wished
+                          â˜… Wished
                         </span>
                       )}
                       {w.wishlistStatus === 'ignored' && (
@@ -1100,13 +1198,13 @@ export function CallAssignDrawer({
                   >
                     <button
                       type="button"
-                      disabled={saving || isVacationBlocked}
+                      disabled={saving || isVacationBlocked || neededRemaining <= 0}
                       onClick={() => void recordOne(wid, 'confirmed')}
                       title={
                         isVacationBlocked
                           ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
                           : isBookedConflict
-                            ? `${w.statusInfo.label} — click to override double-booking`
+                            ? `${w.statusInfo.label} â€” click to override double-booking`
                             : 'Confirm candidate on this call'
                       }
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-35 ${
@@ -1119,13 +1217,13 @@ export function CallAssignDrawer({
                     </button>
                     <button
                       type="button"
-                      disabled={saving || isVacationBlocked}
+                      disabled={saving || isVacationBlocked || neededRemaining <= 0}
                       onClick={() => void recordOne(wid, 'offered')}
                       title={
                         isVacationBlocked
                           ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
                           : isBookedConflict
-                            ? `${w.statusInfo.label} — click to override & offer`
+                            ? `${w.statusInfo.label} â€” click to override & offer`
                             : 'Send work call offer'
                       }
                       className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-35"
@@ -1151,20 +1249,27 @@ export function CallAssignDrawer({
                   </div>
                 </div>
 
-                {/* Notes, Location & Participation */}
-                <div className="col-span-3 min-w-0">
-                  <div
-                    className={`truncate text-[11px] ${w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'}`}
-                    title={String(w.cs_notes || '')}
-                  >
-                    {w.cs_notes || '-'}
+                {/* Notes, Location & Participation Aligned Columns */}
+                <div className="col-span-4 grid min-w-0 grid-cols-12 items-start gap-1.5">
+                  {editingNoteId === wid ? (
+                    <div className="col-span-5 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+                      <textarea rows={3} autoFocus value={noteDraft} disabled={noteSavingId === wid} onChange={(e) => setNoteDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveCsNote(wid) } if (e.key === 'Escape') { e.preventDefault(); setEditingNoteId(null) } }} className="w-full rounded border border-amber-500/70 bg-slate-950 px-1.5 py-1 text-[11px] leading-snug text-amber-100 focus:outline-none" />
+                      <div className="flex items-center gap-1">
+                        <button type="button" disabled={noteSavingId === wid} onClick={() => void saveCsNote(wid)} className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50">{noteSavingId === wid ? 'Saving...' : 'Save'}</button>
+                        <button type="button" disabled={noteSavingId === wid} onClick={() => setEditingNoteId(null)} className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-600">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setEditingNoteId(wid); setNoteDraft(wid in localNotesById ? localNotesById[wid] : String(w.cs_notes || '')) }} title="Click to edit employee note" className={`col-span-5 cursor-pointer rounded px-1 py-0.5 text-left text-[11px] leading-snug whitespace-normal break-words hover:bg-slate-800/90 ${w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'}`}>
+                      {(wid in localNotesById ? localNotesById[wid] : w.cs_notes) || <span className="text-slate-500 italic">+ Add note</span>}
+                    </button>
+                  )}
+                  <div className="col-span-4 truncate font-mono text-[10px] text-cyan-200" title={[w.city, w.postal_code].filter(Boolean).join(' ')}>
+                    {[w.city, w.postal_code].filter(Boolean).join(' ') || 'No City'}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[10px]">
-                    <span className="truncate text-cyan-200">
-                      {[w.city, w.postal_code].filter(Boolean).join(' ') || 'No City'}
-                    </span>
+                  <div className="col-span-3 flex justify-end font-mono text-[10px]">
                     <span
-                      className={`shrink-0 rounded px-1 font-bold ${
+                      className={`rounded px-1.5 py-0.5 font-bold ${
                         w.partPct == null
                           ? 'bg-slate-800 text-slate-400'
                           : w.partPct >= 75
@@ -1174,13 +1279,13 @@ export function CallAssignDrawer({
                               : 'bg-rose-950 text-rose-300'
                       }`}
                     >
-                      {w.partPct == null ? 'Part: -' : `${w.partPct}%`}
+                      {w.partPct == null ? '?' : `${w.partPct}%`}
                     </span>
                   </div>
                 </div>
 
                 {/* 5-State Color-Coded Candidate Status Badge */}
-                <div className="col-span-3 flex min-w-0 items-center justify-end">
+                <div className="col-span-2 flex min-w-0 items-center justify-end">
                   <CandidateStatusBadge status={w.statusInfo} />
                 </div>
               </div>

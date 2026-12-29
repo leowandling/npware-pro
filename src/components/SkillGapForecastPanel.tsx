@@ -69,7 +69,7 @@ export function SkillGapForecastPanel({
     blackouts: EmployeeBlackoutRecord[]
     unavailabilities: EmployeeUnavailabilityRecord[]
   } | null>(null)
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
 
   const dateBounds = useMemo(() => {
     const dates = calls
@@ -88,9 +88,10 @@ export function SkillGapForecastPanel({
       const rangeStartIso = `${dateBounds.minD}T00:00:00`
       const rangeEndIso = `${dateBounds.maxD}T23:59:59`
 
+      const fetchAllEmpSkills = async () => { const all: EmployeeSkillRecord[] = []; for (let from = 0; ; from += 1000) { const { data } = await sb.from('employee_skills').select('employee_id, skill_id, priority_tier').range(from, from + 999); if (!data?.length) break; all.push(...(data as EmployeeSkillRecord[])); if (data.length < 1000) break; } return { data: all }; }
       const [crew, empSkillsRes, callsRes, blackoutsRes, unavailRes] = await Promise.all([
         fetchAllCrew<CrewMemberRecord>(sb, 'id, active, is_overhire, sen_number, last_name, first_name'),
-        sb.from('employee_skills').select('employee_id, skill_id, priority_tier'),
+        fetchAllEmpSkills(),
         sb
           .from('labor_calls')
           .select('id, position_id, call_start, call_end, cancelled_at')
@@ -155,12 +156,22 @@ export function SkillGapForecastPanel({
 
   const forecast: SkillGapForecastSummary | null = useMemo(() => {
     if (!rosterCache || calls.length === 0) return null
+    const handIds = skills.filter((s) => /^(hand|stagehand|loader\s*\/\s*hand|loader\s*truck)$/i.test(String(s.skill_name || '').trim())).map((s) => Number(s.id))
+    const loaderIds = skills.filter((s) => /\bloaders?\b/i.test(String(s.skill_name || '')) && !/\bfly\b/i.test(String(s.skill_name || ''))).map((s) => Number(s.id))
+    const baseChiefIds = skills.filter((s) => /^crew\s*chief$/i.test(String(s.skill_name || '').trim())).map((s) => Number(s.id))
+    const subChiefIds = skills.filter((s) => /^crew\s*chief\s+.+/i.test(String(s.skill_name || '').trim())).map((s) => Number(s.id))
+    const expandedSkills: EmployeeSkillRecord[] = [...rosterCache.empSkills]
+    for (const es of rosterCache.empSkills) {
+      const sid = Number(es.skill_id)
+      if (handIds.includes(sid)) for (const lid of loaderIds) expandedSkills.push({ ...es, skill_id: lid })
+      if (baseChiefIds.includes(sid)) for (const cid of subChiefIds) expandedSkills.push({ ...es, skill_id: cid })
+    }
     return predictCallSheetSkillGaps({
       calls,
       positions,
       skills,
       crew: rosterCache.crew,
-      empSkills: rosterCache.empSkills,
+      empSkills: expandedSkills,
       existingCalls: rosterCache.existingCalls,
       existingAssignments: rosterCache.existingAssignments,
       blackouts: rosterCache.blackouts,
