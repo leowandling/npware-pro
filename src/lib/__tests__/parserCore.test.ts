@@ -184,4 +184,26 @@ describe('parserCore — call sheet time locking, batching, and local fallback',
       phase: 'STRIKE',
     })
   })
+
+  it('preserves explicit midnight/overnight end times while defaulting unstated end times to 23:59', () => {
+    const text = [
+      'Overnight Show 2026',
+      '2026-10-01',
+      '20:00 - 12:00 AM 4x Riggers',
+      '20:00 - 00:00 2x Ground Riggers',
+      '22:00 6x Hands',
+    ].join('\n')
+
+    const res = localParseCallSheetText(text, {
+      defaultEndTime: '23:59',
+    })
+
+    expect(res.calls).toHaveLength(3)
+    // Explicit 12:00 AM -> 00:00
+    expect(res.calls[0].end_time).toBe('00:00')
+    // Explicit 00:00 -> 00:00
+    expect(res.calls[1].end_time).toBe('00:00')
+    // Unstated end time -> 23:59
+    expect(res.calls[2].end_time).toBe('23:59')
+  })
 })

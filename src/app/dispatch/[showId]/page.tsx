@@ -262,6 +262,7 @@ function ShowDispatchInner() {
   const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>('DATE')
   const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>('INDIVIDUAL')
   const [jumpDay, setJumpDay] = useState('')
+  const [didAutoSelectDay, setDidAutoSelectDay] = useState(false)
   const [afSelectedKeys, setAfSelectedKeys] = useState<Set<string>>(new Set())
   const [afStatusMode, setAfStatusMode] = useState<'offered' | 'confirmed'>('offered')
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -274,7 +275,7 @@ function ShowDispatchInner() {
   const [msgSortBy, setMsgSortBy] = useState<'seniority' | 'lastName' | 'status'>('seniority')
   const [msgSearch, setMsgSearch] = useState('')
   const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(new Set())
-  const [actionShelfCollapsed, setActionShelfCollapsed] = useState(false)
+  const [actionShelfCollapsed, setActionShelfCollapsed] = useState(true)
 
   // Dispatch Call Timers & Top-Right Controls
   const [globalTimerSeconds, setGlobalTimerSeconds] = useState(0)
@@ -751,6 +752,14 @@ function ShowDispatchInner() {
     () => Array.from(new Set(calls.map((c) => toLocalDateKey(c.call_start)).filter(Boolean))).sort(),
     [calls]
   )
+
+  useEffect(() => {
+    const sum = calls.reduce((a, b) => a + (Number(b.headcount_needed) || 0), 0)
+    if (!didAutoSelectDay && showDays.length > 1 && sum > 120 && !jumpDay) {
+      setJumpDay(showDays[0])
+      setDidAutoSelectDay(true)
+    }
+  }, [didAutoSelectDay, showDays, calls, jumpDay])
 
   const displayRows: DisplayDispatchRow[] = useMemo(() => {
     if (fillMode === 'GROUPED') {
@@ -1919,7 +1928,7 @@ function ShowDispatchInner() {
         } else {
           pushActionLog(
             'Call Time Updated + Reconfirm Queued',
-            `${timeEditTarget.label} moved to ${next.date} ${next.startTime}–${effectiveEndHHMM}; flagged ${affectedAssignments.length} assigned crew for reconfirmation.`,
+            `${timeEditTarget.label} moved to ${next.date} ${next.startTime}-${effectiveEndHHMM}; flagged ${affectedAssignments.length} assigned crew for reconfirmation.`,
             'warning'
           )
           appToast(`Updated call time & queued ${affectedAssignments.length} crew for reconfirmation`)
@@ -1927,7 +1936,7 @@ function ShowDispatchInner() {
       } else {
         pushActionLog(
           'Call Time Updated',
-          `${timeEditTarget.label} moved to ${next.date} ${next.startTime}–${effectiveEndHHMM}`,
+          `${timeEditTarget.label} moved to ${next.date} ${next.startTime}-${effectiveEndHHMM}`,
           'success'
         )
         appToast('Call time updated')
@@ -1978,7 +1987,7 @@ function ShowDispatchInner() {
           channel: resolvedChannel,
           notification_type: 'time_change',
           recipient_address: recipient,
-          message_body: `Call time updated for ${show?.project_name || 'Show'} (${posLabel}): ${callDate} ${callStartDisp}–${callEndDisp}. Please reconfirm.`,
+          message_body: `Call time updated for ${show?.project_name || 'Show'} (${posLabel}): ${callDate} ${callStartDisp}-${callEndDisp}. Please reconfirm.`,
           delivery_status: 'sent',
         }
       })
@@ -2178,7 +2187,7 @@ function ShowDispatchInner() {
 
   const totalNeeded = calls.reduce((a, b) => a + (Number(b.headcount_needed) || 0), 0)
   const totalFilled = assignments.filter((a) => isActiveAssignmentStatus(a.status)).length
-  const daysToRender = showDays.length ? showDays : ['UNSCHEDULED']
+  const daysToRender = jumpDay ? [jumpDay] : (showDays.length ? showDays : ['UNSCHEDULED'])
   const selectedAfRows = displayRows.filter((r) => afSelectedKeys.has(r._rowKey))
 
   const handleUploadShowPdf = async (file: File) => {
@@ -2240,7 +2249,7 @@ function ShowDispatchInner() {
                   {/* Date Dropdown */}
                   <label className="flex items-center gap-1.5 text-xs text-slate-300">
                     <Calendar className="h-3.5 w-3.5 text-cyan-400" />
-                    <span className="font-semibold text-slate-400">Date:</span>
+                    <span className="font-semibold text-slate-400">Queue Day:</span>
                     <select
                       value={msgDateFilter}
                       onChange={(e) => setMsgDateFilter(e.target.value)}
@@ -2417,12 +2426,34 @@ function ShowDispatchInner() {
 
         {!actionShelfCollapsed && (
           <>
-            {/* Clean Confirmation Banner: 0 Pending */}
-            {activeQueueItems.length === 0 && (
+            {/* Empty State: No Crew Assigned Yet */}
+            {allMessageItems.length === 0 && (
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/50 p-4 text-center text-slate-300 shadow-md">
+                <div className="flex items-center justify-center gap-2 font-bold text-xs text-slate-200">
+                  <span>No crew assigned yet - assign crew to call slots below to queue notifications</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Once crew members are assigned or offered calls, pending notifications and confirmations will appear here.
+                </p>
+                <div className="mt-2.5 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openNotifyLogDrawer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    <span>View Dispatch Action &amp; Notify Log</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Clean Confirmation Banner: Crew Assigned & 0 Pending */}
+            {allMessageItems.length > 0 && activeQueueItems.length === 0 && (
               <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-center text-emerald-200 shadow-md">
                 <div className="flex items-center justify-center gap-2 font-bold text-xs">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                  <span>All crew confirmed or resolved — no pending notifications</span>
+                  <span>All crew confirmed or resolved - no pending notifications</span>
                 </div>
                 <p className="mt-1 text-[11px] text-emerald-300/80">
                   Every assignment for this show is locked, confirmed, or reconfirmed.
@@ -3167,10 +3198,10 @@ function ShowDispatchInner() {
               {/* Jump to Day */}
               {showDays.length > 0 && (
                 <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                  <span>Jump to Day:</span>
+                  <span>View Day:</span>
                   <select
                     value={jumpDay}
-                    onChange={(e) => handleJumpToDay(e.target.value)}
+                    onChange={(e) => { setDidAutoSelectDay(true); handleJumpToDay(e.target.value) }}
                     className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200"
                   >
                     <option value="">All ({showDays.length} days)</option>
@@ -3473,7 +3504,7 @@ function ShowDispatchInner() {
                                 <span className="font-semibold text-amber-300">
                                   {formatTimeDisplay(c.call_start, '08:00')}
                                 </span>
-                                <span className="mx-1 text-slate-500">–</span>
+                                <span className="mx-1 text-slate-500">-</span>
                                 <span className="text-slate-300">
                                   {formatTimeDisplay(c.call_end, defaultCallEndTime)}
                                 </span>
@@ -3681,7 +3712,7 @@ function ShowDispatchInner() {
                             <div className="flex items-center gap-1.5">
                               <select
                                 aria-label={`Override pay level for ${skName}`}
-                                title="Dispatcher Pay Level Override (1–30)"
+                                title="Dispatcher Pay Level Override (1-30)"
                                 value={lvl}
                                 onChange={async (e) => {
                                   const nextLvl = Number(e.target.value)

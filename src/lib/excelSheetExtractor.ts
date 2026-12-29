@@ -1,4 +1,97 @@
 import * as XLSX from 'xlsx'
+import { normalizeCompactTimeInput } from '@/lib/stewardTime'
+
+const MONTHS_MAP: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+}
+
+function parseBannerDate(cell: string, anchorDate: string): string {
+  const s = String(cell || '').replace(/\s+/g, ' ').trim()
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (iso) return s
+  const slash = s.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/)
+  const anchorYear = parseInt(anchorDate.slice(0, 4), 10) || new Date().getFullYear()
+  if (slash) {
+    const m = parseInt(slash[1], 10), d = parseInt(slash[2], 10)
+    const y = slash[3] ? (slash[3].length === 2 ? 2000 + parseInt(slash[3], 10) : parseInt(slash[3], 10)) : anchorYear
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  }
+  const mon = s.match(/^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?$/i)
+  if (mon) {
+    const m = MONTHS_MAP[mon[1].toLowerCase()], d = parseInt(mon[2], 10)
+    const y = mon[3] ? parseInt(mon[3], 10) : anchorYear
+    if (m && d >= 1 && d <= 31) return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  }
+  return ''
+}
+
+function inferPhaseFromBanner(banner: string): 'LOAD_IN' | 'SHOW' | 'STRIKE' {
+  const b = banner.toLowerCase()
+  if (/(strike|load\s*out|steel\s*out|tear\s*down|rollover)/i.test(b)) return 'STRIKE'
+  if (/(show\s*day|\bshow\b|performance|event\s*day)/i.test(b)) return 'SHOW'
+  return 'LOAD_IN'
+}
+
+function extractStackedDailyRows(raw: string[][], sheetName: string, opts: { anchorDate: string; defaultEndTime: string }): MatrixCallRow[] {
+  const rowsOut: MatrixCallRow[] = []
+  let curDate = '', curBanner = ''
+  let colMap: { start: number; end: number; qty: number; role: number; notes: number } | null = null
+
+  for (let r = 0; r < raw.length; r++) {
+    const cells = raw[r].map((c) => String(c ?? '').replace(/\s+/g, ' ').trim())
+    const nonEmpty = cells.filter(Boolean)
+    if (nonEmpty.length === 0) continue
+
+    if (nonEmpty.length <= 2) {
+      const maybeDate = parseBannerDate(nonEmpty[0], opts.anchorDate)
+      if (maybeDate) { curDate = maybeDate; curBanner = ''; continue }
+      if (curDate && !/^(mon|tue|wed|thu|fri|sat|sun)/i.test(nonEmpty[0]) && !/^\d+$/.test(nonEmpty[0])) {
+        curBanner = nonEmpty[0]
+      }
+      continue
+    }
+
+    const lowerCells = cells.map((c) => c.toLowerCase())
+    const qtyCol = lowerCells.findIndex((c) => /^(qty|quantity|headcount|count|#)$/.test(c))
+    const roleCol = lowerCells.findIndex((c) => /^(position|role|skill|classification|title)$/.test(c))
+    const startCol = lowerCells.findIndex((c) => /^(time|in|start|call|call\s*time|start\s*time)$/.test(c))
+    if (qtyCol >= 0 && roleCol >= 0 && startCol >= 0) {
+      const endCol = lowerCells.findIndex((c, idx) => idx !== startCol && /^(out|end|end\s*time|off)$/.test(c))
+      const notesCol = lowerCells.findIndex((c) => /^(notes?|lead|steward|dept|department|remarks)$/.test(c))
+      colMap = { start: startCol, end: endCol, qty: qtyCol, role: roleCol, notes: notesCol }
+      continue
+    }
+
+    if (!curDate || !colMap) continue
+    const rawQty = cells[colMap.qty] || ''
+    if (!/^\d+$/.test(rawQty)) continue
+    const qty = parseInt(rawQty, 10)
+    const role = (cells[colMap.role] || '').trim()
+    if (qty <= 0 || !role) continue
+
+    const stRes = normalizeCompactTimeInput(cells[colMap.start] || '')
+    if (!stRes.valid || !stRes.normalized) continue
+    const endRaw = colMap.end >= 0 ? (cells[colMap.end] || '') : ''
+    const isZeroOnly = /^0+$/.test(endRaw.trim())
+    const enRes = endRaw && !isZeroOnly ? normalizeCompactTimeInput(endRaw) : { valid: false, normalized: null }
+    const noteText = colMap.notes >= 0 ? (cells[colMap.notes] || '') : ''
+    const phase = inferPhaseFromBanner(`${curBanner} ${noteText}`)
+
+    rowsOut.push({
+      date: curDate,
+      start_time: stRes.normalized,
+      end_time: enRes.valid && enRes.normalized ? enRes.normalized : opts.defaultEndTime,
+      phase,
+      role_name: role,
+      qty,
+      silo: sheetName,
+      notes: [curBanner, noteText].filter(Boolean).join(' - '),
+    })
+  }
+  return rowsOut
+}
 
 export interface ExtractedSheetBlock {
   sheetName: string
@@ -100,7 +193,7 @@ export function extractMatrixCalls(
     const actIdx = find(/^activity/i)
     const callIdx = find(/^call\s*time/i)
     const headerEnd = Math.max(callIdx, actIdx, daysIdx)
-    if (daysIdx < 0) continue
+    if (daysIdx < 0) { out.push(...extractStackedDailyRows(raw, sheetName, opts)); continue }
     const width = Math.max(...raw.map((r) => r.length))
 
     const cols: { c: number; daysOut: number; start: string; activity: string }[] = []
@@ -137,6 +230,48 @@ export function extractMatrixCalls(
         })
       }
     }
+  }
+  return out
+}
+
+export function extractStackedDailyFromText(
+  text: string,
+  opts: { anchorDate: string; defaultEndTime: string }
+): MatrixCallRow[] {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  const out: MatrixCallRow[] = []
+  let curDate = '', curBanner = ''
+  const rowRe = /^(\d{1,2}(?::\d{2})?\s*[ap]m?|\d{1,2}:\d{2})\s+(?:(\d{1,2}(?::\d{2})?\s*[ap]m?|\d{1,2}:\d{2})\s+)?(\d+)\s+(.+)$/i
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\s*\|\s*/g, ' ').trim()
+    const maybeDate = parseBannerDate(line, opts.anchorDate)
+    if (maybeDate) { curDate = maybeDate; curBanner = ''; continue }
+    if (/^(day\s*\d+|show\s*day|steel\s*out|load\s*out|prep)/i.test(line)) { curBanner = line; continue }
+    if (!curDate) continue
+
+    const m = line.match(rowRe)
+    if (!m) continue
+    const qty = parseInt(m[3], 10)
+    if (qty <= 0) continue
+    const stRes = normalizeCompactTimeInput(m[1])
+    if (!stRes.valid || !stRes.normalized) continue
+    const endRaw = m[2] ? m[2].trim() : ''
+    const isZeroOnly = /^0+$/.test(endRaw)
+    const enRes = endRaw && !isZeroOnly ? normalizeCompactTimeInput(endRaw) : { valid: false, normalized: null }
+    const rest = m[4].trim()
+    if (!rest || /^(quantity|position|notes|time|out)\b/i.test(rest)) continue
+
+    out.push({
+      date: curDate,
+      start_time: stRes.normalized,
+      end_time: enRes.valid && enRes.normalized ? enRes.normalized : opts.defaultEndTime,
+      phase: inferPhaseFromBanner(`${curBanner} ${rest}`),
+      role_name: rest,
+      qty,
+      silo: 'Main Call',
+      notes: curBanner,
+    })
   }
   return out
 }

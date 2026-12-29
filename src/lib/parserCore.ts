@@ -361,7 +361,9 @@ export function localParseCallSheetText(
 
     if (startRaw && qtyMatch) {
       const startTime = normalizeHHMM(startRaw, '08:00')
-      const endTime = enforceDefaultEndTime(startTime, endRaw, defaultEnd)
+      const isZeroOnly = /^0+$/.test(endRaw.trim())
+      const resolvedEnd = isZeroOnly ? defaultEnd : endRaw
+      const endTime = enforceDefaultEndTime(startTime, resolvedEnd, defaultEnd)
       const cleanedRoleRaw = ln
         .replace(rangeMatch?.[0] || singleTimeMatch?.[0] || '', '')
         .replace(qtyMatch[0], qtyMatch[0].replace(/^\d+\s*x?\s*/i, ''))

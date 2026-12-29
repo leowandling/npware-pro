@@ -409,7 +409,7 @@ function StewardReconciliationInner() {
       getCached<{ hdr_multiplier?: number | null } | null>('np_steward_org_v1', async () => ((await supabase.from('org_settings').select('hdr_multiplier').limit(1).maybeSingle()).data as { hdr_multiplier?: number | null } | null) || null),
       supabase
         .from('steward_shift_splits')
-        .select('*')
+        .select('id, row_key, show_id, employee_id, date_worked, entry_id, position_id, split_index, start_time, end_time, meals, st_hours, ot_hours, dt_hours, hdr_hours, mp_hours, num_show_calls, show_call_rate, num_ext_shows, base_rate')
         .eq('show_id', showId)
         .order('split_index', { ascending: true }),
     ]);
@@ -783,7 +783,7 @@ function StewardReconciliationInner() {
     if (Object.keys(normalizedPatch).length === 0) return false
     let savedRecord: StewardTimeEntryRecord | null = null
     if (row.entryId) {
-      const { data: updData, error: updErr } = await supabase.from('steward_time_entries').update(normalizedPatch).eq('id', row.entryId).select('*').maybeSingle()
+      const { data: updData, error: updErr } = await supabase.from('steward_time_entries').update(normalizedPatch).eq('id', row.entryId).select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec').maybeSingle()
       if (updErr) { await appAlert('Update error: ' + updErr.message, { title: 'Save Error' }); return false }
       savedRecord = (updData as StewardTimeEntryRecord | null) || null
     } else {
@@ -793,8 +793,8 @@ function StewardReconciliationInner() {
         level_number: row.level_number, base_rate: row.base_rate, show_call_rate: row.show_call_rate,
         st_hours: row.st_hours, ot_hours: row.ot_hours, dt_hours: row.dt_hours, meals: row.meals ?? null, hdr_hours: row.hdr_hours ?? 0, mp_hours: row.mp_hours, num_show_calls: row.num_show_calls,
         num_ext_shows: row.num_ext_shows ?? 0, special_rate: row.special_rate ?? 0, special_rate_hours: row.special_rate_hours ?? 0,
-        ta_rate1: row.ta_rate1 ?? 0, ta_rate1_hours: row.ta_rate1_hours ?? 0, ta_rate_spec: row.ta_rate_spec ?? 0, sp_sho1_hours: row.sp_sho1_hours ?? 0, sp_sho1_rate: row.sp_sho1_rate ?? 0, sp_sho2_hours: row.sp_sho2_hours ?? 0, sp_sho2_rate: row.sp_sho2_rate ?? 0, special_rate2: row.special_rate2 ?? 0, special_rate2_hours: row.special_rate2_hours ?? 0, ...normalizedPatch,
-      }).select('*').single()
+        ta_rate1: row.ta_rate1 ?? 0, ta_rate1_hours: row.ta_rate1_hours ?? 0, ta_rate_spec: row.ta_rate_spec ?? 0, sp_sho1_hours: row.sp_sho1_hours ?? 0, sp_sho1_rate: row.sp_sho1_rate ?? 0, sp_sho2_hours: row.sp_sho2_hours ?? 0, special_rate2: row.special_rate2 ?? 0, special_rate2_hours: row.special_rate2_hours ?? 0, ...normalizedPatch,
+      }).select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec').single()
       if (insErr) { await appAlert('Save error: ' + insErr.message, { title: 'Save Error' }); return false }
       savedRecord = (insData as StewardTimeEntryRecord | null) || null
     }
@@ -848,7 +848,7 @@ function StewardReconciliationInner() {
         call_start: new Date(startIso).toISOString(), call_end: new Date(endIso).toISOString(),
         headcount_needed: 1, base_pay_rate: base || 0, call_instructions: 'Added by Steward (Walk-In)',
         dispatch_status: 'published', current_wave_number: 1,
-      }).select().single();
+      }).select('id, show_id, position_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate').single();
       if (callErr) { alert('Dispatch call error: ' + callErr.message); return; }
       targetCall = newCall;
     }
@@ -945,7 +945,7 @@ function StewardReconciliationInner() {
           dt_hours: 0,
           base_rate: resolved.base,
         })
-        .select()
+        .select('id, row_key, show_id, employee_id, date_worked, entry_id, position_id, split_index, start_time, end_time, meals, st_hours, ot_hours, dt_hours, hdr_hours, mp_hours, num_show_calls, show_call_rate, num_ext_shows, base_rate')
         .single()
 
       if (error) {

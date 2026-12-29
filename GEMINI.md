@@ -213,3 +213,7 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 - **Zero-Hardcoding & Plain-English Errors:** No hardcoded local names, skills, or rates; map raw DB/SQL errors to plain-English dialogs (AppDialogHost / ppAlert).
 - **Saved for Google Antigravity Quota Reset:** Full page-loading speed audit across all routes and end-to-end visual walkthrough (/jobs/new -> /dispatch/[showId] -> /steward/[showId] -> Reports).
 - **Prime Roadmap Additions:** Treasurer Report & Health/Welfare Remittance Report, Admin Dispatch Rules & Rotation Modes console, Mobile PWA Web App, and Super-Admin Tenant Control Panel.
+
+## Dual-Parser Parity Rule (AI + Local/Offline)
+- Every parser enhancement, role/note-to-skill mapping, and rate-sheet resolution update in NPware Pro MUST be applied to and verified across **both** the Cloud AI Parser and the Local / Offline Parser.
+- Shared post-parse resolution (reading notes + role text, matching default_level from skills, and auto-syncing missing positions) must run in the unified handleParse pipeline so both modes produce consistent results.

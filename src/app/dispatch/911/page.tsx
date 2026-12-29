@@ -82,7 +82,7 @@ export default function Availability911Page() {
   const load = useCallback(async () => {
     const [cr, sk, es, un, bo, sh, lc, ca] = await Promise.all([
       fetchAllCrew<Crew911Row>(supabase).then((data) => ({ data })),
-      supabase.from('skills').select('*').order('skill_name'),
+      supabase.from('skills').select('id, skill_name, skill_code').order('skill_name'),
       supabase.from('employee_skills').select('employee_id, skill_id, priority_tier'),
       supabase.from('employee_unavailability').select('employee_id, unavailable_date, reason'),
       supabase.from('employee_blackouts').select('employee_id, start_at, end_at, reason'),

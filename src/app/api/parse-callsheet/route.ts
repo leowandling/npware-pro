@@ -1,4 +1,4 @@
-import { extractWorkbookBlocks, extractMatrixCalls, type MatrixCallRow } from '@/lib/excelSheetExtractor'
+import { extractWorkbookBlocks, extractMatrixCalls, extractStackedDailyFromText, type MatrixCallRow } from '@/lib/excelSheetExtractor'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { loadGlobalParserContext } from '@/lib/globalParserContext'
@@ -264,10 +264,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: rateCtx.error }, { status: rateCtx.status || 400 })
   }
   const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(String(fd.get('anchorDate') || '')) ? String(fd.get('anchorDate')) : new Date().toISOString().slice(0, 10)
-  const defaultEndTime = normalizeHHMM(
-    String(fd.get('defaultEndTime') || ctx.globalSettings.default_call_end_time || '23:59'),
-    '23:59'
-  )
+  const rawDefaultEndTime = String(fd.get('defaultEndTime') || ctx.globalSettings.default_call_end_time || '23:59').trim()
+  const defaultEndTime = !rawDefaultEndTime || rawDefaultEndTime === '00:00' ? '23:59' : (normalizeHHMM(rawDefaultEndTime, '23:59') || '23:59')
   const stripPrefixes = ctx.globalSettings.strip_venue_prefixes !== false
   let excelSheetNames: string[] = []
   let matrixCalls: MatrixCallRow[] = []
@@ -352,7 +350,9 @@ export async function POST(req: NextRequest) {
       knownPrefixes: ctx.knownPrefixes,
       stripPrefixes,
     })
-    const localResult = textResult.calls.length === 0 && matrixCalls.length > 0 ? { ...textResult, calls: matrixCalls } : textResult
+    const stackedCalls = textResult.calls.length === 0 && matrixCalls.length === 0 ? extractStackedDailyFromText(combinedText, { anchorDate, defaultEndTime }) : []
+    const fallbackCalls = matrixCalls.length > 0 ? matrixCalls : stackedCalls
+    const localResult = textResult.calls.length === 0 && fallbackCalls.length > 0 ? { ...textResult, start_date: fallbackCalls[0].date, end_date: fallbackCalls[fallbackCalls.length - 1].date, calls: fallbackCalls } : textResult
     const localCallsWithRates = attachResolvedCallRates(localResult.calls, {
       rateSheetId,
       positions: rateCtx.positions,
@@ -400,7 +400,7 @@ ${totalBatches && totalBatches > 1 ? `NOTE: This is batch ${batchIdx! + 1} of ${
 - Footer / Bottom-of-Page Date Lists: Match dates in chronological order to each non-empty day section that has labor rows. Ignore empty day headers with 0 labor rows.
 - Arena/concert grids: expand every non-zero cell in a Department x Call-Time matrix into its own call object, inheriting the show/call date from the header or column.
 ${expandShorthand ? '- Expand standard stagehand abbreviations into full canonical role titles using the Skill Alias Dictionary below.' : '- Keep role titles verbatim as written on the call sheet (still strip venue/employer prefixes).'}
-- END-TIME LOCK (CRITICAL): If no explicit end_time is specified on a call, ALWAYS set end_time to "${defaultEndTime}".
+- END-TIME LOCK (CRITICAL): If no explicit end_time is specified on a call, ALWAYS set end_time to "${defaultEndTime}". NEVER default unstated or missing end times to "00:00" or midnight; use "${defaultEndTime}" (11:59 PM). ONLY set end_time to "00:00" if the source document explicitly specifies midnight, 12:00 AM, 12 AM, or 00:00.
 - Never confuse hours (ST/OT/Hrs/Total/In/Out shift end) with headcount Qty. When identical single-head rows appear under the same date, start_time, phase, silo, and role_name, sum their Qty.
 - MATRIX / HORIZONTAL SPREADSHEET CALL SHEETS (e.g. "DAYS OUT FROM SHOW", "CALL TIME" across columns, and positions down Column A): Transpose every non-empty numeric cell into its own labor call using the column's DAY/ACTIVITY as phase (LOAD_IN, SHOW, or STRIKE), the column's CALL TIME as start_time, Column A as role_name, and the cell number as qty. If only "DAYS OUT FROM SHOW" offsets exist (e.g. 5, 4, 3, 2, 1, 0, -1, -2) without calendar dates, compute sequential YYYY-MM-DD dates starting from today (offset 5 = today, 4 = +1 day, ..., 0 = +5 days, -1 = +6 days, -2 = +7 days).
 - PLANT / EQUIPMENT TABS: Also extract rows from plant/equipment tabs (forklifts, cherry pickers, scissorlifts, telehandlers, cranes, pallet trucks, gators, buggies) as calls with role_name = the equipment name, qty = the cell number, and silo = that sheet's name. Ignore only the footer spec notes.
@@ -484,10 +484,18 @@ ${customRules ? `\nContract / Rate Sheet Parsing Rules:\n${customRules}\n` : ''}
   ]
 
   const rawCalls: RawParsedCallRow[] = Array.isArray(mergedResult?.calls) ? mergedResult.calls : []
+  const hasDocMidnight = /(?:12(?::00)?\s*(?:a\.?m\.?|am)|midnight|00:00|24:00)/i.test(combinedText)
   const normalizedCalls = rawCalls
     .map((c: RawParsedCallRow) => {
       const startTime = normalizeHHMM(c?.start_time, '08:00') || '08:00'
-      const endTime = enforceDefaultEndTime(startTime, c?.end_time, defaultEndTime)
+      const rawEnd = String(c?.end_time || '').trim()
+      const isZeroEnd = rawEnd === '00:00' || rawEnd === '0:00' || rawEnd === '24:00' || rawEnd === '0'
+      const hasRowExplicitMidnight =
+        hasDocMidnight ||
+        /(?:12(?::00)?\s*(?:a\.?m\.?|am)|midnight|00:00|24:00)/i.test(String(c?.notes || '')) ||
+        /(?:12(?::00)?\s*(?:a\.?m\.?|am)|midnight|00:00|24:00)/i.test(String(c?.role_name || ''))
+      const resolvedEnd = isZeroEnd && !hasRowExplicitMidnight ? defaultEndTime : (rawEnd || defaultEndTime)
+      const endTime = enforceDefaultEndTime(startTime, resolvedEnd, defaultEndTime)
       const rawRole = String(c?.role_name || '').trim()
       const resolved = resolveCanonicalSkillName({
         rawRole: rawRole || 'Stagehand',

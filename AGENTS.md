@@ -15,3 +15,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Dual-Parser Parity Rule (AI + Local/Offline)
+- Every parser enhancement, role/note-to-skill mapping, and rate-sheet resolution update in NPware Pro MUST be applied to and verified across **both** the Cloud AI Parser and the Local / Offline Parser.
+- Shared post-parse resolution (reading notes + role text, matching default_level from skills, and auto-syncing missing positions) must run in the unified handleParse pipeline so both modes produce consistent results.

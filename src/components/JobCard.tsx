@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { ExternalLink, FileText, MapPin, Pencil } from 'lucide-react'
 import { getShowPdfHref } from '@/lib/contractPdfStorage'
+import { appAlert } from '@/components/AppDialogHost'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 
@@ -82,6 +83,8 @@ export interface JobCardProps {
 
 export function JobCard({ show, venue, employer, contact, stewardName, hc, employees, isTestJob = false, onRefresh, onPreview, onEditVenue }: JobCardProps) {
   const router = useRouter()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const prefetchedRef = useRef(false)
   const prefetchRoutes = () => {
     if (prefetchedRef.current || !show?.id) return
@@ -198,7 +201,7 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/timecards?show=${show.id}`} prefetch={true} className="text-[11px] text-slate-300 hover:underline">Report: <span className="text-emerald-400">HW</span> • <span className="text-slate-400">Other</span> • <span className="text-slate-400">HTS</span></Link>
+            <Link href={`/timecards?show=${show.id}`} prefetch={true} className="text-[11px] text-slate-300 hover:underline">Report: <span className="text-emerald-400">HW</span> Ã¢â‚¬Â¢ <span className="text-slate-400">Other</span> Ã¢â‚¬Â¢ <span className="text-slate-400">HTS</span></Link>
             <span className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-bold text-white ${pillColor}`}>{hc.conf}/{hc.off}/{hc.need}</span>
           </div>
         </div>
@@ -229,7 +232,7 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
           )}
           <button type="button" onClick={() => setEditing(!editing)} title="Quick-edit dates/steward or open the full job editor" className="rounded bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700">Edit</button>
           <button type="button" onClick={cloneJob} disabled={busy} title="Duplicate this show's structure, venue, and call lines onto new dates" className="rounded bg-slate-800 px-2 py-1 text-cyan-300 hover:bg-slate-700">{busy ? '...' : 'Clone'}</button>
-          <button type="button" onClick={async () => { const { error } = await supabase.from('shows').update({ status: 'deleted' }).eq('id', show.id); if (error) { alert('Delete error: ' + error.message); return } onRefresh() }} title="Archive/soft-delete this show (can be restored via Show Deleted Jobs)" className="rounded bg-slate-800 px-2 py-1 text-rose-300 hover:bg-slate-700">Del</button>
+          <button type="button" onClick={() => setConfirmDelete(true)} title="Archive/soft-delete this show (can be restored via Show Deleted Jobs)" className="rounded bg-slate-800 px-2 py-1 text-rose-300 hover:bg-slate-700">Del</button>
           <Link href={`/steward/${show.id}`} prefetch={true} title="Open the live Steward & Timesheet reconciliation view for clock-ins and payroll hours" className="rounded bg-teal-900/70 px-2 py-1 font-semibold text-teal-200 hover:bg-teal-800">T/S</Link>
         </div>
       </div>
@@ -249,6 +252,46 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
             </Link>
           </div>
         </form>
+      )}
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border-2 border-red-500 bg-slate-950 p-5 shadow-[0_0_40px_rgba(239,68,68,0.55)]">
+            <div className="mb-3 flex items-center gap-2.5 rounded-lg border border-red-500/70 bg-red-950/80 px-3 py-2 text-red-200 animate-pulse">
+              <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-black text-white">!</span>
+              <span className="text-xs font-black uppercase tracking-wider">Show Deletion Warning</span>
+            </div>
+            <p className="text-xs text-slate-200 leading-relaxed">
+              Are you sure you want to remove <strong className="text-white">{show.project_name || 'this show'}</strong>
+              {show.job_number ? ` (Job #${show.job_number})` : ''}?
+            </p>
+            <div className="mt-2.5 rounded border border-red-900/80 bg-red-950/30 p-2.5 text-[11px] text-red-200">
+              This show will be moved to deleted jobs and hidden from active dispatch boards (you can restore it later using <strong>Show Deleted Jobs</strong>).
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setConfirmDelete(false)} className="rounded border border-slate-600 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700">
+                Cancel (Keep Show)
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true)
+                  const { error } = await supabase.from('shows').update({ status: 'deleted' }).eq('id', show.id)
+                  setDeleting(false)
+                  if (error) {
+                    await appAlert('Could not remove this show right now. Please try again or check your permissions.')
+                    return
+                  }
+                  setConfirmDelete(false)
+                  onRefresh()
+                }}
+                className="rounded bg-red-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-lg shadow-red-600/30 hover:bg-red-500 disabled:opacity-50"
+              >
+                {deleting ? 'Removing...' : 'YES, REMOVE SHOW'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

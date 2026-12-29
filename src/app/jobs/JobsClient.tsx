@@ -76,6 +76,7 @@ export function JobsClient({
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [pendingDeleteShow, setPendingDeleteShow] = useState<JobDirectoryRow | null>(null)
   const [detailsShow, setDetailsShow] = useState<QuickPreviewShow | null>(null)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState(initialError)
@@ -145,6 +146,8 @@ export function JobsClient({
       callIds.length
         ? supabase.from('call_assignments').delete().in('call_id', callIds)
         : Promise.resolve(),
+      supabase.from('steward_split_shifts').delete().eq('show_id', sh.id),
+      supabase.from('steward_time_entries').delete().eq('show_id', sh.id),
       supabase.from('stewards_reports').delete().eq('show_id', sh.id),
       supabase.from('project_expenses').delete().eq('show_id', sh.id),
     ])
@@ -160,6 +163,8 @@ export function JobsClient({
     setShows((prev) => prev.filter((x) => String(x.id) !== String(sh.id)))
     setTotal((t) => Math.max(0, t - 1))
     setMsg(`Deleted "${sh.project_name}" and all child records.`)
+    void fetchPage(page, search)
+    router.refresh()
     return true
   }
 
@@ -416,7 +421,7 @@ export function JobsClient({
                       <button
                         type="button"
                         disabled={busyId === String(s.id)}
-                        onClick={() => cascadeDeleteShow(s)}
+                        onClick={() => setPendingDeleteShow(s)}
                         title="Archive/delete this show"
                         className="rounded bg-red-950/80 px-2.5 py-1 font-semibold text-red-300 hover:bg-red-900 disabled:opacity-40"
                       >
@@ -428,6 +433,46 @@ export function JobsClient({
           </tbody>
         </table>
       </div>
+
+      {pendingDeleteShow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border-2 border-red-500 bg-slate-950 p-5 shadow-[0_0_40px_rgba(239,68,68,0.55)]">
+            <div className="mb-3 flex items-center gap-2.5 rounded-lg border border-red-500/70 bg-red-950/80 px-3 py-2 text-red-200 animate-pulse">
+              <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-black text-white">!</span>
+              <span className="text-xs font-black uppercase tracking-wider">Permanent Show Deletion Warning</span>
+            </div>
+            <p className="text-xs text-slate-200 leading-relaxed">
+              You are about to permanently erase <strong className="text-white">{pendingDeleteShow.project_name}</strong>
+              {pendingDeleteShow.job_number ? ` (Job #${pendingDeleteShow.job_number})` : ''}.
+            </p>
+            <div className="mt-2.5 rounded border border-red-900/80 bg-red-950/30 p-2.5 text-[11px] text-red-200">
+              All <strong>{pendingDeleteShow.call_rows} call lines</strong> ({pendingDeleteShow.crew_total} crew slots), dispatch assignments, and steward entries for this show will be permanently deleted. This cannot be undone.
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setPendingDeleteShow(null)}
+                className="rounded border border-slate-600 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700"
+              >
+                Cancel (Keep Show)
+              </button>
+              <button
+                type="button"
+                disabled={busyId === String(pendingDeleteShow.id)}
+                onClick={async () => {
+                  const target = pendingDeleteShow
+                  setPendingDeleteShow(null)
+                  await cascadeDeleteShow(target, true)
+                }}
+                className="rounded bg-red-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-lg shadow-red-600/30 hover:bg-red-500 disabled:opacity-50"
+              >
+                {busyId === String(pendingDeleteShow.id) ? 'Deleting...' : 'YES, PERMANENTLY DELETE'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <JobQuickPreviewModal
         show={detailsShow}
