@@ -1,7 +1,6 @@
 'use client'
 
-import React, { memo, useRef } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import React, { memo } from 'react'
 import { CheckCircle2, Clock, MessageSquare, Pencil } from 'lucide-react'
 import {
   type CallAssignmentRecord,
@@ -240,8 +239,6 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
 })
 export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDayTableProps) {
   const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
-  const scrollParentRef = useRef<HTMLDivElement | null>(null)
-  const shouldVirtualize = dayRows.length > 40
 
   const dayOpenRows = dayRows.filter((r) => {
     const active = isConsolidatedDispatchRow(r) ? r._activeAssignments.length : r._slotAsg.length
@@ -249,19 +246,6 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
   })
   const allDayOpenChecked = dayRows.length > 0 && dayRows.every((r) => afSelectedKeys.has(r._rowKey))
 
-  const rowVirtualizer = useVirtualizer({
-    count: shouldVirtualize ? dayRows.length : 0,
-    getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 44,
-    overscan: 12,
-  })
-
-  const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : []
-  const paddingTop = shouldVirtualize && virtualItems.length > 0 ? virtualItems[0].start : 0
-  const paddingBottom =
-    shouldVirtualize && virtualItems.length > 0
-      ? Math.max(0, rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end)
-      : 0
 
   return (
     <section id={`dispatch-day-${dayStr}`} className="scroll-mt-4 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
@@ -309,7 +293,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
           )}
         </div>
       </div>
-      <div ref={scrollParentRef} className={shouldVirtualize ? 'max-h-[72vh] overflow-auto' : 'overflow-x-auto'}>
+      <div className="overflow-x-auto">
         <table className="w-full text-left">
           <thead className="sticky top-0 z-10 bg-slate-900 text-slate-400">
             <tr>
@@ -329,23 +313,13 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
-            {shouldVirtualize ? (
-              <>
-                {paddingTop > 0 && <tr><td colSpan={8} style={{ height: `${paddingTop}px` }} /></tr>}
-                {virtualItems.map((vi) => {
-                  const c = dayRows[vi.index]
-                  return <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} measureRef={rowVirtualizer.measureElement} dataIndex={vi.index} />
-                })}
-                {paddingBottom > 0 && <tr><td colSpan={8} style={{ height: `${paddingBottom}px` }} /></tr>}
-              </>
-            ) : (
-              dayRows.map((c) => (
-                <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
-              ))
-            )}
+            {dayRows.map((c) => (
+              <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+            ))}
           </tbody>
         </table>
       </div>
     </section>
   )
 })
+

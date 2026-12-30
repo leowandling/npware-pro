@@ -3488,64 +3488,74 @@ function ShowDispatchInner() {
 
       {/* Day Sections */}
       <div className="space-y-4">
-        {daysToRender.map((dayStr, dayIdx) => {
-          const dayRows =
-            dayStr === 'UNSCHEDULED'
-              ? displayRows
-              : displayRows.filter((r) => r._dayKey === dayStr)
-          const dayLabel =
-            dayStr === 'UNSCHEDULED'
-              ? 'Unscheduled'
-              : new Date(`${dayStr}T12:00:00`).toLocaleDateString('en-US', {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric',
-                  year: 'numeric',
-                })
-
+        {(() => {
+          const rowsByDay = new Map<string, DispatchDisplayRow[]>()
+          for (let i = 0; i < displayRows.length; i++) {
+            const r = displayRows[i]
+            const k = r._dayKey || 'UNSCHEDULED'
+            const bucket = rowsByDay.get(k)
+            if (bucket) bucket.push(r); else rowsByDay.set(k, [r])
+          }
+          const fmt = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+          const visibleDays = !jumpDay && daysToRender.length > 3 ? daysToRender.slice(0, 3) : daysToRender
+          const hiddenCount = daysToRender.length - visibleDays.length
           return (
-            <DispatchDayTable
-              key={dayStr}
-              dayStr={dayStr}
-              dayIdx={dayIdx}
-              dayLabel={dayLabel}
-              dayRows={dayRows}
-              fillMode={fillMode}
-              groupMode={groupMode}
-              showDays={showDays}
-              jumpDay={jumpDay}
-              onChangeFillMode={(m) => { setFillMode(m); setAfSelectedKeys(new Set()) }}
-              onChangeGroupMode={setGroupMode}
-              onJumpDay={(d) => { setDidAutoSelectDay(true); handleJumpToDay(d) }}
-              checkedEmpIds={selectedCheckedEmpIds}
-              onNotifyChecked={() => selectedCheckedEmpIds.length > 0 ? openBatchNotify(null, selectedCheckedEmpIds) : openBatchNotify(null)}
-              busyAction={busyAction}
-              changingPosRowKey={changingPosRowKey}
-              defaultCallEndTime={defaultCallEndTime}
-              afSelectedKeys={afSelectedKeys}
-              posMap={posMap}
-              activePositions={activePositions}
-              crewMap={crewMap}
-              resolvePositionLabel={resolvePositionLabel}
-              onToggleAllDayAf={(rows, chk) => setAfSelectedKeys((prev) => { const n = new Set(prev); rows.forEach((r) => chk ? n.add(r._rowKey) : n.delete(r._rowKey)); return n })}
-              onToggleAfRow={toggleAfRow}
-              onCloneDayQuick={cloneDayQuick}
-              onOpenAdvClone={(d) => { setAdvCloneDefaultDay(d); setAdvCloneOpen(true) }}
-              onOpenTimeEdit={setTimeEditTarget}
-              onChangeCallPosition={handleCallPositionChange}
-              onSelectEmployee={setSelectedEmpId}
-              onSetAsgStatus={setAsgStatus}
-              onMarkReconfirmed={markReconfirmed}
-              onOpenBatchNotify={openBatchNotify}
-              onRemoveAssignment={removeAssignmentCompletely}
-              onOpenAssignDrawer={openAssignDrawerForRow}
-              onAutofillSingleRow={(r) => void runAutofillRows([r])}
-              onConfirmRow={handleConfirmRow}
-              onCloneRow={cloneSingleOrGroup}
-              onDeleteRow={deleteCallRow}
-            />
+            <>
+              {visibleDays.map((dayStr, dayIdx) => {
+                const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDay.get(dayStr) ?? [])
+                const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : fmt.format(new Date(dayStr + 'T12:00:00'))
+                return (
+                  <DispatchDayTable
+                    key={dayStr}
+                    dayStr={dayStr}
+                    dayIdx={dayIdx}
+                    dayLabel={dayLabel}
+                    dayRows={dayRows}
+                    fillMode={fillMode}
+                    groupMode={groupMode}
+                    showDays={showDays}
+                    jumpDay={jumpDay}
+                    onChangeFillMode={(m) => { setFillMode(m); setAfSelectedKeys(new Set()) }}
+                    onChangeGroupMode={setGroupMode}
+                    onJumpDay={(d) => { setDidAutoSelectDay(true); handleJumpToDay(d) }}
+                    checkedEmpIds={selectedCheckedEmpIds}
+                    onNotifyChecked={() => selectedCheckedEmpIds.length > 0 ? openBatchNotify(null, selectedCheckedEmpIds) : openBatchNotify(null)}
+                    busyAction={busyAction}
+                    changingPosRowKey={changingPosRowKey}
+                    defaultCallEndTime={defaultCallEndTime}
+                    afSelectedKeys={afSelectedKeys}
+                    posMap={posMap}
+                    activePositions={activePositions}
+                    crewMap={crewMap}
+                    resolvePositionLabel={resolvePositionLabel}
+                    onToggleAllDayAf={(rows, chk) => setAfSelectedKeys((prev) => { const n = new Set(prev); rows.forEach((r) => chk ? n.add(r._rowKey) : n.delete(r._rowKey)); return n })}
+                    onToggleAfRow={toggleAfRow}
+                    onCloneDayQuick={cloneDayQuick}
+                    onOpenAdvClone={(d) => { setAdvCloneDefaultDay(d); setAdvCloneOpen(true) }}
+                    onOpenTimeEdit={setTimeEditTarget}
+                    onChangeCallPosition={handleCallPositionChange}
+                    onSelectEmployee={setSelectedEmpId}
+                    onSetAsgStatus={setAsgStatus}
+                    onMarkReconfirmed={markReconfirmed}
+                    onOpenBatchNotify={openBatchNotify}
+                    onRemoveAssignment={removeAssignmentCompletely}
+                    onOpenAssignDrawer={openAssignDrawerForRow}
+                    onAutofillSingleRow={(r) => void runAutofillRows([r])}
+                    onConfirmRow={handleConfirmRow}
+                    onCloneRow={cloneSingleOrGroup}
+                    onDeleteRow={deleteCallRow}
+                  />
+                )
+              })}
+              {hiddenCount > 0 && (
+                <div className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs text-slate-300">
+                  <span>Showing first 3 days ({hiddenCount} more day section(s) deferred for fast initial paint).</span>
+                  <button type="button" onClick={() => { setDidAutoSelectDay(true); handleJumpToDay(daysToRender[3]) }} className="rounded bg-cyan-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-cyan-400">Jump to Day 4</button>
+                </div>
+              )}
+            </>
           )
-        })}
+        })()}
       </div>
 
       {/* Candidate Assign / Bulk Assign Modal */}
