@@ -83,6 +83,7 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
   const [loadingDocs, setLoadingDocs] = useState(true)
   const [docsError, setDocsError] = useState('')
   const [stagedFiles, setStagedFiles] = useState<File[]>([])
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [selectedStaged, setSelectedStaged] = useState<Set<number>>(new Set())
   const [uploading, setUploading] = useState(false)
   const [uploadMessage, setUploadMessage] = useState('')
@@ -232,21 +233,16 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
   }
 
   // Handle Staging Files
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || [])
+  const stageIncomingFiles = (files: File[]) => {
     if (files.length === 0) return
-
     setStagedFiles((prev) => {
-      // Avoid duplicate filenames in current batch
-      const existingNames = new Set(prev.map((f) => `${f.name}_${f.size}`))
-      const fresh = files.filter((f) => !existingNames.has(`${f.name}_${f.size}`))
-      return [...prev, ...fresh]
+      const existing = new Set(prev.map((f) => `${f.name}_${f.size}`))
+      return [...prev, ...files.filter((f) => !existing.has(`${f.name}_${f.size}`))]
     })
-
-    // Reset input so re-selecting same file triggers change
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
+  }
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    stageIncomingFiles(Array.from(e.target.files || []))
+    e.target.value = ''
   }
 
   // Toggle Staged Checkbox
@@ -603,12 +599,13 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
           </div>
 
           {/* Upload Documents Toolbar */}
-          <div className="mt-2 mb-3 rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 space-y-2">
+      <div onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (!isDraggingFiles) setIsDraggingFiles(true) }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDraggingFiles(false) }} onDrop={(e) => { e.preventDefault(); setIsDraggingFiles(false); stageIncomingFiles(Array.from(e.dataTransfer.files || [])) }} className={`mt-2 mb-3 rounded-lg border p-2.5 space-y-2 transition ${isDraggingFiles ? 'border-dashed border-cyan-400 bg-cyan-950/35 ring-1 ring-cyan-400/50' : 'border-slate-800 bg-slate-900/60'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <Upload className="h-3.5 w-3.5 text-cyan-400" />
                 <span>Upload Documents:</span>
               </span>
+            <span className="text-[11px] font-normal text-slate-400">(or drag &amp; drop files here)</span>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <button

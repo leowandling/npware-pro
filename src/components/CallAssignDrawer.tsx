@@ -114,7 +114,7 @@ function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) 
     return (
       <div
         title={status.detail || status.label}
-        className={`flex w-full flex-col items-center justify-center rounded-md border px-2.5 py-1 text-center text-[10.5px] leading-tight ${
+        className={`flex w-full max-w-[205px] flex-col items-center justify-center rounded-md border px-2 py-1 text-center text-[10.5px] leading-tight ${
           status.shortTurnaround
             ? 'border-amber-500/80 bg-amber-950/80 text-amber-100 font-semibold'
             : style.badge
@@ -129,7 +129,7 @@ function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) 
     return (
       <div
         title={`${status.label}${status.detail ? ` (${status.detail})` : ''}`}
-        className="flex w-full flex-col items-center justify-center rounded-md border border-orange-400/80 bg-[#ea580c] px-2.5 py-1.5 text-center text-white shadow-sm"
+        className="flex w-full max-w-[205px] flex-col items-center justify-center rounded-md border border-orange-400/80 bg-[#ea580c] px-2 py-1 text-center text-white shadow-sm"
       >
         <span className="w-full truncate text-[11px] font-extrabold leading-tight">
           {status.label}
@@ -145,7 +145,7 @@ function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) 
   return (
     <div
       title={status.detail || status.label}
-      className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-center text-[11px] font-bold ${style.badge}`}
+      className={`flex w-full max-w-[205px] truncate items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-center text-[11px] font-bold ${style.badge}`}
     >
       {status.kind === 'VACATION' && <Ban className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
       <span className="truncate">{status.label}</span>
@@ -540,7 +540,7 @@ export function CallAssignDrawer({
     setNewListName('')
     setShowNewList(false)
     if (data?.id) {
-      setFloatListId(String(data.id))
+      setListFilter(String(data.id))
       onListsChanged?.(data, null)
     }
   }
@@ -899,6 +899,7 @@ export function CallAssignDrawer({
             </option>
           ))}
         </select>
+        <HelpBubble title="Choose List" align="left" text="Select which dispatch or referral list to call from (or All Referral Lists). The initial list automatically defaults to the Default List configured in Admin -> Dispatch Lists." />
 
         <select
           value={sortBy}
@@ -930,20 +931,6 @@ export function CallAssignDrawer({
             Clear
           </button>
         )}
-
-        <select
-          value={floatListId}
-          onChange={(e) => setFloatListId(e.target.value)}
-          title="Float Special List to Top"
-          className="rounded border border-amber-500/50 bg-slate-900 px-2 py-1 text-[11px] text-amber-200"
-        >
-          <option value="">Float List...</option>
-          {effectiveLabelLists.map((l) => (
-            <option key={String(l.id)} value={String(l.id)}>
-              Float: {l.name}
-            </option>
-          ))}
-        </select>
 
         <button
           type="button"
@@ -1036,23 +1023,21 @@ export function CallAssignDrawer({
         <button type="button" onClick={() => toggleColSort('SEN', 'ASC')} className="col-span-2 flex items-center gap-1 text-left hover:text-cyan-300">
           <span>Sen(Emp)</span><span className="text-[9px] text-cyan-400">{sortBy === 'SEN' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
         </button>
-        <div className="col-span-4 flex items-center gap-2">
-          <button type="button" onClick={() => toggleColSort('NAME', 'ASC')} className="inline-flex items-center gap-1 hover:text-cyan-300">
-            <span>Last, First</span><span className="text-[9px] text-cyan-400">{sortBy === 'NAME' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+        <button type="button" onClick={() => toggleColSort('NAME', 'ASC')} className="col-span-4 flex items-center gap-1 text-left hover:text-cyan-300">
+          <span>Last, First</span><span className="text-[9px] text-cyan-400">{sortBy === 'NAME' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+        </button>
+        <div className="col-span-4 grid grid-cols-12 items-center gap-1">
+          <button type="button" onClick={() => toggleColSort('WISHLIST', 'ASC')} className="col-span-2 flex items-center justify-center gap-0.5 hover:text-emerald-300">
+            <span>WL</span><span className="text-[9px] text-emerald-400">{sortBy === 'WISHLIST' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
           </button>
-          <button type="button" onClick={() => toggleColSort('WISHLIST', 'ASC')} className="inline-flex items-center gap-1 hover:text-emerald-300">
-            <span>Wishlist</span><span className="text-[9px] text-emerald-400">{sortBy === 'WISHLIST' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
-          </button>
-        </div>
-        <div className="col-span-4 grid grid-cols-12 items-center gap-1.5">
-          <button type="button" onClick={() => toggleColSort('NOTES', 'ASC')} className="col-span-5 flex items-center gap-1 text-left hover:text-amber-300">
+          <button type="button" onClick={() => toggleColSort('NOTES', 'ASC')} className="col-span-4 flex items-center gap-1 text-left hover:text-amber-300">
             <span>CS Notes</span><span className="text-[9px] text-amber-400">{sortBy === 'NOTES' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
           </button>
           <button type="button" onClick={() => toggleColSort('LOCATION', 'ASC')} className="col-span-4 flex items-center gap-1 text-left hover:text-cyan-300">
             <span>Location</span><span className="text-[9px] text-cyan-400">{sortBy === 'LOCATION' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
           </button>
-          <button type="button" onClick={() => toggleColSort('PART', 'DESC')} className="col-span-3 flex items-center justify-end gap-1 text-right hover:text-emerald-300">
-            <span>Part %</span><span className="text-[9px] text-emerald-400">{sortBy === 'PART' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
+          <button type="button" onClick={() => toggleColSort('PART', 'DESC')} className="col-span-2 flex items-center justify-end gap-0.5 text-right hover:text-emerald-300">
+            <span>Part</span><span className="text-[9px] text-emerald-400">{sortBy === 'PART' ? (sortDir === 'ASC' ? '^' : 'v') : '<>'}</span>
           </button>
         </div>
         <div className="col-span-2 text-right">Availability</div>
@@ -1149,7 +1134,7 @@ export function CallAssignDrawer({
                 </div>
 
                 {/* Candidate Identity + Preferred Contact Pill + Quick Actions */}
-                <div className="col-span-3 flex min-w-0 items-center justify-between gap-1.5">
+                <div className="col-span-4 flex min-w-0 items-center justify-between gap-3 pr-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       {onInspectEmployee ? (
@@ -1185,16 +1170,6 @@ export function CallAssignDrawer({
                       )}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
-                      {w.wishlistStatus === 'wished' && (
-                        <span className="rounded bg-emerald-500/20 border border-emerald-400/50 px-1 font-bold text-emerald-300">
-                          {'\u2605'} Wished
-                        </span>
-                      )}
-                      {w.wishlistStatus === 'ignored' && (
-                        <span className="rounded bg-slate-800 border border-slate-600 px-1 text-slate-400">
-                          Ignored
-                        </span>
-                      )}
                       {w.venueShiftCount > 0 && (
                         <span className="rounded bg-indigo-950/80 border border-indigo-400/50 px-1 font-semibold text-indigo-200">
                           Venue {w.venueShiftCount}x
@@ -1265,9 +1240,12 @@ export function CallAssignDrawer({
                 </div>
 
                 {/* Notes, Location & Participation Aligned Columns */}
-                <div className="col-span-4 grid min-w-0 grid-cols-12 items-start gap-1.5">
+                <div className="col-span-4 grid min-w-0 grid-cols-12 items-start gap-1">
+                  <div className="col-span-2 flex justify-center pt-0.5">
+                    {w.wishlistStatus === 'wished' ? (<span title="On Show Wishlist" className="rounded border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">WL</span>) : w.wishlistStatus === 'ignored' ? (<span title="Ignored on Wishlist" className="rounded border border-slate-600 bg-slate-800 px-1 py-0.5 text-[9px] font-bold text-slate-400">IGN</span>) : (<span className="text-[10px] text-slate-600">&mdash;</span>)}
+                  </div>
                   {editingNoteId === wid ? (
-                    <div className="col-span-5 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+                    <div className="col-span-4 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
                       <textarea rows={3} autoFocus value={noteDraft} disabled={noteSavingId === wid} onChange={(e) => setNoteDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveCsNote(wid) } if (e.key === 'Escape') { e.preventDefault(); setEditingNoteId(null) } }} className="w-full rounded border border-amber-500/70 bg-slate-950 px-1.5 py-1 text-[11px] leading-snug text-amber-100 focus:outline-none" />
                       <div className="flex items-center gap-1">
                         <button type="button" disabled={noteSavingId === wid} onClick={() => void saveCsNote(wid)} className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50">{noteSavingId === wid ? 'Saving...' : 'Save'}</button>
@@ -1275,14 +1253,14 @@ export function CallAssignDrawer({
                       </div>
                     </div>
                   ) : (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); setEditingNoteId(wid); setNoteDraft(wid in localNotesById ? localNotesById[wid] : String(w.cs_notes || '')) }} title="Click to edit employee note" className={`col-span-5 cursor-pointer rounded px-1 py-0.5 text-left text-[11px] leading-snug whitespace-normal break-words hover:bg-slate-800/90 ${w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'}`}>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setEditingNoteId(wid); setNoteDraft(wid in localNotesById ? localNotesById[wid] : String(w.cs_notes || '')) }} title="Click to edit employee note" className={`col-span-4 cursor-pointer rounded px-1 py-0.5 text-left text-[11px] leading-snug whitespace-normal break-words hover:bg-slate-800/90 ${w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'}`}>
                       {(wid in localNotesById ? localNotesById[wid] : w.cs_notes) || <span className="text-slate-500 italic">+ Add note</span>}
                     </button>
                   )}
                   <div className="col-span-4 truncate font-mono text-[10px] text-cyan-200" title={[w.city, w.postal_code].filter(Boolean).join(' ')}>
                     {[w.city, w.postal_code].filter(Boolean).join(' ') || 'No City'}
                   </div>
-                  <div className="col-span-3 flex justify-end font-mono text-[10px]">
+                  <div className="col-span-2 flex justify-end font-mono text-[10px]">
                     <span
                       className={`rounded px-1.5 py-0.5 font-bold ${
                         w.partPct == null
@@ -1300,7 +1278,7 @@ export function CallAssignDrawer({
                 </div>
 
                 {/* 5-State Color-Coded Candidate Status Badge */}
-                <div className="col-span-3 flex min-w-0 items-center justify-end">
+                <div className="col-span-2 flex min-w-0 items-center justify-end">
                   <CandidateStatusBadge status={w.statusInfo} />
                 </div>
               </div>
