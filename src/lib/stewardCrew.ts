@@ -13,14 +13,14 @@ async function fetchAllEmpSkills(sb: any): Promise<Array<Record<string, unknown>
 
 export async function fetchStewardSkillCrew(sb: any): Promise<Array<{ id: string; first_name: string; last_name: string; label: string }>> {
   const [crewRows, skRes, empSkRows, profRes] = await Promise.all([
-    fetchAllCrew<Record<string, unknown>>(sb),
-    sb.from('skills').select('*'),
+    fetchAllCrew<Record<string, unknown>>(sb, 'id, first_name, last_name, sen_number, active, auth_user_id'),
+    sb.from('skills').select('id, skill_name, skill_code'),
     fetchAllEmpSkills(sb),
     sb.from('user_profiles').select('id, user_id, role'),
   ])
   const stewardSkillIds = new Set(
     ((skRes?.data || []) as Array<Record<string, unknown>>)
-      .filter((s) => /steward/i.test(String(s.skill_name || s.name || '')) || /\bstw\b/i.test(String(s.skill_code || '')))
+      .filter((s) => /steward/i.test(String(s.skill_name || '')) || /\bstw\b/i.test(String(s.skill_code || '')))
       .map((s) => String(s.id ?? ''))
       .filter(Boolean)
   )
