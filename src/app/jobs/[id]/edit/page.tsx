@@ -97,6 +97,11 @@ export default function EditJobPage() {
   const [masterContractId, setMasterContractId] = useState('')
   const [rateSheetId, setRateSheetId] = useState('')
   const [venueId, setVenueId] = useState('')
+  const [ownerStewardId, setOwnerStewardId] = useState('')
+  const [crewOptions, setCrewOptions] = useState<Array<{ id: string; label: string }>>([])
+  useEffect(() => {
+    void fetchStewardSkillCrew(supabase).then((rows) => setCrewOptions(rows))
+  }, [])
   const [jobCreatorLabel, setJobCreatorLabel] = useState<string | null>(null)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -112,7 +117,7 @@ export default function EditJobPage() {
         supabase
           .from('shows')
           .select(
-            'id, project_name, job_number, emp_job_number, employer_id, payroll_company_id, venue_id, master_contract_id, rate_sheet_id, contract_id, start_date, end_date, status, notes'
+            'id, project_name, job_number, emp_job_number, employer_id, payroll_company_id, venue_id, master_contract_id, rate_sheet_id, contract_id, start_date, end_date, status, notes, owner_steward_id'
           )
           .eq('id', showId)
           .single(),
@@ -180,6 +185,7 @@ export default function EditJobPage() {
         })
       }
       setProjectName(sh.project_name || '')
+      setOwnerStewardId(String((sh as unknown as Record<string, unknown>).owner_steward_id || ''))
       setJobNumber(sh.job_number || '')
       setEmpJobNumber(sh.emp_job_number || '')
       setEmployerId(sh.employer_id ? String(sh.employer_id) : '')
@@ -341,6 +347,7 @@ export default function EditJobPage() {
         employer_id: employerId || null,
         payroll_company_id: payrollCompanyId || employerId || null,
         venue_id: venueId || null,
+        owner_steward_id: ownerStewardId || null,
         master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
         rate_sheet_id: rateSheetId || null,
         contract_id: rateSheetId || null,
