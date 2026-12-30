@@ -1,5 +1,6 @@
 'use client'
 import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
+import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
 import { Suspense, useEffect, useRef, useState, useCallback, useMemo, useTransition } from 'react'
 import dynamic from 'next/dynamic'
@@ -309,16 +310,7 @@ function ShowDispatchInner() {
   const [jobCreatorField, setJobCreatorField] = useState<{ name: string; createdAt: string | null } | null>(null)
   const [stewardPickerOptions, setStewardPickerOptions] = useState<Array<{ id: string; first_name: string; last_name: string; label: string }>>([])
   const [savingSteward, setSavingSteward] = useState(false)
-  useEffect(() => {
-    void supabase.from('crew_members').select('id, first_name, last_name, sen_number').neq('is_active', false).order('last_name').limit(2000).then(({ data }) => {
-      setStewardPickerOptions(((data || []) as Array<Record<string, unknown>>).map((w) => ({
-        id: String(w.id),
-        first_name: String(w.first_name || ''),
-        last_name: String(w.last_name || ''),
-        label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
-      })))
-    })
-  }, [])
+  useEffect(() => { void fetchStewardSkillCrew(supabase).then((rows) => setStewardPickerOptions(rows)) }, [])
   const handleInlineStewardChange = async (newStewardId: string) => {
     if (!show?.id) return
     setSavingSteward(true)
