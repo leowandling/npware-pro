@@ -36,7 +36,7 @@ export async function fetchStewardSkillCrew(sb: any): Promise<Array<{ id: string
       .flatMap((p) => [String(p.user_id ?? ''), String(p.id ?? '')])
       .filter(Boolean)
   )
-  const activeCrew = (crewRows || []).filter((w) => w.is_active !== false)
+  const activeCrew = (crewRows || []).filter((w) => w.active !== false)
   const matched = activeCrew.filter(
     (w) => stewardEmpIds.has(String(w.id ?? '')) || (w.auth_user_id && stewardAuthIds.has(String(w.auth_user_id)))
   )
