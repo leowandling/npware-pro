@@ -116,8 +116,8 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
   return (
     <tr ref={props.measureRef} data-index={props.dataIndex} className="hover:bg-slate-900/70">
       <td className="py-1 px-2 text-center">
-        <input type="checkbox" checked={isAfChecked} disabled={!isOpenForAf}
-          title={isOpenForAf ? 'Include in Autofill (AF) batch' : 'Row is already filled'}
+        <input type="checkbox" checked={isAfChecked}
+          title={isOpenForAf ? 'Select open row for Autofill (AF)' : 'Select assigned row for Batch Notify'}
           onChange={() => props.onToggleAfRow(c._rowKey)} />
       </td>
       <td className="py-1 px-2 whitespace-nowrap">
@@ -226,7 +226,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
     const active = isConsolidatedDispatchRow(r) ? r._activeAssignments.length : r._slotAsg.length
     return active < Number(r.headcount_needed || 1)
   })
-  const allDayOpenChecked = dayOpenRows.length > 0 && dayOpenRows.every((r) => afSelectedKeys.has(r._rowKey))
+  const allDayOpenChecked = dayRows.length > 0 && dayRows.every((r) => afSelectedKeys.has(r._rowKey))
 
   const rowVirtualizer = useVirtualizer({
     count: shouldVirtualize ? dayRows.length : 0,
@@ -282,7 +282,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
             <tr>
               <th className="w-10 p-2 text-center" title="Select open calls for Autofill (AF)">
                 <label className="inline-flex cursor-pointer items-center gap-1">
-                  <input type="checkbox" checked={allDayOpenChecked} disabled={dayOpenRows.length === 0} onChange={(e) => props.onToggleAllDayAf(dayOpenRows, e.target.checked)} />
+                  <input type="checkbox" checked={allDayOpenChecked} disabled={dayRows.length === 0} onChange={(e) => props.onToggleAllDayAf(dayRows, e.target.checked)} />
                   <span className="text-[10px] font-bold text-cyan-300">AF</span>
                 </label>
               </th>

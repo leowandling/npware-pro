@@ -2296,6 +2296,11 @@ function ShowDispatchInner() {
   const totalFilled = assignments.filter((a) => isActiveAssignmentStatus(a.status)).length
   const daysToRender = jumpDay ? [jumpDay] : (showDays.length ? showDays : ['UNSCHEDULED'])
   const selectedAfRows = displayRows.filter((r) => afSelectedKeys.has(r._rowKey))
+  const openSelectedAfRows = selectedAfRows.filter((r) => {
+    const active = '_activeAssignments' in r ? r._activeAssignments.length : r._slotAsg.length
+    return active < Number(r.headcount_needed || 1)
+  })
+  const selectedCheckedEmpIds = Array.from(new Set(selectedAfRows.flatMap((r) => ('_activeAssignments' in r ? r._activeAssignments : r._slotAsg).map((a) => String(a.employee_id)).filter(Boolean))))
 
   const handleUploadShowPdf = async (file: File) => {
     if (!show?.id) return
@@ -3277,16 +3282,28 @@ function ShowDispatchInner() {
       {mainTab === 'calls' && (
         <>
         {selectedAfRows.length > 0 && (
-          <div className="sticky top-0 z-30 flex items-center justify-end rounded-lg border border-emerald-500/50 bg-emerald-950/90 px-3 py-1.5 shadow-lg backdrop-blur">
-            <div className="flex items-center gap-1.5">
-              <select value={afStatusMode} onChange={(e) => setAfStatusMode(e.target.value as 'offered' | 'confirmed')} className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                <option value="offered">AF as Offered</option>
-                <option value="confirmed">AF as Confirmed</option>
-              </select>
-              <button type="button" disabled={busyAction !== null || !autofillEnabled} onClick={() => runAutofillRows(selectedAfRows)} className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40">
-                <Sparkles className="h-3 w-3" />
-                {busyAction === 'autofill' ? 'Autofilling...' : !autofillEnabled ? `Autofill OFF (${selectedAfRows.length})` : `Autofill Selected (${selectedAfRows.length})`}
-              </button>
+          <div className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/50 bg-slate-900/95 px-3 py-1.5 shadow-lg backdrop-blur">
+            <span className="text-[11px] font-bold text-cyan-200">{selectedAfRows.length} row{selectedAfRows.length === 1 ? '' : 's'} checked</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedCheckedEmpIds.length > 0 && (
+                <button type="button" onClick={() => openBatchNotify(null, selectedCheckedEmpIds)} className="inline-flex items-center gap-1 rounded bg-cyan-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-cyan-400">
+                  <Send className="h-3 w-3" />
+                  Notify Selected ({selectedCheckedEmpIds.length})
+                </button>
+              )}
+              {openSelectedAfRows.length > 0 && (
+                <>
+                  <select value={afStatusMode} onChange={(e) => setAfStatusMode(e.target.value as 'offered' | 'confirmed')} className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    <option value="offered">AF as Offered</option>
+                    <option value="confirmed">AF as Confirmed</option>
+                  </select>
+                  <button type="button" disabled={busyAction !== null || !autofillEnabled} onClick={() => runAutofillRows(openSelectedAfRows)} className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40">
+                    <Sparkles className="h-3 w-3" />
+                    {busyAction === 'autofill' ? 'Autofilling...' : !autofillEnabled ? `Autofill OFF (${openSelectedAfRows.length})` : `Autofill Selected (${openSelectedAfRows.length})`}
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => setAfSelectedKeys(new Set())} className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Clear</button>
             </div>
           </div>
         )}
