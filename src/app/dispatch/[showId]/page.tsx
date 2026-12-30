@@ -1077,15 +1077,35 @@ function ShowDispatchInner() {
       const nowIso = new Date().toISOString()
       const ids = unconfirmed.map((a) => a.id)
       const idSet = new Set(ids.map((id) => String(id)))
+      const stampLabel = new Date(nowIso).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+      const confTag = `[Conf by ${dispatcherActor.name} (${dispatcherActor.initials}) @ ${stampLabel}]`
       const patch = {
         status: 'confirmed',
         response_code: 1,
         responded_at: nowIso,
+        notes: confTag,
         needs_reconfirmation: false,
         reconfirmation_sent_at: null,
       }
 
       const { error } = await supabase.from('call_assignments').update(patch).in('id', ids)
+      if (!error) {
+        void supabase.from('dispatch_notifications').insert(
+          unconfirmed.map((a) => {
+            const w = crewMap.get(String(a.employee_id))
+            return {
+              show_id: showId,
+              call_id: a.call_id,
+              employee_id: a.employee_id,
+              channel: 'push',
+              notification_type: 'confirmation',
+              recipient_address: w?.email || w?.phone || String(a.employee_id),
+              message_body: `Confirmed by ${dispatcherActor.name} (${dispatcherActor.initials}) at ${stampLabel}`,
+              delivery_status: 'sent',
+            }
+          })
+        ).then(() => setNotifsLoaded(false))
+      }
       if (error) {
         setErrBanner(`Row confirm error: ${error.message}`)
         pushActionLog('Confirm Row Error', error.message, 'error')
