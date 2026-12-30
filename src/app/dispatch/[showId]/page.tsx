@@ -304,6 +304,7 @@ function ShowDispatchInner() {
   const [venueEditOpen, setVenueEditOpen] = useState(false)
   const [poolLoading, setPoolLoading] = useState(false)
   const [notifsLoaded, setNotifsLoaded] = useState(false)
+  const [dispatcherActor, setDispatcherActor] = useState<{ id: string | null; name: string; initials: string }>({ id: null, name: 'Dispatcher', initials: 'DP' })
   const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
   const showPdfInputRef = useRef<HTMLInputElement | null>(null)
   const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
@@ -903,10 +904,16 @@ function ShowDispatchInner() {
     const nowIso = new Date().toISOString()
     const responseCode =
       next === 'confirmed' ? 1 : next === 'passed' ? 2 : next === 'day_off' || next === 'declined' ? 3 : null
+    const cleanNote = String(a.notes || '').replace(/\s*\[Conf by [^\]]+\]/g, '').trim()
+    const stampLabel = new Date(nowIso).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+    const nextNotes = next === 'confirmed'
+      ? `${cleanNote ? `${cleanNote} ` : ''}[Conf by ${dispatcherActor.name} (${dispatcherActor.initials}) @ ${stampLabel}]`
+      : (cleanNote || null)
     const patch: Record<string, unknown> = {
       status: next,
       response_code: responseCode,
       responded_at: next === 'offered' ? null : nowIso,
+      notes: nextNotes,
       needs_reconfirmation: false,
       reconfirmation_sent_at: null,
     }

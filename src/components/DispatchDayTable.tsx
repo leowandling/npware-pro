@@ -104,6 +104,25 @@ interface DispatchCallRowProps {
   dataIndex?: number
 }
 
+function parseConfirmationAudit(a: CallAssignmentRecord): { initials: string; tooltip: string } {
+  const noteStr = String(a.notes || '')
+  const m = noteStr.match(/\[Conf by ([^()[\]]+?)\s*\(([A-Z0-9]{1,4})\)\s*@\s*([^\]]+)\]/i)
+  if (m) {
+    return {
+      initials: m[2].toUpperCase(),
+      tooltip: `Confirmed by ${m[1].trim()} on ${m[3].trim()} — click to set back to Pending / Offered`,
+    }
+  }
+  if (a.responded_at) {
+    const dt = new Date(a.responded_at).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+    return {
+      initials: 'Self',
+      tooltip: `Confirmed on ${dt} — click to set back to Pending / Offered`,
+    }
+  }
+  return { initials: '', tooltip: 'Confirmed & synced to Steward Grid — click to set back to Pending / Offered' }
+}
+
 const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProps) {
   const { c, fillMode, busyAction, changingPosRowKey, defaultCallEndTime, isAfChecked } = props
   const skName = props.resolvePositionLabel(c)
@@ -175,7 +194,7 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
                   <span title="Union Seniority Rank (#Sen)" className="cursor-help font-mono text-[10px] text-amber-400">#{w?.sen_number ?? '-'}</span>
                   <button type="button" onClick={() => props.onSelectEmployee(String(a.employee_id))} title="View / Edit Employee" className="font-semibold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline">{w ? `${w.last_name}, ${w.first_name}` : 'Tech'}</button>
                   {isConfirmed ? (
-                    <button type="button" onClick={() => props.onSetAsgStatus(a, 'offered')} title="Confirmed & synced to Steward Grid — click to set back to Pending / Offered" className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><CheckCircle2 className="h-2.5 w-2.5" /><span>Conf</span></button>
+                    {(() => { const ca = parseConfirmationAudit(a); return (<button type="button" onClick={() => props.onSetAsgStatus(a, 'offered')} title={ca.tooltip} className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><CheckCircle2 className="h-2.5 w-2.5" /><span>{ca.initials ? `Conf · ${ca.initials}` : 'Conf'}</span></button>) })()}
                   ) : (
                     <button type="button" onClick={() => props.onSetAsgStatus(a, 'confirmed')} title="Pending / Offered — click to instantly Confirm and sync to Steward Grid" className="inline-flex items-center gap-0.5 rounded bg-amber-400 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><Clock className="h-2.5 w-2.5" /><span>Pend</span></button>
                   )}
@@ -209,7 +228,7 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
           <button type="button" disabled={isLocked} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
           {isOpenForAf && (<button type="button" disabled={busyAction !== null} title="Autofill open slots with top qualified Available crew" onClick={() => props.onAutofillSingleRow(c)} className="rounded border border-cyan-500/50 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:opacity-40">AF</button>)}
           {cAsg.length > 0 && cAsg.some((a) => isUnconfirmedAssigned(a)) && (<button type="button" disabled={busyAction !== null} title="Instant Confirm all assigned crew on this call and sync to Steward Grid" onClick={() => props.onConfirmRow(c)} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Confirm Row</span></button>)}
-          {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (<span title="All assigned crew on this call are confirmed & synced to Steward Grid" className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Conf</span></span>)}
+          {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (() => { const audits = cAsg.map(parseConfirmationAudit); const uniqInit = Array.from(new Set(audits.map((x) => x.initials).filter(Boolean))).join('/'); const tip = audits.map((x, idx) => `${cAsg[idx] ? (props.crewMap.get(String(cAsg[idx].employee_id))?.last_name || 'Crew') : 'Crew'}: ${x.tooltip.replace(' — click to set back to Pending / Offered', '')}`).join(' | '); return (<span title={tip || 'All assigned crew on this call are confirmed'} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>{uniqInit ? `Conf · ${uniqInit}` : 'Conf'}</span></span>) })()}
         </div>
       </td>
       <td className="py-1 px-2 text-right whitespace-nowrap">
