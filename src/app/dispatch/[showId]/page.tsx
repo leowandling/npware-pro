@@ -305,6 +305,7 @@ function ShowDispatchInner() {
   const [poolLoading, setPoolLoading] = useState(false)
   const [notifsLoaded, setNotifsLoaded] = useState(false)
   const [dispatcherActor, setDispatcherActor] = useState<{ id: string | null; name: string; initials: string }>({ id: null, name: 'Dispatcher', initials: 'DP' })
+  const [jobCreatorField, setJobCreatorField] = useState<{ name: string; createdAt: string | null } | null>(null)
   const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
   const showPdfInputRef = useRef<HTMLInputElement | null>(null)
   const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
@@ -351,7 +352,7 @@ function ShowDispatchInner() {
       supabase
         .from('shows')
         .select(
-          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)'
+          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, created_by, created_at, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)'
         )
         .eq('id', showId)
         .single(),
@@ -431,6 +432,20 @@ function ShowDispatchInner() {
       }
     }
 
+    const rawCreatorId = (rawShow as unknown as Record<string, unknown>)?.created_by as string | null | undefined
+    const rawCreatedAt = (rawShow as unknown as Record<string, unknown>)?.created_at as string | null | undefined
+    if (rawCreatorId) {
+      void Promise.all([
+        supabase.from('user_profiles').select('*').eq('user_id', rawCreatorId).maybeSingle(),
+        supabase.from('user_profiles').select('*').eq('id', rawCreatorId).maybeSingle(),
+        supabase.from('crew_members').select('first_name, last_name, full_name').eq('auth_user_id', rawCreatorId).maybeSingle(),
+      ]).then(([p1, p2Res, cRes]) => {
+        const pr = (p1.data || p2Res.data || {}) as Record<string, unknown>
+        const cr = (cRes.data || {}) as Record<string, unknown>
+        const nm = String(pr.full_name || [pr.first_name, pr.last_name].filter(Boolean).join(' ') || cr.full_name || [cr.first_name, cr.last_name].filter(Boolean).join(' ') || '').trim()
+        if (nm) setJobCreatorField({ name: nm, createdAt: rawCreatedAt || null })
+      })
+    }
     setShow(rawShow)
     setEmployer(empObj)
     setVenue(venObj)
@@ -3006,13 +3021,18 @@ function ShowDispatchInner() {
       {/* Header + CallSteward Dispatch Toolbar */}
       <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-amber-400">
-              <span>Job #{show.job_number || '-'} &bull; {show.status || 'OPEN'}</span>
-              <ShowPresenceBadges showId={showId} view="dispatch" />
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="rounded-xl border border-emerald-400/50 bg-emerald-700/90 px-3.5 py-2 text-white shadow-md shadow-emerald-950/50">
+              <div className="text-sm font-extrabold leading-tight tracking-tight">
+                Event: {show.project_name}
+              </div>
+              <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-100">
+                - {derivedStewardName || 'Unassigned Steward'} &nbsp;- #{show.job_number || '-'}
+              </div>
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-bold">{show.project_name}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">{show.status || 'OPEN'}</span>
+              <ShowPresenceBadges showId={showId} view="dispatch" />
               {show.pdf_storage_path && (
                 <a
                   href={getShowPdfHref(show.id)}
@@ -3164,6 +3184,17 @@ function ShowDispatchInner() {
               <span className="text-slate-400 font-semibold">Steward:</span>
               <strong className="text-amber-300 font-bold">{derivedStewardName || 'Unassigned'}</strong>
             </div>
+            {jobCreatorField && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400 font-semibold">Created by:</span>
+                <strong className="text-emerald-300 font-bold">{jobCreatorField.name}</strong>
+                {jobCreatorField.createdAt && (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    ({new Date(jobCreatorField.createdAt).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })})
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <span className="text-slate-400 font-semibold">Employer:</span>
               <strong className="text-cyan-200 font-bold">{employer?.legal_name || '—'}</strong>
