@@ -1,19 +1,21 @@
 'use client'
-import { EmployeeQuickViewModal } from '@/components/EmployeeQuickViewModal'
+const EmployeeQuickViewModal = dynamic(() => import('@/components/EmployeeQuickViewModal').then((m) => m.EmployeeQuickViewModal), { ssr: false })
 import type { EmployeeJobHistoryStreakBanner } from '@/components/EmployeeJobHistory'
-import AbiQuickEntryView from '@/components/AbiQuickEntryView'
-import { ContractAssistantDrawer } from '@/components/ContractAssistantDrawer'
+const AbiQuickEntryView = dynamic(() => import('@/components/AbiQuickEntryView'), { ssr: false })
+const ContractAssistantDrawer = dynamic(() => import('@/components/ContractAssistantDrawer').then((m) => m.ContractAssistantDrawer), { ssr: false })
 import { useCbaAccess } from '@/lib/useCbaAccess'
 import { useUserPermissions } from '@/lib/useUserRole'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
-import { StewardAuditPanel } from '@/components/StewardAuditPanel'
+const StewardAuditPanel = dynamic(() => import('@/components/StewardAuditPanel').then((m) => m.StewardAuditPanel), { ssr: false })
 import React from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Suspense, useEffect, useState, useCallback, useMemo, useRef, useTransition } from 'react'
 import { useParams } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { BookOpenCheck } from 'lucide-react'
 import HelpTip from '@/components/HelpTip'
-import { InfractionDrawer } from '@/components/InfractionDrawer'
+const InfractionDrawer = dynamic(() => import('@/components/InfractionDrawer').then((m) => m.InfractionDrawer), { ssr: false })
 import { createClient } from '@supabase/supabase-js'
 import {
   buildAbiQuickEntryRows,
@@ -1234,6 +1236,27 @@ function StewardReconciliationInner() {
     [activeContract, hdrMult, splitsByRowKey, effectiveRules, resolvePosRate]
   )
 
+  const stewardScrollRef = useRef<HTMLDivElement | null>(null)
+  const shouldVirtualizeSteward = gridRows.length > 50
+  const stewardRowVirtualizer = useVirtualizer({
+    count: shouldVirtualizeSteward ? gridRows.length : 0,
+    getScrollElement: () => stewardScrollRef.current,
+    estimateSize: () => 46,
+    overscan: 14,
+  })
+  const groupStats = useMemo(() => {
+    const map = new Map<string, { count: number; assigned: number; sub: number; vac: number; gross: number; lvl: number }>()
+    if (!groupBySkill) return map
+    gridRows.forEach((r) => {
+      const gName = posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || 'Unassigned Skill'
+      const rc = calcRow(r)
+      const cur = map.get(gName) || { count: 0, assigned: 0, sub: 0, vac: 0, gross: 0, lvl: Number(r.level_number || 1) }
+      cur.count += 1; if (r.employee_id) cur.assigned += 1; cur.sub += rc.sub; cur.vac += rc.vac; cur.gross += rc.gross
+      map.set(gName, cur)
+    })
+    return map
+  }, [groupBySkill, gridRows, posMap, calcRow])
+
   function onGridKey(ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) {
     // Index 9 is read-only show_call_rate (<span>), so jump cleanly between 8 (Sho#) and 10 (Ext#)
     if (ev.key === 'ArrowLeft' && c === 10) {
@@ -1644,9 +1667,9 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div className="w-full max-w-full overflow-x-auto rounded-lg border border-slate-800 bg-[#0F172A]">
+      <div ref={stewardScrollRef} className={`w-full max-w-full rounded-lg border border-slate-800 bg-[#0F172A] ${shouldVirtualizeSteward ? "max-h-[75vh] overflow-auto" : "overflow-x-auto"}`}>
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
-          <thead className={`bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
+          <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
               <th colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 30 }} className={`bg-slate-900 border-b border-slate-800/70 ${leftDividerCls}`} />
               <th colSpan={7} className="bg-slate-900 border-b border-slate-800/70" />
@@ -1711,17 +1734,14 @@ function StewardReconciliationInner() {
             )}
           </thead>
           <tbody>{(() => {
-            const groupStats = new Map<string, { count: number; assigned: number; sub: number; vac: number; gross: number; lvl: number }>()
-            if (groupBySkill) {
-              gridRows.forEach((r) => {
-                const gName = posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || 'Unassigned Skill'
-                const rc = calcRow(r)
-                const cur = groupStats.get(gName) || { count: 0, assigned: 0, sub: 0, vac: 0, gross: 0, lvl: Number(r.level_number || 1) }
-                cur.count += 1; if (r.employee_id) cur.assigned += 1; cur.sub += rc.sub; cur.vac += rc.vac; cur.gross += rc.gross
-                groupStats.set(gName, cur)
-              })
-            }
-            return gridRows.map((e, rIdx) => {
+            const vItems = shouldVirtualizeSteward ? stewardRowVirtualizer.getVirtualItems() : []
+            const padTop = shouldVirtualizeSteward && vItems.length > 0 ? vItems[0].start : 0
+            const padBot = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, stewardRowVirtualizer.getTotalSize() - vItems[vItems.length - 1].end) : 0
+            const indices = shouldVirtualizeSteward ? vItems.map((vi) => vi.index) : gridRows.map((_, i) => i)
+            return (<>
+              {padTop > 0 && <tr><td colSpan={showExtraRates ? 33 : 22} style={{ height: `${padTop}px` }} /></tr>}
+              {indices.map((rIdx) => {
+                const e = gridRows[rIdx]
               const gName = posMap.get(Number(e.position_id))?.position_title || e.archived_position_title || 'Unassigned Skill'
               const prevRow = rIdx > 0 ? gridRows[rIdx - 1] : null
               const prevGName = prevRow ? (posMap.get(Number(prevRow.position_id))?.position_title || prevRow.archived_position_title || 'Unassigned Skill') : ''
@@ -2007,7 +2027,10 @@ function StewardReconciliationInner() {
               />
             )}
             </React.Fragment>)
-          })})()}</tbody>
+              })}
+              {padBot > 0 && <tr><td colSpan={showExtraRates ? 33 : 22} style={{ height: `${padBot}px` }} /></tr>}
+            </>)
+          })()}</tbody>
           <tfoot className="bg-slate-900 font-mono font-bold text-emerald-300">
             <tr>
               <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-slate-900 border-t border-slate-700 p-2 text-right text-slate-300 ${leftDividerCls}`}>TOTALS:</td>

@@ -1,0 +1,293 @@
+'use client'
+
+import React, { memo, useRef } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { CheckCircle2, Clock, MessageSquare, Pencil } from 'lucide-react'
+import {
+  type CallAssignmentRecord,
+  type ConsolidatedCallGroup,
+  type CrewMemberRecord,
+  type LaborCallRecord,
+  formatTimeDisplay,
+  isAssignmentNeedingReconfirmation,
+  isAssignmentReconfirmSent,
+} from '@/lib/dispatchCandidates'
+import { isConfirmedStatus, isUnconfirmedAssigned } from '@/lib/dispatchConfirmStewardSync'
+import type { CallTimeEditTarget } from '@/components/DispatchCallTimeModal'
+
+export interface DispatchPositionOption {
+  id: number
+  position_title: string
+}
+
+export interface DispatchIndividualRow extends LaborCallRecord {
+  _rowKey: string
+  _dayKey: string
+  _slotIndex: number
+  _slotLabel: string
+  _slotAsg: CallAssignmentRecord[]
+  _origHeadcount: number
+  _groupedCalls: LaborCallRecord[]
+  _groupedCallIds: string[]
+}
+
+export type DispatchDisplayRow = DispatchIndividualRow | ConsolidatedCallGroup
+
+export function isConsolidatedDispatchRow(row: DispatchDisplayRow): row is ConsolidatedCallGroup {
+  return '_activeAssignments' in row
+}
+
+export interface DispatchDayTableProps {
+  dayStr: string
+  dayIdx: number
+  dayLabel: string
+  dayRows: DispatchDisplayRow[]
+  fillMode: 'INDIVIDUAL' | 'GROUPED'
+  busyAction: string | null
+  changingPosRowKey: string | null
+  defaultCallEndTime: string
+  afSelectedKeys: Set<string>
+  posMap: Map<number, DispatchPositionOption>
+  activePositions: DispatchPositionOption[]
+  crewMap: Map<string, CrewMemberRecord>
+  resolvePositionLabel: (c: LaborCallRecord) => string
+  onToggleAllDayAf: (dayOpenRows: DispatchDisplayRow[], checked: boolean) => void
+  onToggleAfRow: (rowKey: string) => void
+  onCloneDayQuick: (dayStr: string) => void
+  onOpenAdvClone: (dayStr: string) => void
+  onOpenTimeEdit: (target: CallTimeEditTarget) => void
+  onChangeCallPosition: (row: DispatchDisplayRow, newPosId: number) => void
+  onSelectEmployee: (empId: string) => void
+  onSetAsgStatus: (asg: CallAssignmentRecord, status: 'offered' | 'confirmed' | 'passed' | 'declined' | 'day_off') => void
+  onMarkReconfirmed: (asg: CallAssignmentRecord) => void
+  onOpenBatchNotify: (asg: CallAssignmentRecord) => void
+  onRemoveAssignment: (asg: CallAssignmentRecord) => void
+  onOpenAssignDrawer: (row: DispatchDisplayRow) => void
+  onAutofillSingleRow: (row: DispatchDisplayRow) => void
+  onConfirmRow: (row: DispatchDisplayRow) => void
+  onCloneRow: (row: DispatchDisplayRow) => void
+  onDeleteRow: (row: DispatchDisplayRow) => void
+}
+interface DispatchCallRowProps {
+  c: DispatchDisplayRow
+  fillMode: 'INDIVIDUAL' | 'GROUPED'
+  busyAction: string | null
+  changingPosRowKey: string | null
+  defaultCallEndTime: string
+  isAfChecked: boolean
+  posMap: Map<number, DispatchPositionOption>
+  activePositions: DispatchPositionOption[]
+  crewMap: Map<string, CrewMemberRecord>
+  resolvePositionLabel: (c: LaborCallRecord) => string
+  onToggleAfRow: (rowKey: string) => void
+  onOpenTimeEdit: (target: CallTimeEditTarget) => void
+  onChangeCallPosition: (row: DispatchDisplayRow, newPosId: number) => void
+  onSelectEmployee: (empId: string) => void
+  onSetAsgStatus: (asg: CallAssignmentRecord, status: 'offered' | 'confirmed' | 'passed' | 'declined' | 'day_off') => void
+  onMarkReconfirmed: (asg: CallAssignmentRecord) => void
+  onOpenBatchNotify: (asg: CallAssignmentRecord) => void
+  onRemoveAssignment: (asg: CallAssignmentRecord) => void
+  onOpenAssignDrawer: (row: DispatchDisplayRow) => void
+  onAutofillSingleRow: (row: DispatchDisplayRow) => void
+  onConfirmRow: (row: DispatchDisplayRow) => void
+  onCloneRow: (row: DispatchDisplayRow) => void
+  onDeleteRow: (row: DispatchDisplayRow) => void
+  measureRef?: (el: HTMLTableRowElement | null) => void
+  dataIndex?: number
+}
+
+const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProps) {
+  const { c, fillMode, busyAction, changingPosRowKey, defaultCallEndTime, isAfChecked } = props
+  const skName = props.resolvePositionLabel(c)
+  const cAsg = isConsolidatedDispatchRow(c) ? c._activeAssignments : c._slotAsg
+  const neededCount = Math.max(1, Number(c.headcount_needed) || 1)
+  const activeCount = cAsg.length
+  const confirmedCount = cAsg.filter((a) => isConfirmedStatus(a.status)).length
+  const pctFilled = Math.min(100, Math.round((activeCount / neededCount) * 100))
+  const isOpenForAf = activeCount < neededCount
+  const isLocked = fillMode === 'INDIVIDUAL' ? confirmedCount > 0 : confirmedCount >= neededCount
+
+  return (
+    <tr ref={props.measureRef} data-index={props.dataIndex} className="hover:bg-slate-900/70">
+      <td className="py-1 px-2 text-center">
+        <input type="checkbox" checked={isAfChecked} disabled={!isOpenForAf}
+          title={isOpenForAf ? 'Include in Autofill (AF) batch' : 'Row is already filled'}
+          onChange={() => props.onToggleAfRow(c._rowKey)} />
+      </td>
+      <td className="py-1 px-2 whitespace-nowrap">
+        <div className="flex items-center gap-1.5">
+          <div className="font-mono">
+            <span className="font-semibold text-amber-300">{formatTimeDisplay(c.call_start, '08:00')}</span>
+            <span className="mx-1 text-slate-500">-</span>
+            <span className="text-slate-300">{formatTimeDisplay(c.call_end, defaultCallEndTime)}</span>
+          </div>
+          <button type="button" title="Edit call date/start/end time (auto-flags assigned crew for reconfirmation)"
+            onClick={() => props.onOpenTimeEdit({
+              label: `${skName}${c._groupedCallIds.length > 1 ? ` (${c._groupedCallIds.length} grouped calls)` : ''}`,
+              callIds: c._groupedCallIds, callStart: c.call_start, callEnd: c.call_end, assignedCrewCount: cAsg.length,
+            })}
+            className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-400 hover:border-cyan-400 hover:text-cyan-300">
+            <Pencil className="h-3 w-3" />
+          </button>
+        </div>
+      </td>
+      <td className="py-1 px-2 font-bold text-white">
+        <div className="flex flex-nowrap items-center gap-1.5">
+          <select aria-label={`Change position for ${skName}`} title="Change Call Position"
+            value={c.position_id != null ? Number(c.position_id) : ''}
+            disabled={busyAction !== null || changingPosRowKey === c._rowKey}
+            onChange={(e) => { const v = Number(e.target.value); if (v > 0) props.onChangeCallPosition(c, v) }}
+            className="min-w-0 flex-1 max-w-[165px] truncate rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs font-semibold text-white [color-scheme:dark] hover:border-slate-500 focus:border-cyan-400 focus:outline-none transition disabled:opacity-50">
+            {(!c.position_id || !props.posMap.has(Number(c.position_id))) && (
+              <option value="" disabled>{skName || 'Select Position'}</option>
+            )}
+            {c.position_id != null && !props.activePositions.some((p) => Number(p.id) === Number(c.position_id)) && (
+              <option value={Number(c.position_id)}>{props.posMap.get(Number(c.position_id))?.position_title || c.archived_position_title || skName}</option>
+            )}
+            {props.activePositions.map((p) => (<option key={p.id} value={p.id}>{p.position_title}</option>))}
+          </select>
+          {!isConsolidatedDispatchRow(c) && c._slotLabel && (
+            <span className="shrink-0 whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">{c._slotLabel}</span>
+          )}
+          {isConsolidatedDispatchRow(c) && c._groupedCallIds.length > 1 && (
+            <span className="rounded border border-indigo-500/40 bg-indigo-950/70 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">{c._groupedCallIds.length} calls</span>
+          )}
+        </div>
+      </td>
+      <td className="py-1 px-2">
+        {cAsg.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {cAsg.map((a) => {
+              const w = props.crewMap.get(String(a.employee_id))
+              const isConfirmed = isConfirmedStatus(a.status)
+              const needsReconf = isAssignmentNeedingReconfirmation(a)
+              const reconfSent = isAssignmentReconfirmSent(a)
+              return (
+                <span key={String(a.id)} className={`inline-flex flex-nowrap items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 ${needsReconf ? 'border-amber-500/80 bg-amber-950/50' : reconfSent ? 'border-cyan-500/60 bg-cyan-950/40' : isConfirmed ? 'border-emerald-600/60 bg-emerald-950/30' : 'border-slate-700 bg-slate-900'}`}>
+                  <span title="Union Seniority Rank (#Sen)" className="cursor-help font-mono text-[10px] text-amber-400">#{w?.sen_number ?? '-'}</span>
+                  <button type="button" onClick={() => props.onSelectEmployee(String(a.employee_id))} title="View / Edit Employee" className="font-semibold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline">{w ? `${w.last_name}, ${w.first_name}` : 'Tech'}</button>
+                  {isConfirmed ? (
+                    <button type="button" onClick={() => props.onSetAsgStatus(a, 'offered')} title="Confirmed & synced to Steward Grid — click to set back to Pending / Offered" className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><CheckCircle2 className="h-2.5 w-2.5" /><span>Conf</span></button>
+                  ) : (
+                    <button type="button" onClick={() => props.onSetAsgStatus(a, 'confirmed')} title="Pending / Offered — click to instantly Confirm and sync to Steward Grid" className="inline-flex items-center gap-0.5 rounded bg-amber-400 hover:bg-emerald-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><Clock className="h-2.5 w-2.5" /><span>Pend</span></button>
+                  )}
+                  {needsReconf && <span title={String(a.notes || 'Call time updated — needs reconfirmation')} className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 border border-amber-400/60 px-1 py-0.5 text-[9px] font-bold text-amber-200"><Clock className="h-2.5 w-2.5" />Reconfirm</span>}
+                  {reconfSent && <span title="Reconfirmation notice sent — awaiting crew confirmation" className="inline-flex items-center gap-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 px-1 py-0.5 text-[9px] font-bold text-cyan-200">Notice Sent</span>}
+                  {(needsReconf || reconfSent) && <button type="button" onClick={() => props.onMarkReconfirmed(a)} title="Mark crew member as reconfirmed on updated time" className="inline-flex items-center gap-0.5 rounded bg-emerald-700 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-emerald-600"><CheckCircle2 className="h-2.5 w-2.5" />OK</button>}
+                  {!isConfirmed && (
+                    <>
+                      <button type="button" onClick={() => props.onSetAsgStatus(a, 'confirmed')} title="Confirm Call and sync to Steward Grid" className="inline-flex items-center gap-0.5 rounded bg-emerald-700 px-1 py-0.5 text-[9px] font-bold text-white hover:bg-emerald-600 shadow-sm"><CheckCircle2 className="h-2.5 w-2.5" /><span>C</span></button>
+                      <button type="button" onClick={() => props.onSetAsgStatus(a, 'passed')} title="Pass Call (stays open for other calls)" className="rounded bg-slate-700 px-1 py-0.5 text-[9px] font-bold text-amber-200 hover:bg-slate-600">Pass</button>
+                      <button type="button" onClick={() => props.onSetAsgStatus(a, 'declined')} title="Decline Call" className="rounded bg-rose-900/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">Decline</button>
+                    </>
+                  )}
+                  <button type="button" onClick={() => props.onOpenBatchNotify(a)} title="Send Message / Work Call Notice" className="ml-0.5 inline-flex items-center rounded border border-cyan-500/60 bg-cyan-950/50 px-1 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-900/70 transition"><MessageSquare className="h-2.5 w-2.5" /></button>
+                  <button type="button" onClick={() => props.onRemoveAssignment(a)} title="Clear employee from this call" className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-rose-500/60 bg-slate-950 px-1 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"><span>Clear</span></button>
+                </span>
+              )
+            })}
+          </div>
+        ) : (<span className="text-slate-500">-</span>)}
+      </td>
+      <td className="py-1 px-2">
+        <div className="flex flex-col gap-1 min-w-[68px]">
+          <span className={`inline-block w-fit rounded px-2 py-0.5 font-mono font-bold ${activeCount >= neededCount ? 'bg-emerald-500 text-slate-950' : activeCount > 0 ? 'bg-amber-500 text-slate-950' : 'bg-amber-600/30 text-amber-300'}`}>{activeCount}/{neededCount}</span>
+          {fillMode === 'GROUPED' && (<div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800"><div className={`h-full transition-all ${activeCount >= neededCount ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${pctFilled}%` }} /></div>)}
+        </div>
+      </td>
+      <td className="p-2 max-w-[160px] truncate text-slate-400" title={String(c.call_instructions || '')}>{c.call_instructions || '-'}</td>
+      <td className="py-1 px-2 whitespace-nowrap">
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={isLocked} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
+          {isOpenForAf && (<button type="button" disabled={busyAction !== null} title="Autofill open slots with top qualified Available crew" onClick={() => props.onAutofillSingleRow(c)} className="rounded border border-cyan-500/50 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:opacity-40">AF</button>)}
+          {cAsg.length > 0 && cAsg.some((a) => isUnconfirmedAssigned(a)) && (<button type="button" disabled={busyAction !== null} title="Instant Confirm all assigned crew on this call and sync to Steward Grid" onClick={() => props.onConfirmRow(c)} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Confirm Row</span></button>)}
+          {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (<span title="All assigned crew on this call are confirmed & synced to Steward Grid" className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Conf</span></span>)}
+        </div>
+      </td>
+      <td className="py-1 px-2 text-right whitespace-nowrap">
+        <button type="button" disabled={busyAction !== null} onClick={() => props.onCloneRow(c)} title="Clone call (+1 day)" className="mr-1 rounded bg-slate-800 px-1.5 py-0.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40">+1d</button>
+        <button type="button" disabled={busyAction !== null} onClick={() => props.onDeleteRow(c)} title="Delete call" className="rounded bg-slate-800 px-1.5 py-0.5 text-rose-400 hover:bg-rose-950 disabled:opacity-40">x</button>
+      </td>
+    </tr>
+  )
+})
+export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDayTableProps) {
+  const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
+  const scrollParentRef = useRef<HTMLDivElement | null>(null)
+  const shouldVirtualize = dayRows.length > 40
+
+  const dayOpenRows = dayRows.filter((r) => {
+    const active = isConsolidatedDispatchRow(r) ? r._activeAssignments.length : r._slotAsg.length
+    return active < Number(r.headcount_needed || 1)
+  })
+  const allDayOpenChecked = dayOpenRows.length > 0 && dayOpenRows.every((r) => afSelectedKeys.has(r._rowKey))
+
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize ? dayRows.length : 0,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 44,
+    overscan: 12,
+  })
+
+  const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : []
+  const paddingTop = shouldVirtualize && virtualItems.length > 0 ? virtualItems[0].start : 0
+  const paddingBottom =
+    shouldVirtualize && virtualItems.length > 0
+      ? Math.max(0, rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end)
+      : 0
+
+  return (
+    <section id={`dispatch-day-${dayStr}`} className="scroll-mt-4 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="rounded bg-cyan-500 px-2 py-0.5 font-mono font-bold text-slate-950">Day {dayIdx + 1}</span>
+          <span className="font-bold text-white">{dayLabel}</span>
+          <span className="font-mono text-[11px] text-slate-400">({dayRows.length} {fillMode === 'GROUPED' ? 'group' : 'slot'}{dayRows.length === 1 ? '' : 's'})</span>
+        </div>
+        {dayStr !== 'UNSCHEDULED' && (
+          <div className="flex items-center gap-1.5">
+            <button type="button" disabled={busyAction !== null} onClick={() => props.onCloneDayQuick(dayStr)} className="rounded bg-indigo-600 px-2.5 py-1 font-bold text-white hover:bg-indigo-500 disabled:opacity-40">Clone Day +1d</button>
+            <button type="button" onClick={() => props.onOpenAdvClone(dayStr)} className="rounded border border-indigo-500/50 bg-slate-900 px-2 py-1 font-semibold text-indigo-200 hover:bg-indigo-950">Advance...</button>
+          </div>
+        )}
+      </div>
+      <div ref={scrollParentRef} className={shouldVirtualize ? 'max-h-[72vh] overflow-auto' : 'overflow-x-auto'}>
+        <table className="w-full text-left">
+          <thead className="sticky top-0 z-10 bg-slate-900 text-slate-400">
+            <tr>
+              <th className="w-10 p-2 text-center" title="Select open calls for Autofill (AF)">
+                <label className="inline-flex cursor-pointer items-center gap-1">
+                  <input type="checkbox" checked={allDayOpenChecked} disabled={dayOpenRows.length === 0} onChange={(e) => props.onToggleAllDayAf(dayOpenRows, e.target.checked)} />
+                  <span className="text-[10px] font-bold text-cyan-300">AF</span>
+                </label>
+              </th>
+              <th className="p-2">Start / End</th>
+              <th className="p-2">Position</th>
+              <th className="p-2">Employee</th>
+              <th className="p-2">Filled / Needed</th>
+              <th className="p-2">Notes</th>
+              <th className="p-2">Assign</th>
+              <th className="p-2 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {shouldVirtualize ? (
+              <>
+                {paddingTop > 0 && <tr><td colSpan={8} style={{ height: `${paddingTop}px` }} /></tr>}
+                {virtualItems.map((vi) => {
+                  const c = dayRows[vi.index]
+                  return <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} measureRef={rowVirtualizer.measureElement} dataIndex={vi.index} />
+                })}
+                {paddingBottom > 0 && <tr><td colSpan={8} style={{ height: `${paddingBottom}px` }} /></tr>}
+              </>
+            ) : (
+              dayRows.map((c) => (
+                <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+})
