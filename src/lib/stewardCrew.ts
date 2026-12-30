@@ -1,10 +1,21 @@
-import { fetchAllCrew, fetchAllEmployeeSkills } from '@/lib/fetchCrew'
+import { fetchAllCrew } from '@/lib/fetchCrew'
+
+async function fetchAllEmpSkills(sb: any): Promise<Array<Record<string, unknown>>> {
+  const out: Array<Record<string, unknown>> = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('employee_skills').select('employee_id, skill_id').range(from, from + 999)
+    if (error || !data || data.length === 0) break
+    out.push(...(data as Array<Record<string, unknown>>))
+    if (data.length < 1000) break
+  }
+  return out
+}
 
 export async function fetchStewardSkillCrew(sb: any): Promise<Array<{ id: string; first_name: string; last_name: string; label: string }>> {
   const [crewRows, skRes, empSkRows, profRes] = await Promise.all([
     fetchAllCrew<Record<string, unknown>>(sb),
     sb.from('skills').select('*'),
-    fetchAllEmployeeSkills<Record<string, unknown>>(sb),
+    fetchAllEmpSkills(sb),
     sb.from('user_profiles').select('id, user_id, role'),
   ])
   const stewardSkillIds = new Set(
