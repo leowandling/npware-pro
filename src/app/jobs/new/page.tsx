@@ -285,9 +285,6 @@ export default function NewJobCallSheetPage() {
   const [venueId, setVenueId] = useState('')
   const [ownerStewardId, setOwnerStewardId] = useState('')
   const [crewOptions, setCrewOptions] = useState<Array<{ id: string; label: string }>>([])
-  useEffect(() => {
-    void supabase
-      .from('crew_members')
   useEffect(() => { void fetchStewardSkillCrew(supabase).then((rows) => setCrewOptions(rows)) }, [])
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
