@@ -1,5 +1,4 @@
 'use client'
-import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
 import { Suspense, useEffect, useRef, useState, useCallback, useMemo, useTransition } from 'react'
 import dynamic from 'next/dynamic'
@@ -310,7 +309,168 @@ function ShowDispatchInner() {
   const [stewardPickerOptions, setStewardPickerOptions] = useState<Array<{ id: string; first_name: string; last_name: string; label: string }>>([])
   const [savingSteward, setSavingSteward] = useState(false)
   useEffect(() => {
-    void fetchStewardSkillCrew(supabase).then((rows) => setStewardPickerOptions(rows))
+    void supabase.from('crew_members').select('id, first_name, last_name, sen_number').neq('is_active', false).order('last_name').limit(2000).then(({ data }) => {
+      setStewardPickerOptions(((data || []) as Array<Record<string, unknown>>).map((w) => ({
+        id: String(w.id),
+        first_name: String(w.first_name || ''),
+        last_name: String(w.last_name || ''),
+        label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
+      })))
+    })
+  }, [])
+  const handleInlineStewardChange = async (newStewardId: string) => {
+    if (!show?.id) return
+    setSavingSteward(true)
+    const nextVal = newStewardId || null
+    const { error } = await supabase.from('shows').update({ owner_steward_id: nextVal }).eq('id', show.id)
+    setSavingSteward(false)
+    if (error) { setErrBanner(`Steward update failed: ${error.message}`); return }
+    const picked = stewardPickerOptions.find((x) => x.id === nextVal)
+    if (picked) {
+      crewByIdRef.current.set(picked.id, { id: picked.id, first_name: picked.first_name, last_name: picked.last_name } as never)
+    }
+    setShow((prev) => (prev ? { ...prev, owner_steward_id: nextVal } : prev))
+    appToast(picked ? `Job Steward set to ${picked.label}` : 'Job Steward cleared')
+  }
+  const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
+  const showPdfInputRef = useRef<HTMLInputElement | null>(null)
+  const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
+  const empSkillsByKeyRef = useRef<Map<string, EmployeeSkillRecord>>(new Map())
+  const loadedSkillIdsRef = useRef<Set<string>>(new Set())
+  const fullCrewLoadedRef = useRef(false)
+  const contextLoadedRef = useRef(false)
+  const contextDataRef = useRef<{
+    allShowCalls: LaborCallRecord[]
+    allAssignments: CallAssignmentRecord[]
+    blackouts: EmployeeBlackoutRecord[]
+    unavailabilities: EmployeeUnavailabilityRecord[]
+  }>({
+    allShowCalls: [],
+    allAssignments: [],
+    blackouts: [],
+    unavailabilities: [],
+  })
+  const contextPromiseRef = useRef<Promise<{
+    allShowCalls: LaborCallRecord[]
+    allAssignments: CallAssignmentRecord[]
+    blackouts: EmployeeBlackoutRecord[]
+    unavailabilities: EmployeeUnavailabilityRecord[]
+  }> | null>(null)
+
+  const pushActionLog = useCallback(
+    (action: string, summary: string, tone: DispatchActionLogEntry['tone'] = 'info') => {
+      setActionLog((prev) => [
+        {
+          id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: new Date().toISOString(),
+          action,
+          summary,
+          tone,
+        },
+        ...prev,
+      ])
+    },
+    []
+  )
+
+  const load = useCallback(async () => {
+    const [sh, lc, skData, posData, orgData] = await Promise.all([
+      supabase
+        .from('shows')
+        .select(
+          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, created_by, created_at, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)'
+        )
+        .eq('id', showId)
+        .single(),
+      supabase
+        .from('labor_calls')
+        .select(
+          'id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at, call_assignments(id, call_id, employee_id, status, response_code, notes, needs_reconfirmation, reconfirmation_sent_at, offered_at, responded_at, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, notify_enabled, auth_user_id))'
+        )
+        .eq('show_id', showId)
+        .is('cancelled_at', null)
+        .order('call_start'),
+      getSessionCached<SkillRecord[]>('np_dispatch_skills_v1', async () => {
+        const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
+        return (data || []) as SkillRecord[]
+      }),
+      getSessionCached<PositionRecord[]>('np_dispatch_positions_v3', async () => {
+        const { data } = await supabase
+          .from('positions')
+          .select('id, position_title, level_number, skill_id, is_active')
+          .order('position_title')
+        return (data || []) as PositionRecord[]
+      }),
+      getSessionCached<OrgSettingsRecord | null>('np_dispatch_org_v1', async () => {
+        const { data } = await supabase
+          .from('org_settings')
+          .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name')
+          .limit(1)
+          .maybeSingle()
+        return (data || null) as OrgSettingsRecord | null
+      }),
+    ])
+
+    if (sh.error) setErrBanner(`Show load error: ${sh.error.message}`)
+    if (lc.error) setErrBanner(`Labor calls load error: ${lc.error.message}`)
+
+    const rawShow = (sh.data || null) as (ShowRecord & {
+      venues?: VenueRecord | VenueRecord[] | null
+      employers?: EmployerRecord | EmployerRecord[] | null
+      rate_sheet?: DispatchRateSheetMeta | DispatchRateSheetMeta[] | null
+      contract?: DispatchRateSheetMeta | DispatchRateSheetMeta[] | null
+    }) | null
+
+    const venObj = rawShow?.venues
+      ? Array.isArray(rawShow.venues)
+        ? rawShow.venues[0] || null
+        : rawShow.venues
+      : null
+    const empObj = rawShow?.employers
+      ? Array.isArray(rawShow.employers)
+        ? rawShow.employers[0] || null
+        : rawShow.employers
+      : null
+    const rsObj = Array.isArray(rawShow?.rate_sheet) ? rawShow?.rate_sheet[0] : rawShow?.rate_sheet
+    const ctObj = Array.isArray(rawShow?.contract) ? rawShow?.contract[0] : rawShow?.contract
+    const activeRsMeta = rsObj || ctObj || null
+    const embeddedRates = (rsObj?.contract_level_rates || ctObj?.contract_level_rates || []) as LevelRateRecord[]
+    const embeddedOverrides = (rsObj?.rate_sheet_position_overrides ||
+      ctObj?.rate_sheet_position_overrides ||
+      []) as RateEngineOverrideRef[]
+
+    const rawCalls = (lc.data || []) as Array<
+      LaborCallRecord & {
+        call_assignments?: Array<
+          CallAssignmentRecord & {
+            crew_members?: CrewMemberRecord | CrewMemberRecord[] | null
+          }
+        >
+      }
+    >
+
+    const flatAsg: CallAssignmentRecord[] = []
+    for (const c of rawCalls) {
+      for (const a of c.call_assignments || []) {
+        const cm = Array.isArray(a.crew_members) ? a.crew_members[0] : a.crew_members
+        if (cm?.id != null) crewByIdRef.current.set(String(cm.id), cm)
+        flatAsg.push(a)
+      }
+    }
+
+    const rawCreatorId = (rawShow as unknown as Record<string, unknown>)?.created_by as string | null | undefined
+    const rawCreatedAt = (rawShow as unknown as Record<string, unknown>)?.created_at as string | null | undefined
+    if (rawCreatorId) {
+      void Promise.all([
+        supabase.from('user_profiles').select('*').eq('user_id', rawCreatorId).maybeSingle(),
+        supabase.from('user_profiles').select('*').eq('id', rawCreatorId).maybeSingle(),
+        supabase.from('crew_members').select('first_name, last_name, full_name').eq('auth_user_id', rawCreatorId).maybeSingle(),
+      ]).then(([p1, p2Res, cRes]) => {
+        const pr = (p1.data || p2Res.data || {}) as Record<string, unknown>
+        const cr = (cRes.data || {}) as Record<string, unknown>
+        const nm = String(pr.full_name || [pr.first_name, pr.last_name].filter(Boolean).join(' ') || cr.full_name || [cr.first_name, cr.last_name].filter(Boolean).join(' ') || '').trim()
+        if (nm) setJobCreatorField({ name: nm, createdAt: rawCreatedAt || null })
+      })
     }
     if (rawShow?.owner_steward_id && !crewByIdRef.current.has(String(rawShow.owner_steward_id))) {
       const { data: stwRow } = await supabase
