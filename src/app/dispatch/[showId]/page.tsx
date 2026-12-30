@@ -444,6 +444,24 @@ function ShowDispatchInner() {
     if (embeddedOverrides.length > 0) setPosOverrides(embeddedOverrides)
     const crewArr = Array.from(crewByIdRef.current.values())
     setCrew(crewArr)
+    void supabase.auth.getUser().then(async ({ data: authRes }) => {
+      const u = authRes?.user
+      if (!u) return
+      const [profByUser, profById, crewByAuth] = await Promise.all([
+        supabase.from('user_profiles').select('*').eq('user_id', u.id).maybeSingle(),
+        supabase.from('user_profiles').select('*').eq('id', u.id).maybeSingle(),
+        supabase.from('crew_members').select('first_name, last_name, full_name').eq('auth_user_id', u.id).maybeSingle(),
+      ])
+      const pr = (profByUser.data || profById.data || {}) as Record<string, unknown>
+      const cr = (crewByAuth.data || {}) as Record<string, unknown>
+      const profName = String(pr.full_name || [pr.first_name, pr.last_name].filter(Boolean).join(' ') || '').trim()
+      const crewName = String(cr.full_name || [cr.first_name, cr.last_name].filter(Boolean).join(' ') || '').trim()
+      const metaName = String(u.user_metadata?.full_name || u.user_metadata?.name || [u.user_metadata?.first_name, u.user_metadata?.last_name].filter(Boolean).join(' ') || '').trim()
+      const rawName = profName || crewName || metaName || String(u.email?.split('@')[0] || 'Dispatcher').trim()
+      const parts = rawName.split(/[\s._-]+/).filter(Boolean)
+      const initials = (parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}` : rawName.slice(0, 2)).toUpperCase()
+      setDispatcherActor({ id: u.id, name: rawName, initials })
+    })
     try { sessionStorage.setItem(`np_dispatch_snap_${showId}`, JSON.stringify({ show: rawShow, employer: empObj, venue: venObj, calls: rawCalls, assignments: flatAsg, crew: crewArr })) } catch {}
   }, [showId])
 
