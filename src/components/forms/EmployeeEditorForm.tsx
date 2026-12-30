@@ -119,6 +119,10 @@ export function EmployeeEditorForm({
   const [email, setEmail] = useState(emp.email || '')
   const [sen, setSen] = useState(emp.sen_number ?? '')
   const [doh, setDoh] = useState(emp.doh || '')
+  const { role: appUserRole } = useUserPermissions(supabase)
+  const normUserRole = String(appUserRole || '').toUpperCase()
+  const canEditCsNotes = normUserRole === 'ADMIN' || normUserRole === 'DISPATCHER'
+  const canViewCsNotes = canEditCsNotes || normUserRole === 'STEWARD'
   const [csNotes, setCsNotes] = useState(emp.cs_notes || '')
   const initialRoster = emp.roster_classification
     ? String(emp.roster_classification).trim().toLowerCase()
@@ -207,7 +211,7 @@ export function EmployeeEditorForm({
           email: email.trim() || null,
           sen_number: sen === '' ? null : Number(sen),
           doh: doh || null,
-          cs_notes: csNotes.trim() || null,
+          ...(canEditCsNotes ? { cs_notes: csNotes.trim() || null } : {}),
           is_overhire: !isUnion,
           is_committee_member: isCommitteeMember,
           roster_classification: normalizedRoster,
@@ -378,13 +382,21 @@ export function EmployeeEditorForm({
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <input
-              disabled={!effectiveCanEdit}
-              value={csNotes}
-              onChange={(e) => setCsNotes(e.target.value)}
-              placeholder="Crew / Dispatch Notes (e.g., DND, Venue Badge ID...)"
-              className="rounded border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-amber-200 disabled:opacity-60"
-            />
+            {canViewCsNotes && (
+              <div className="md:col-span-3 space-y-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wide text-amber-300">
+                  CS / Dispatch Notes {canEditCsNotes ? '(Admin & Dispatch Editable)' : '(Read-only)'}
+                </label>
+                <textarea
+                  rows={4}
+                  disabled={!canEditCsNotes}
+                  value={csNotes}
+                  onChange={(e) => setCsNotes(e.target.value)}
+                  placeholder="Internal Call Steward / Dispatch Notes (e.g., DND, Venue Badge ID, call preferences...)"
+                  className="min-h-[96px] w-full rounded border border-amber-500/50 bg-slate-900 px-3 py-2 text-xs leading-relaxed text-amber-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+                />
+              </div>
+            )}
             <div className="flex flex-col gap-1">
               <select
                 disabled={!effectiveCanEdit}

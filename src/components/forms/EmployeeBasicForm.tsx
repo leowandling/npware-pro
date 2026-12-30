@@ -9,6 +9,7 @@ import { buildDynamicPrefixList, stripVenueEmployerPrefixes } from '@/lib/parser
 import { SKILL_EDIT_RESTRICTED_TOOLTIP } from '@/lib/skillPermissions'
 import { extractRawSsn, formatMaskedSsn } from '@/lib/ssnGovernance'
 import { useSkillEditPermission } from '@/lib/useSkillEditPermission'
+import { useUserPermissions } from '@/lib/useUserRole'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -156,6 +157,10 @@ export function EmployeeBasicForm({
   const [existingSkillTiers, setExistingSkillTiers] = useState<Map<number, number>>(new Map())
   const [skillSearch, setSkillSearch] = useState('')
 
+  const { role: appUserRole } = useUserPermissions(supabase)
+  const normUserRole = String(appUserRole || '').toUpperCase()
+  const canEditCsNotes = normUserRole === 'ADMIN' || normUserRole === 'DISPATCHER'
+  const canViewCsNotes = canEditCsNotes || normUserRole === 'STEWARD'
   const skillPerm = useSkillEditPermission(supabase)
   const canEditSkills = skillPerm.canEditSkillsFor(employeeId)
   const canSaveAnything = canEdit || canEditSkills
@@ -656,17 +661,21 @@ export function EmployeeBasicForm({
               </select>
             </label>
 
-            <label className="space-y-1 sm:col-span-2">
-              <span className="block font-semibold text-slate-300">Dispatch Notes</span>
-              <textarea
-                rows={2}
-                disabled={!canEdit}
-                value={dispatchNotes}
-                onChange={(e) => setDispatchNotes(e.target.value)}
-                placeholder="Dispatch notes (e.g., DND preferences, parking/dock notes, call availability)..."
-                className="w-full rounded-lg border border-amber-500/40 bg-slate-900 px-3 py-2 text-xs text-amber-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none disabled:opacity-60"
-              />
-            </label>
+            {canViewCsNotes && (
+              <label className="space-y-1 sm:col-span-2">
+                <span className="block font-semibold text-amber-200">
+                  CS / Dispatch Notes {canEditCsNotes ? '' : '(Read-only)'}
+                </span>
+                <textarea
+                  rows={4}
+                  disabled={!canEditCsNotes}
+                  value={dispatchNotes}
+                  onChange={(e) => setDispatchNotes(e.target.value)}
+                  placeholder="Internal Call Steward / Dispatch notes (e.g., DND preferences, parking/dock notes, call availability)..."
+                  className="min-h-[96px] w-full rounded-lg border border-amber-500/50 bg-slate-900 px-3 py-2 text-xs leading-relaxed text-amber-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+                />
+              </label>
+            )}
           </div>
 
           {/* Skills Toggles (Canonical Skill Names) */}

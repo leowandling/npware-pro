@@ -363,7 +363,7 @@ function ShowDispatchInner() {
       supabase
         .from('shows')
         .select(
-          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))'
+          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)'
         )
         .eq('id', showId)
         .single(),
@@ -446,14 +446,14 @@ function ShowDispatchInner() {
     setShow(rawShow)
     setEmployer(empObj)
     setVenue(venObj)
-    setDispatchRateSheet(activeRsMeta)
+    if (activeRsMeta) setDispatchRateSheet(activeRsMeta)
     setCalls(rawCalls)
     setAssignments(flatAsg)
     setSkills(skData)
     setPositions(posData)
     setOrgSettings(orgData)
-    setLevelRates(embeddedRates)
-    setPosOverrides(embeddedOverrides)
+    if (embeddedRates.length > 0) setLevelRates(embeddedRates)
+    if (embeddedOverrides.length > 0) setPosOverrides(embeddedOverrides)
     setCrew(Array.from(crewByIdRef.current.values()))
   }, [showId])
 
@@ -700,14 +700,22 @@ function ShowDispatchInner() {
 
   useEffect(() => {
     let active = true
+    let warmTimer: ReturnType<typeof setTimeout> | null = null
     const run = async () => {
-      if (active) await load()
+      if (!active) return
+      await load()
+      if (active) {
+        warmTimer = setTimeout(() => {
+          if (active) void ensureConflictContext()
+        }, 180)
+      }
     }
     void run()
     return () => {
       active = false
+      if (warmTimer) clearTimeout(warmTimer)
     }
-  }, [load])
+  }, [load, ensureConflictContext])
 
   const defaultCallEndTime = orgSettings?.default_call_end_time || '23:59'
   const memberLabel = orgSettings?.member_label || 'Member'
@@ -908,7 +916,25 @@ function ShowDispatchInner() {
 
     if (next === 'confirmed') {
       const updatedAssignments = assignments.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x))
-      const syncRes = await syncConfirmedAssignmentsToSteward({
+      let activeRates = levelRates
+    let activeOverrides = posOverrides
+    const targetContractId = show?.rate_sheet_id || show?.contract_id
+    if (targetContractId && activeRates.length === 0) {
+      const { data: ctData } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)')
+        .eq('id', targetContractId)
+        .maybeSingle()
+      if (ctData) {
+        const typedCt = ctData as unknown as DispatchRateSheetMeta
+        setDispatchRateSheet(typedCt)
+        activeRates = (typedCt.contract_level_rates || []) as LevelRateRecord[]
+        activeOverrides = (typedCt.rate_sheet_position_overrides || []) as RateEngineOverrideRef[]
+        setLevelRates(activeRates)
+        setPosOverrides(activeOverrides)
+      }
+    }
+    const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
         showStartDate: show?.start_date,
@@ -971,7 +997,25 @@ function ShowDispatchInner() {
         unconfirmedIdSet.has(String(x.id)) ? { ...x, status: 'confirmed' } : x
       )
 
-      const syncRes = await syncConfirmedAssignmentsToSteward({
+      let activeRates = levelRates
+    let activeOverrides = posOverrides
+    const targetContractId = show?.rate_sheet_id || show?.contract_id
+    if (targetContractId && activeRates.length === 0) {
+      const { data: ctData } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)')
+        .eq('id', targetContractId)
+        .maybeSingle()
+      if (ctData) {
+        const typedCt = ctData as unknown as DispatchRateSheetMeta
+        setDispatchRateSheet(typedCt)
+        activeRates = (typedCt.contract_level_rates || []) as LevelRateRecord[]
+        activeOverrides = (typedCt.rate_sheet_position_overrides || []) as RateEngineOverrideRef[]
+        setLevelRates(activeRates)
+        setPosOverrides(activeOverrides)
+      }
+    }
+    const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
         showStartDate: show?.start_date,
@@ -1041,7 +1085,25 @@ function ShowDispatchInner() {
       )
 
       const updatedAssignments = assignments.map((x) => (idSet.has(String(x.id)) ? { ...x, ...patch } : x))
-      const syncRes = await syncConfirmedAssignmentsToSteward({
+      let activeRates = levelRates
+    let activeOverrides = posOverrides
+    const targetContractId = show?.rate_sheet_id || show?.contract_id
+    if (targetContractId && activeRates.length === 0) {
+      const { data: ctData } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)')
+        .eq('id', targetContractId)
+        .maybeSingle()
+      if (ctData) {
+        const typedCt = ctData as unknown as DispatchRateSheetMeta
+        setDispatchRateSheet(typedCt)
+        activeRates = (typedCt.contract_level_rates || []) as LevelRateRecord[]
+        activeOverrides = (typedCt.rate_sheet_position_overrides || []) as RateEngineOverrideRef[]
+        setLevelRates(activeRates)
+        setPosOverrides(activeOverrides)
+      }
+    }
+    const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
         showStartDate: show?.start_date,
@@ -1480,7 +1542,25 @@ function ShowDispatchInner() {
         const updatedAssignments = assignments.map((x) =>
           targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x
         )
-        const syncRes = await syncConfirmedAssignmentsToSteward({
+        let activeRates = levelRates
+    let activeOverrides = posOverrides
+    const targetContractId = show?.rate_sheet_id || show?.contract_id
+    if (targetContractId && activeRates.length === 0) {
+      const { data: ctData } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)')
+        .eq('id', targetContractId)
+        .maybeSingle()
+      if (ctData) {
+        const typedCt = ctData as unknown as DispatchRateSheetMeta
+        setDispatchRateSheet(typedCt)
+        activeRates = (typedCt.contract_level_rates || []) as LevelRateRecord[]
+        activeOverrides = (typedCt.rate_sheet_position_overrides || []) as RateEngineOverrideRef[]
+        setLevelRates(activeRates)
+        setPosOverrides(activeOverrides)
+      }
+    }
+    const syncRes = await syncConfirmedAssignmentsToSteward({
           supabase,
           showId,
           showStartDate: show?.start_date,
@@ -1535,7 +1615,25 @@ function ShowDispatchInner() {
         prev.map((x) => (targetIdSet.has(String(x.id)) ? { ...x, ...patch } : x))
       )
 
-      const syncRes = await syncConfirmedAssignmentsToSteward({
+      let activeRates = levelRates
+    let activeOverrides = posOverrides
+    const targetContractId = show?.rate_sheet_id || show?.contract_id
+    if (targetContractId && activeRates.length === 0) {
+      const { data: ctData } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes, contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)')
+        .eq('id', targetContractId)
+        .maybeSingle()
+      if (ctData) {
+        const typedCt = ctData as unknown as DispatchRateSheetMeta
+        setDispatchRateSheet(typedCt)
+        activeRates = (typedCt.contract_level_rates || []) as LevelRateRecord[]
+        activeOverrides = (typedCt.rate_sheet_position_overrides || []) as RateEngineOverrideRef[]
+        setLevelRates(activeRates)
+        setPosOverrides(activeOverrides)
+      }
+    }
+    const syncRes = await syncConfirmedAssignmentsToSteward({
         supabase,
         showId,
         showStartDate: show?.start_date,
