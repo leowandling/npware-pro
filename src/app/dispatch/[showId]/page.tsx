@@ -1,6 +1,6 @@
 'use client'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
-import { Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { Suspense, useEffect, useRef, useState, useCallback, useMemo, useTransition } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
@@ -262,6 +262,7 @@ function ShowDispatchInner() {
   const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>('DATE')
   const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>('INDIVIDUAL')
   const [jumpDay, setJumpDay] = useState('')
+  const [isDayPending, startDayTransition] = useTransition()
   const [didAutoSelectDay, setDidAutoSelectDay] = useState(false)
   const [afSelectedKeys, setAfSelectedKeys] = useState<Set<string>>(new Set())
   const [afStatusMode, setAfStatusMode] = useState<'offered' | 'confirmed'>('offered')
@@ -2251,7 +2252,9 @@ function ShowDispatchInner() {
   }
 
   function handleJumpToDay(dayStr: string) {
-    setJumpDay(dayStr)
+    startDayTransition(() => {
+      setJumpDay(dayStr)
+    })
     if (!dayStr) return
     const el = document.getElementById(`dispatch-day-${dayStr}`)
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -2842,6 +2845,12 @@ function ShowDispatchInner() {
 
   return (
     <div className="space-y-3 text-xs text-white">
+      {isDayPending && (
+        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-lg border border-cyan-500/60 bg-slate-900/95 px-3.5 py-2 text-xs font-bold text-cyan-200 shadow-xl backdrop-blur">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
+          <span>Rendering {calls.length} calls...</span>
+        </div>
+      )}
       <input
         ref={showPdfInputRef}
         type="file"

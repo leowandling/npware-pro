@@ -8,7 +8,7 @@ import { useUserPermissions } from '@/lib/useUserRole'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
 import { StewardAuditPanel } from '@/components/StewardAuditPanel'
 import React from 'react'
-import { Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { Suspense, useEffect, useState, useCallback, useMemo, useRef, useTransition } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { BookOpenCheck } from 'lucide-react'
@@ -315,6 +315,16 @@ function StewardReconciliationInner() {
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriodBlock[]>(createDefaultPayrollPeriods)
   const periodsLoadedRef = useRef(false)
   const [dateFilter, setDateFilter] = useState<string>('ALL')
+  const [isStewardDatePending, setIsStewardDatePending] = useState(false)
+  const applyDateFilter = useCallback((nextVal: string) => {
+    setIsStewardDatePending(true)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setDateFilter(nextVal)
+        setTimeout(() => setIsStewardDatePending(false), 50)
+      })
+    })
+  }, [])
   const autoDayPickedRef = useRef(false)
   const [showArchived, setShowArchived] = useState(false)
   const [adpDone, setAdpDone] = useState<Set<string>>(new Set())
@@ -1460,9 +1470,9 @@ function StewardReconciliationInner() {
           </div>
           <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
             <span className="font-bold text-slate-400">Date:</span>
-            <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
-            <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => setDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
-            <button type="button" onClick={() => setDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
+            <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
+            <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
+            <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
           </div>
           {activeTab === 'GRID' && (
             <div className="flex flex-wrap items-center gap-2">
