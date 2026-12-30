@@ -141,14 +141,18 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
     setEditing(false); onRefresh()
   }
   const pillColor = hc.need === 0 ? 'bg-slate-700' : hc.conf >= hc.need ? 'bg-emerald-600' : hc.off > 0 ? 'bg-amber-600' : 'bg-rose-600'
+  const totalAssigned = hc.conf + hc.off
+  const isAllFilled = hc.need > 0 && totalAssigned >= hc.need
+  const hasUnfilled = hc.need > 0 && totalAssigned < hc.need
+  const rowTint = isAllFilled ? 'border-emerald-500/45 bg-emerald-950/35' : hasUnfilled ? 'border-amber-500/55 bg-amber-950/35' : 'border-slate-800 bg-[#1E293B]'
+  const eventBadgeTint = isAllFilled ? 'bg-emerald-700/90 hover:bg-emerald-600 text-white' : hasUnfilled ? 'bg-amber-600/90 hover:bg-amber-500 text-slate-950' : 'bg-slate-700/90 hover:bg-slate-600 text-white'
 
   return (
     <div
       onMouseEnter={prefetchRoutes}
       onFocus={prefetchRoutes}
-      className="grid grid-cols-1 items-center gap-3 rounded-lg border border-slate-800 bg-[#1E293B] p-2.5 lg:grid-cols-12"
-    >
-      <Link href={`/dispatch/${show.id}`} prefetch={true} title="Open the Dispatch board to assign crew, send call offers, and track confirmations" className="block rounded bg-emerald-700/85 px-3 py-2 text-white transition hover:bg-emerald-600 lg:col-span-4">
+      className={`grid grid-cols-1 items-center gap-3 rounded-lg border p-2.5 transition lg:grid-cols-12 ${rowTint}`}>
+      <Link href={`/dispatch/${show.id}`} prefetch={true} title="Open the Dispatch board to assign crew, send call offers, and track confirmations" className={`block rounded px-3 py-2 transition lg:col-span-4 ${eventBadgeTint}`}>
         <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold">
           {isTestJob && (
             <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase tracking-wide text-slate-950">
@@ -157,8 +161,8 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
           )}
           <span>Event: {show.project_name} {show.job_number || ''}</span>
         </div>
-        <div className="mt-0.5 text-xs text-emerald-100">- {stewardName || 'Steward Unassigned'}  -{show.legacy_access_id || 'NEW'}</div>
-      </Link>
+        <div className={`mt-0.5 text-xs ${hasUnfilled ? 'text-amber-950 font-semibold' : 'text-emerald-100'}`}>- {stewardName || 'Steward Unassigned'}  -{show.legacy_access_id || 'NEW'}</div>
+        </Link>
 
       <div className="flex items-stretch overflow-hidden rounded bg-teal-800/85 text-white lg:col-span-3">
         <button

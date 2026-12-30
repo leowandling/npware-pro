@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { normalizeRole } from '@/lib/ssnGovernance'
 
 const sb = createClient(
@@ -12,7 +12,10 @@ const sb = createClient(
 
 export function AdminRoleGate({ children }: { children: React.ReactNode }) {
   const router = useRouter()
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
+  const pathname = usePathname()
+  const [authResolved, setAuthResolved] = useState(false)
+  const [isAdminUser, setIsAdminUser] = useState(false)
+  const [isDispatcherUser, setIsDispatcherUser] = useState(false)
   const [authInfo, setAuthInfo] = useState<{ email: string | null; role: string | null } | null>(null)
 
   useEffect(() => {
@@ -28,10 +31,13 @@ export function AdminRoleGate({ children }: { children: React.ReactNode }) {
 
       if (!user) {
         if (active) {
-          setIsAdmin(false)
+          setIsAdminUser(false)
+          setIsDispatcherUser(false)
           setAuthInfo({ email: null, role: null })
+          setAuthResolved(true)
         }
-        router.replace('/login?redirect=/admin')
+        const redirectPath = pathname || '/admin'
+        router.replace(`/login?redirect=${encodeURIComponent(redirectPath)}`)
         return
       }
 
@@ -52,49 +58,59 @@ export function AdminRoleGate({ children }: { children: React.ReactNode }) {
         // ignore crew error
       }
 
-      const appMetaRole = user.app_metadata?.role || null
+      const appMeta = (user.app_metadata || {}) as Record<string, unknown>
+      const userMeta = (user.user_metadata || {}) as Record<string, unknown>
+      const appMetaRole = appMeta?.role ? String(appMeta.role) : null
       const rawRole = localRole || crewRole || appMetaRole
       const resolvedRole = normalizeRole(rawRole)
 
       if (!active) return
 
-      setAuthInfo({ email, role: resolvedRole })
+      const isDispatcherFlag = Boolean(appMeta?.is_dispatcher || userMeta?.is_dispatcher)
+      const admin = resolvedRole === 'ADMIN' || String(appMetaRole).toLowerCase() === 'admin'
+      const dispatcher = resolvedRole === 'DISPATCHER' || isDispatcherFlag
 
-      if (resolvedRole === 'ADMIN' || String(appMetaRole).toLowerCase() === 'admin') {
-        setIsAdmin(true)
-      } else {
-        setIsAdmin(false)
-      }
+      setAuthInfo({ email, role: resolvedRole })
+      setIsAdminUser(admin)
+      setIsDispatcherUser(dispatcher)
+      setAuthResolved(true)
     })()
 
     return () => {
       active = false
     }
-  }, [router])
+  }, [router, pathname])
 
-  if (isAdmin === null) {
+  const isDispatchLists = pathname === '/admin/dispatch-lists' || pathname?.startsWith('/admin/dispatch-lists/')
+  const isAuthorized = isAdminUser || (isDispatchLists && isDispatcherUser)
+
+  if (!authResolved) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center bg-slate-950 text-slate-200">
         <div className="space-y-2 text-center">
           <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-cyan-400 border-t-transparent"></div>
-          <p className="text-xs font-semibold text-slate-400">Verifying administrative access...</p>
+          <p className="text-xs font-semibold text-slate-400">Verifying access...</p>
         </div>
       </div>
     )
   }
 
-  if (!isAdmin) {
+  if (!isAuthorized) {
     return (
       <div className="mx-auto mt-20 max-w-lg rounded-xl border border-slate-800 bg-[#1E293B] p-8 text-center shadow-2xl">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/20 text-rose-400 font-bold text-xl">
           !
         </div>
-        <h1 className="text-xl font-bold text-white">Admin Access Required</h1>
+        <h1 className="text-xl font-bold text-white">
+          {isDispatchLists ? 'Dispatcher Access Required' : 'Admin Access Required'}
+        </h1>
         <p className="mt-2 text-sm text-slate-300">
           You are signed in as <span className="font-semibold text-cyan-400">{authInfo?.email || 'Unknown User'}</span> with role <span className="font-semibold text-amber-400 uppercase">{authInfo?.role || 'CREW'}</span>.
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          Administrative sections require an administrator account. If you believe this is an error, please contact your union administrator.
+          {isDispatchLists
+            ? 'This dispatch lists section requires a dispatcher or administrator account. If you believe this is an error, please contact your union administrator.'
+            : 'Administrative sections require an administrator account. If you believe this is an error, please contact your union administrator.'}
         </p>
         <div className="mt-6 flex justify-center gap-3">
           <button

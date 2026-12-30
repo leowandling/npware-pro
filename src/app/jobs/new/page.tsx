@@ -218,7 +218,7 @@ const ShowNameField = memo(function ShowNameField({
   const [draft, setDraft] = useState(committedValue)
   useEffect(() => { setDraft(committedValue) }, [committedValue])
   return (
-    <label className="space-y-1 lg:col-span-4">
+    <label className="space-y-1 lg:col-span-3">
       <span className="flex items-center justify-between text-slate-300 font-semibold">
         <span>Show / Event Name *</span>
         {!draft.trim() && <span className="text-[10px] font-bold text-amber-400">Required</span>}
@@ -1576,11 +1576,6 @@ export default function NewJobCallSheetPage() {
             <option value="">Select Venue...</option>
             {venues.map((v) => <option key={v.id} value={v.id}>{venName(v)}</option>)}
           </select>
-          <div className="pt-1.5 text-amber-300 font-semibold">Job Steward (Optional)</div>
-          <select form="new-job-form" value={ownerStewardId} onChange={(e) => setOwnerStewardId(e.target.value)} className="w-full rounded border border-amber-500/50 bg-slate-800 px-2.5 py-1.5 text-amber-100 [color-scheme:dark]">
-            <option value="">Auto-detect from Steward Call / Unassigned</option>
-            {crewOptions.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select>
         </div>
         {canShowMasterCba && (
           <div className="space-y-1 lg:col-span-3">
@@ -1620,7 +1615,14 @@ export default function NewJobCallSheetPage() {
 
         {/* Row 2: Show / Event Name *, Job #, Emp Job #, Start Date *, End Date * */}
         <ShowNameField committedValue={projectName} onCommit={setProjectName} />
-        <label className="space-y-1 lg:col-span-2">
+        <label className="space-y-1 lg:col-span-3">
+          <span className="text-amber-300 font-semibold">Job Steward (Optional)</span>
+          <select form="new-job-form" value={ownerStewardId} onChange={(e) => setOwnerStewardId(e.target.value)} className="w-full rounded border border-amber-500/50 bg-slate-800 px-2.5 py-1.5 text-amber-100 [color-scheme:dark]">
+            <option value="">Auto-detect from Steward Call / Unassigned</option>
+            {crewOptions.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 lg:col-span-1">
           <span className="text-slate-400 font-semibold">Job #</span>
           <input
             form="new-job-form"
@@ -1632,7 +1634,7 @@ export default function NewJobCallSheetPage() {
             className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 font-mono text-amber-300"
           />
         </label>
-        <label className="space-y-1 lg:col-span-2">
+        <label className="space-y-1 lg:col-span-1">
           <span className="text-slate-400 font-semibold">Emp Job #</span>
           <input
             form="new-job-form"
@@ -1728,8 +1730,6 @@ export default function NewJobCallSheetPage() {
               </button>
               <span>Convert to All-Hands</span>
             </div>
-          <span className="font-mono text-slate-400">Default End-Time Lock: <strong className="text-amber-300">{defaultEnd}</strong></span>
-          {skillAliases.length > 0 && <span className="text-slate-400">Skill Aliases Loaded: <strong className="text-emerald-300">{skillAliases.length}</strong></span>}
         </div>
         {(allHandsMode || allHandsNotice) && (
           <div

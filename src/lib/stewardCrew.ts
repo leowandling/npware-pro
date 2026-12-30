@@ -1,43 +1,42 @@
-import { fetchAllCrew } from '@/lib/fetchCrew'
+export type StewardCrewOption = { id: string; first_name: string; last_name: string; label: string }
 
-async function fetchAllEmpSkills(sb: any): Promise<Array<Record<string, unknown>>> {
-  const out: Array<Record<string, unknown>> = []
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from('employee_skills').select('employee_id, skill_id').range(from, from + 999)
-    if (error || !data || data.length === 0) break
-    out.push(...(data as Array<Record<string, unknown>>))
-    if (data.length < 1000) break
-  }
-  return out
-}
+let cachedOptions: StewardCrewOption[] | null = null
+let cachedAt = 0
+let inflight: Promise<StewardCrewOption[]> | null = null
 
-export async function fetchStewardSkillCrew(sb: any): Promise<Array<{ id: string; first_name: string; last_name: string; label: string }>> {
-  const [crewRows, skRes, empSkRows] = await Promise.all([
-    fetchAllCrew<Record<string, unknown>>(sb, 'id, first_name, last_name, sen_number, active'),
-    sb.from('skills').select('id, skill_name'),
-    fetchAllEmpSkills(sb),
-  ])
-  const stewardSkillIds = new Set(
-    ((skRes?.data || []) as Array<Record<string, unknown>>)
-      .filter((s) => /steward/i.test(String(s.skill_name || '')))
-      .map((s) => String(s.id ?? ''))
-      .filter(Boolean)
-  )
-  const stewardEmpIds = new Set(
-    (empSkRows || [])
-      .filter((r) => stewardSkillIds.has(String(r.skill_id ?? '')))
-      .map((r) => String(r.employee_id ?? ''))
-      .filter(Boolean)
-  )
-  const activeCrew = (crewRows || []).filter((w) => w.active !== false)
-  const matched = activeCrew.filter((w) => stewardEmpIds.has(String(w.id ?? '')))
-  const source = matched.length > 0 ? matched : activeCrew
-  return source
-    .sort((a, b) => String(a.last_name || '').localeCompare(String(b.last_name || '')))
-    .map((w) => ({
-      id: String(w.id),
-      first_name: String(w.first_name || ''),
-      last_name: String(w.last_name || ''),
-      label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
-    }))
+export async function fetchStewardSkillCrew(sb: any): Promise<StewardCrewOption[]> {
+  if (cachedOptions && Date.now() - cachedAt < 60_000) return cachedOptions
+  if (inflight) return inflight
+
+  inflight = (async () => {
+    try {
+      const { data: skRows } = await sb.from('skills').select('id').ilike('skill_name', '%steward%')
+      const skillIds = (skRows || []).map((s: any) => s.id).filter(Boolean)
+
+      let empIds: string[] = []
+      if (skillIds.length > 0) {
+        const { data: esRows } = await sb.from('employee_skills').select('employee_id').in('skill_id', skillIds)
+        empIds = Array.from(new Set((esRows || []).map((r: any) => String(r.employee_id || '')).filter(Boolean)))
+      }
+
+      const crewQuery = empIds.length > 0
+        ? sb.from('crew_members').select('id, first_name, last_name, sen_number').in('id', empIds).neq('active', false)
+        : sb.from('crew_members').select('id, first_name, last_name, sen_number').neq('active', false).limit(500)
+
+      const { data: crew } = await crewQuery.order('last_name', { ascending: true })
+      const opts: StewardCrewOption[] = (crew || []).map((w: any) => ({
+        id: String(w.id),
+        first_name: String(w.first_name || ''),
+        last_name: String(w.last_name || ''),
+        label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
+      }))
+      cachedOptions = opts
+      cachedAt = Date.now()
+      return opts
+    } finally {
+      inflight = null
+    }
+  })()
+
+  return inflight
 }

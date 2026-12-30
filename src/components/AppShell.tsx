@@ -5,6 +5,8 @@ import { AppDialogHost } from '@/components/AppDialogHost'
 import { usePathname } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 import { syncCbaAuthCookie } from '@/lib/useCbaAccess'
+import { HelpBubble } from '@/components/HelpBubble'
+import { normalizeRole } from '@/lib/ssnGovernance'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -14,10 +16,21 @@ const supabase = createClient(
 const SIDEBAR_STORAGE_KEY = 'npware_sidebar_collapsed'
 const SIDEBAR_CHANGE_EVENT = 'npware-sidebar-change'
 
-interface NavItem {
+export interface NavItem {
   label: string
   href: string
   icon: string
+  help?: string
+  dispatcherOrAdminOnly?: boolean
+  adminOnly?: boolean
+}
+
+export interface NavCategory {
+  id: string
+  title: string
+  help: string
+  items: NavItem[]
+  adminOnly?: boolean
 }
 
 interface OrgConfig {
@@ -27,32 +40,67 @@ interface OrgConfig {
   badge_monogram?: string | null
 }
 
-const NAV_GROUPS: NavItem[][] = [
-  [
-    { label: 'Jobs / Events', href: '/dispatch', icon: '\u{1F4BC}' },
-    { label: '911 Availability', href: '/dispatch/911', icon: '\u{23F1}' },
-    { label: 'Schedule', href: '/schedule', icon: '\u{1F4CB}' },
-  ],
-  [
-    { label: 'Calendar', href: '/calendar', icon: '\u{1F4C5}' },
-    { label: 'Employers', href: '/employers', icon: '\u{1F3E2}' },
-    { label: 'Venues', href: '/venues', icon: '\u{1F4CD}' },
-  ],
-  [
-    { label: 'Employees', href: '/crew', icon: '\u{1F465}' },
-    { label: 'Daily schedule', href: '/daily-schedule', icon: '\u{1F5D3}' },
-    { label: 'Skills', href: '/skills', icon: '\u{1F527}' },
-  ],
-  [
-    { label: 'Files', href: '/files', icon: '\u{1F4C1}' },
-    { label: 'Drive', href: '/drive', icon: '\u{2601}' },
-    { label: 'Reports', href: '/reports', icon: '\u{1F4C4}' },
-  ],
-  [
-    { label: 'Notify', href: '/notify', icon: '\u{1F4AC}' },
-    { label: 'Support', href: '/support', icon: '\u{2699}' },
-    { label: 'Status', href: '/status', icon: '\u{26A0}' },
-  ],
+const NAV_CATEGORIES: NavCategory[] = [
+  {
+    id: 'dispatch',
+    title: 'Dispatch & Calls',
+    help: 'Labor dispatching, shift booking, and emergency callouts. Submenus: Jobs / Events, 911 Availability, Schedule, Dispatch Lists.',
+    items: [
+      { label: 'Jobs / Events', href: '/dispatch', icon: '\u{1F4BC}', help: 'Master dispatch board for filling show calls and managing job rosters.' },
+      { label: '911 Availability', href: '/dispatch/911', icon: '\u{23F1}', help: 'Emergency standby crew list for rapid same-day call replacement.' },
+      { label: 'Schedule', href: '/schedule', icon: '\u{1F4CB}', help: 'Weekly work schedule and technician shift calendar.' },
+      { label: 'Dispatch Lists', href: '/admin/dispatch-lists', icon: '\u{1F4D1}', help: 'Set default booking list (like WR List) and move crew members between referral lists.', dispatcherOrAdminOnly: true },
+    ],
+  },
+  {
+    id: 'venues',
+    title: 'Venues & Dates',
+    help: 'Master monthly calendar, venues, and signatory employer directories. Submenus: Calendar, Employers, Venues.',
+    items: [
+      { label: 'Calendar', href: '/calendar', icon: '\u{1F4C5}', help: 'Monthly color-coded union calendar with show schedules and call times.' },
+      { label: 'Employers', href: '/employers', icon: '\u{1F3E2}', help: 'Signatory companies, labor contractors, and billing profiles.' },
+      { label: 'Venues', href: '/venues', icon: '\u{1F4CD}', help: 'Concert halls, arenas, loading dock directions, and map locations.' },
+    ],
+  },
+  {
+    id: 'crew',
+    title: 'Crew & Roster',
+    help: 'Union employee directory, daily call sheets, skill qualifications, and referral lists. Submenus: Employees, Daily schedule, Skills, Dispatch Lists.',
+    items: [
+      { label: 'Employees', href: '/crew', icon: '\u{1F465}', help: 'Full union roster, member classifications, and contact details.' },
+      { label: 'Daily schedule', href: '/daily-schedule', icon: '\u{1F5D3}', help: 'Daily call sheet schedule and technician sign-in log.' },
+      { label: 'Skills', href: '/skills', icon: '\u{1F527}', help: 'Master skills matrix, default pay levels, and member qualifications.' },
+    ],
+  },
+  {
+    id: 'files',
+    title: 'Files & Reports',
+    help: 'Union document storage, cloud drive, and 19-tile payroll reports hub. Submenus: Files, Drive, Reports.',
+    items: [
+      { label: 'Files', href: '/files', icon: '\u{1F4C1}', help: 'Uploaded union files, steward tear-offs, and show attachments.' },
+      { label: 'Drive', href: '/drive', icon: '\u{2601}', help: 'Cloud storage folder for contract documents and agreements.' },
+      { label: 'Reports', href: '/reports', icon: '\u{1F4C4}', help: '19-tile union reports hub including ABI Quick-Entry and shift counts.' },
+    ],
+  },
+  {
+    id: 'comms',
+    title: 'Communications',
+    help: 'SMS alerts, technician notifications, and system support. Submenus: Notify, Support, Status.',
+    items: [
+      { label: 'Notify', href: '/notify', icon: '\u{1F4AC}', help: 'Multi-channel broadcast messaging and dispatch SMS alerts.' },
+      { label: 'Support', href: '/support', icon: '\u{2699}', help: 'Help desk documentation and system support resources.' },
+      { label: 'Status', href: '/status', icon: '\u{26A0}', help: 'Platform health status and real-time database sync monitor.' },
+    ],
+  },
+  {
+    id: 'admin',
+    title: 'Admin',
+    help: 'Master union administration. Submenus: Master CBAs, Rate Sheets, Skills & Levels, Rules & Venues, User Security, Seniority & Dispatch Lists.',
+    adminOnly: true,
+    items: [
+      { label: 'Admin', href: '/admin/rules', icon: '\u{1F6E0}', help: 'Configure union local settings, CBAs, rate sheets, and security.' },
+    ],
+  },
 ]
 
 function subscribeSidebarPref(callback: () => void) {
@@ -94,6 +142,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [empCount, setEmpCount] = useState(0)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [isDispatcher, setIsDispatcher] = useState(false)
   const [orgCfg, setOrgCfg] = useState<OrgConfig | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [hoverTip, setHoverTip] = useState<{ label: string; top: number } | null>(null)
@@ -195,51 +244,99 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true
-    const checkAdmin = async () => {
+    const checkRole = async () => {
       const { data: sessData } = await supabase.auth.getSession()
       syncCbaAuthCookie(sessData?.session?.access_token || null)
+
+      const localRole = typeof window !== 'undefined' ? window.localStorage.getItem('npware_role') : null
+      if (localRole) {
+        const norm = normalizeRole(localRole)
+        if (norm === 'ADMIN') {
+          if (active) {
+            setIsAdmin(true)
+            setIsDispatcher(false)
+          }
+          return
+        }
+        if (norm === 'DISPATCHER') {
+          if (active) {
+            setIsAdmin(false)
+            setIsDispatcher(true)
+          }
+          return
+        }
+        if (norm === 'CREW' || localRole === 'TECH') {
+          if (active) {
+            setIsAdmin(false)
+            setIsDispatcher(false)
+          }
+          return
+        }
+      }
 
       const isLocalhost =
         typeof window !== 'undefined' &&
         (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-      if (isLocalhost) {
-        if (active) setIsAdmin(true)
-        return
-      }
+
       const {
         data: { user },
       } = await supabase.auth.getUser()
       if (!user) {
-        if (active) setIsAdmin(false)
+        if (active) {
+          if (isLocalhost) {
+            setIsAdmin(true)
+            setIsDispatcher(false)
+          } else {
+            setIsAdmin(false)
+            setIsDispatcher(false)
+          }
+        }
         return
       }
-      const metaRole = String(user.app_metadata?.role || user.user_metadata?.role || '').toLowerCase()
-      if (metaRole === 'admin') {
-        if (active) setIsAdmin(true)
-        return
-      }
-      if (user.email) {
-        const { data: cm, error } = await supabase
+
+      const appMeta = (user.app_metadata || {}) as Record<string, unknown>
+      const userMeta = (user.user_metadata || {}) as Record<string, unknown>
+      const metaRole = String(appMeta.role || userMeta.role || '')
+
+      let crewRole: string | null = null
+      if (user.email || user.id) {
+        const { data: cm } = await supabase
           .from('crew_members')
           .select('role')
-          .ilike('email', user.email)
+          .or(`auth_user_id.eq.${user.id},email.ilike.${user.email || 'none'}`)
           .limit(1)
           .maybeSingle()
-        if (!error && cm && String(cm.role || '').toLowerCase() === 'admin') {
-          if (active) setIsAdmin(true)
-          return
+        if (cm?.role) {
+          crewRole = cm.role
         }
       }
-      if (active) setIsAdmin(false)
+
+      const rawRole = crewRole || metaRole
+      const resolvedRole = normalizeRole(rawRole)
+
+      const isDispatcherFlag = Boolean(appMeta.is_dispatcher || userMeta.is_dispatcher)
+      const admin = resolvedRole === 'ADMIN' || metaRole.toLowerCase().trim() === 'admin'
+      const dispatcher = resolvedRole === 'DISPATCHER' || isDispatcherFlag
+
+      if (active) {
+        setIsAdmin(admin)
+        setIsDispatcher(dispatcher)
+      }
     }
-    void checkAdmin()
+
+    void checkRole()
+    const handleStorageChange = () => {
+      void checkRole()
+    }
+    window.addEventListener('storage', handleStorageChange)
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       syncCbaAuthCookie(nextSession?.access_token || null)
-      void checkAdmin()
+      void checkRole()
     })
     return () => {
       active = false
       sub.subscription.unsubscribe()
+      window.removeEventListener('storage', handleStorageChange)
     }
   }, [])
 
@@ -252,9 +349,20 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobileOpen])
 
-  const navGroups = isAdmin
-    ? [...NAV_GROUPS, [{ label: 'Admin', href: '/admin/rules', icon: '\u{1F6E0}' }]]
-    : NAV_GROUPS
+  const visibleCategories = NAV_CATEGORIES.filter((cat) => {
+    if (cat.adminOnly && !isAdmin) return false
+    return true
+  })
+    .map((cat) => {
+      const items = cat.items.filter((item) => {
+        if (item.adminOnly && !isAdmin) return false
+        if (item.dispatcherOrAdminOnly && !isAdmin && !isDispatcher) return false
+        return true
+      })
+      return { ...cat, items }
+    })
+    .filter((cat) => cat.items.length > 0)
+
   const orgDisplayName = orgCfg?.org_name?.trim() || 'NPware Pro'
   const monogram = computeBrandMonogram(orgCfg)
 
@@ -277,7 +385,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       {/* Desktop Ultra-Slim Collapsible Sidebar */}
       <aside
         className={`hidden shrink-0 flex-col border-r border-slate-800 bg-[#18202C] transition-[width] duration-150 md:flex ${
-          collapsed ? 'w-12' : 'w-40'
+          collapsed ? 'w-12' : 'w-48'
         }`}
       >
         <div
@@ -309,12 +417,20 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 divide-y divide-slate-800/80 overflow-y-auto px-1.5 py-1 text-xs">
-          {navGroups.map((group, idx) => (
-            <div key={idx} className="space-y-0.5 py-1.5">
-              {group.map((item) => {
-                const active =
-                  item.href === '/admin/rules'
-                    ? pathname?.startsWith('/admin')
+          {visibleCategories.map((cat) => (
+            <div key={cat.id} className="space-y-0.5 py-1.5">
+              {!collapsed && (
+                <div className="flex items-center justify-between px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <span className="truncate">{cat.title}</span>
+                  <HelpBubble text={cat.help} title={cat.title} align="left" />
+                </div>
+              )}
+              {cat.items.map((item) => {
+                const isDispatchLists = item.href === '/admin/dispatch-lists'
+                const active = isDispatchLists
+                  ? pathname === '/admin/dispatch-lists' || pathname?.startsWith('/admin/dispatch-lists/')
+                  : item.href === '/admin/rules'
+                    ? pathname?.startsWith('/admin') && !pathname?.startsWith('/admin/dispatch-lists')
                     : pathname === item.href ||
                       (item.href !== '/dispatch' && pathname?.startsWith(item.href))
                 return (
@@ -380,7 +496,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-48 flex-col border-r border-slate-800 bg-[#18202C] shadow-2xl"
+            className="flex h-full w-52 flex-col border-r border-slate-800 bg-[#18202C] shadow-2xl"
           >
             <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-2.5">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -397,12 +513,18 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <nav className="flex-1 divide-y divide-slate-800/80 overflow-y-auto px-2 py-1.5 text-xs">
-              {navGroups.map((group, idx) => (
-                <div key={idx} className="space-y-0.5 py-1.5">
-                  {group.map((item) => {
-                    const active =
-                      item.href === '/admin/rules'
-                        ? pathname?.startsWith('/admin')
+              {visibleCategories.map((cat) => (
+                <div key={cat.id} className="space-y-0.5 py-1.5">
+                  <div className="flex items-center justify-between px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <span className="truncate">{cat.title}</span>
+                    <HelpBubble text={cat.help} title={cat.title} align="left" />
+                  </div>
+                  {cat.items.map((item) => {
+                    const isDispatchLists = item.href === '/admin/dispatch-lists'
+                    const active = isDispatchLists
+                      ? pathname === '/admin/dispatch-lists' || pathname?.startsWith('/admin/dispatch-lists/')
+                      : item.href === '/admin/rules'
+                        ? pathname?.startsWith('/admin') && !pathname?.startsWith('/admin/dispatch-lists')
                         : pathname === item.href ||
                           (item.href !== '/dispatch' && pathname?.startsWith(item.href))
                     return (

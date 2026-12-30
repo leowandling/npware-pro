@@ -62,6 +62,7 @@ const DispatchPhoneAndSignInModal = dynamic(() => import('@/components/DispatchP
 import { ShowPipelineBar } from '@/components/ShowPipelineBar'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
 import { VenueMapCard, type VenueMapRecord } from '@/components/VenueMapField'
+import { ShowNotesAndDocuments } from '@/components/ShowNotesAndDocuments'
 const VenueEditModal = dynamic(() => import('@/components/VenueEditModal').then((m) => m.VenueEditModal), { ssr: false })
 import { SlideOverDrawer } from '@/components/ui/SlideOverDrawer'
 import {
@@ -3912,6 +3913,9 @@ function ShowDispatchInner() {
               </div>
             </div>
           </div>
+
+          {/* Audit Notes & Show Documents Section */}
+          <ShowNotesAndDocuments showId={showId} />
         </div>
       )}
 

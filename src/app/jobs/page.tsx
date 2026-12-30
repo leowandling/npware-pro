@@ -1,4 +1,3 @@
-export const dynamic = 'force-dynamic'
 import { createClient } from '@supabase/supabase-js'
 import { JobsClient, type JobDirectoryRow } from './JobsClient'
 

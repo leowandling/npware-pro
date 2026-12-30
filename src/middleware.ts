@@ -121,8 +121,24 @@ export async function middleware(req: NextRequest) {
       }
     }
 
-    if (role !== 'admin' && String(appRole).toLowerCase().trim() !== 'admin') {
-      return NextResponse.redirect(new URL('/dispatch?error=admin_only', req.url))
+    const appMeta = (userData.user.app_metadata || {}) as Record<string, unknown>
+    const userMeta = (userData.user.user_metadata || {}) as Record<string, unknown>
+    const isDispatcherFlag = Boolean(appMeta.is_dispatcher || userMeta.is_dispatcher)
+
+    const isAdmin = role === 'admin' || String(appRole).toLowerCase().trim() === 'admin'
+    const isDispatcher = role === 'dispatcher' || role === 'dispatch' || isDispatcherFlag
+
+    const isDispatchListsPath =
+      pathname === '/admin/dispatch-lists' || pathname.startsWith('/admin/dispatch-lists/')
+
+    if (isDispatchListsPath) {
+      if (!isAdmin && !isDispatcher) {
+        return NextResponse.redirect(new URL('/dispatch?error=unauthorized', req.url))
+      }
+    } else {
+      if (!isAdmin) {
+        return NextResponse.redirect(new URL('/dispatch?error=admin_only', req.url))
+      }
     }
   }
 
