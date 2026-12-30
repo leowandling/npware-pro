@@ -274,7 +274,7 @@ export function findDoubleBooking(
   targetCallIds?: Iterable<string>,
   fallbackShowName?: string | null,
   currentShowId?: string | number | null
-): { showName: string; jobNumber?: string; status: string } | null {
+): { showName: string; jobNumber?: string; status: string; timeRange?: string } | null {
   const excludedCallIds = new Set<string>([targetCallId])
   if (targetCallIds) {
     for (const id of targetCallIds) excludedCallIds.add(String(id))
@@ -299,10 +299,18 @@ export function findDoubleBooking(
         String(otherCall.show_id) === String(currentShowId)
           ? fallbackShowName
           : null
+      const fmtT = (iso?: string | null) => {
+        if (!iso) return ''
+        const d = new Date(iso)
+        return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      }
+      const sT = fmtT(otherCall.call_start)
+      const eT = fmtT(otherCall.call_end) || defaultCallEndTime
       return {
         showName: String(sh?.project_name || sh?.job_number || sameShowFallback || 'Other Show').trim(),
         jobNumber: sh?.job_number ? String(sh.job_number) : undefined,
         status: st.toLowerCase(),
+        timeRange: sT ? `${sT} - ${eT}` : undefined,
       }
     }
   }
@@ -401,17 +409,21 @@ export function resolveCandidateStatus(params: {
     : false
 
   if (booked) {
+    const code = booked.status === 'confirmed' ? '[C]' : '[O]'
+    const jobPrefix = booked.jobNumber ? `${code} ${booked.jobNumber} - ` : `${code} `
     const showTitle = booked.jobNumber ? `${booked.showName} (#${booked.jobNumber})` : booked.showName
     return {
       kind: 'BOOKED',
-      label: `Booked: ${booked.showName}`,
+      label: `${jobPrefix}${booked.showName}`,
       showName: booked.showName,
       jobNumber: booked.jobNumber,
       hasVacationBlock: Boolean(vacation),
       conflictStatus: booked.status,
-      detail: vacation
-        ? `Booked on ${showTitle} (${booked.status}) • Also blocked: ${vacation.reason}`
-        : `Booked on ${showTitle} (${booked.status})`,
+      detail: booked.timeRange
+        ? `${booked.timeRange}${vacation ? ` • Also: ${vacation.reason}` : ''}`
+        : vacation
+          ? `Booked on ${showTitle} (${booked.status}) • Also blocked: ${vacation.reason}`
+          : `Booked on ${showTitle} (${booked.status})`,
     }
   }
 

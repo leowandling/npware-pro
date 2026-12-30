@@ -125,24 +125,30 @@ function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) 
       </div>
     )
   }
+  if (status.kind === 'BOOKED') {
+    return (
+      <div
+        title={`${status.label}${status.detail ? ` (${status.detail})` : ''}`}
+        className="flex w-full flex-col items-center justify-center rounded-md border border-orange-400/80 bg-[#ea580c] px-2.5 py-1.5 text-center text-white shadow-sm"
+      >
+        <span className="w-full truncate text-[11px] font-extrabold leading-tight">
+          {status.label}
+        </span>
+        {status.detail && (
+          <span className="mt-0.5 w-full truncate font-mono text-[10px] font-bold text-orange-100 leading-tight">
+            {status.detail}
+          </span>
+        )}
+      </div>
+    )
+  }
   return (
     <div
       title={status.detail || status.label}
-      className={`flex w-full items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] ${style.badge}`}
+      className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-center text-[11px] font-bold ${style.badge}`}
     >
-      <div className="flex min-w-0 items-center gap-1.5">
-        {status.kind === 'BOOKED' ? (
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-300" />
-        ) : status.kind === 'VACATION' ? (
-          <Ban className="h-3.5 w-3.5 shrink-0 text-slate-300" />
-        ) : null}
-        <span className="truncate">{status.label}</span>
-      </div>
-      {status.kind === 'BOOKED' && (
-        <span className="shrink-0 rounded border border-orange-400/50 bg-orange-900/90 px-1 py-0.2 text-[9px] font-extrabold uppercase text-orange-100">
-          {status.hasVacationBlock ? 'Blocked' : 'Conflict'}
-        </span>
-      )}
+      {status.kind === 'VACATION' && <Ban className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
+      <span className="truncate">{status.label}</span>
     </div>
   )
 }
@@ -1143,7 +1149,7 @@ export function CallAssignDrawer({
                 </div>
 
                 {/* Candidate Identity + Preferred Contact Pill + Quick Actions */}
-                <div className="col-span-4 flex min-w-0 items-center justify-between gap-1.5">
+                <div className="col-span-3 flex min-w-0 items-center justify-between gap-1.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       {onInspectEmployee ? (
@@ -1294,7 +1300,7 @@ export function CallAssignDrawer({
                 </div>
 
                 {/* 5-State Color-Coded Candidate Status Badge */}
-                <div className="col-span-2 flex min-w-0 items-center justify-end">
+                <div className="col-span-3 flex min-w-0 items-center justify-end">
                   <CandidateStatusBadge status={w.statusInfo} />
                 </div>
               </div>
