@@ -430,7 +430,6 @@ export default function NewJobCallSheetPage() {
       const vens = ((v.data || []) as NewJobVenue[]).sort((a, b) => venName(a).localeCompare(venName(b)))
       setEmployers(emps); setVenues(vens); setSkills((s.data || []) as NewJobSkill[]); setOverrides((ov.data || []) as NewJobPositionOverride[]); setPositions((p.data || []) as NewJobPosition[]); setRateSheets(((rs.data || []) as Array<Omit<NewJobRateSheet, 'name'> & { name?: string | null }>).map((c) => ({ ...c, name: c.contract_name || c.name || c.title || 'Unnamed Rate Sheet' }))); setMasterContracts(((mc.data || []) as NewJobMasterCba[]).sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }))); setLevelRates((lr.data || []) as NewJobLevelRate[])
       setAllShows((sh.data || []) as NewJobShowSummary[])
-      setCrewOptions(((cw?.data || []) as Array<Record<string, unknown>>).map((w) => ({ id: String(w.id), label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}` })))
     })
   }, [])
 
