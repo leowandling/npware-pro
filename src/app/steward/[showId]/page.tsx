@@ -1465,52 +1465,6 @@ function StewardReconciliationInner() {
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">
-          <span className="font-bold text-cyan-300">Payroll Blocks:</span>
-          {payrollPeriods.map((pp) => (
-            <div
-              key={pp.id}
-              className={`flex flex-wrap items-center gap-1.5 rounded border px-2 py-1 ${
-                pp.active
-                  ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow'
-                  : 'border-slate-700 bg-slate-950/70 text-slate-300'
-              }`}
-            >
-              <label
-                className="flex cursor-pointer select-none items-center gap-1 font-bold"
-                title="Check to scope Grid, Vacation (Vac), Benefits & ABI Export strictly to this Payroll Block"
-              >
-                <input
-                  type="checkbox"
-                  checked={pp.active}
-                  onChange={(e) => {
-                    const next = payrollPeriods.map((x) =>
-                      x.id === pp.id
-                        ? { ...x, active: e.target.checked }
-                        : { ...x, active: false }
-                    )
-                    void persistPayrollPeriods(next)
-                  }}
-                />
-                <span>Payroll {pp.id}</span>
-              </label>
-              <input
-                type="date"
-                value={pp.start}
-                title={`Payroll ${pp.id} Start Date`}
-                onChange={(e) => {
-                  const next = payrollPeriods.map((x) =>
-                    x.id === pp.id ? { ...x, start: e.target.value } : x
-                  )
-                  void persistPayrollPeriods(next)
-                }}
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white [color-scheme:dark]"
-              />
-              <span className="text-slate-500">&rarr;</span>
-              <input
-                type="date"
-                value={pp.end}
-                title={`Payroll ${pp.id} End Date`}
                 onChange={(e) => {
                   const next = payrollPeriods.map((x) =>
                     x.id === pp.id ? { ...x, end: e.target.value } : x
@@ -1656,6 +1610,52 @@ function StewardReconciliationInner() {
         </div>
 
 
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+          <span className="font-bold text-cyan-300">Payroll Blocks:</span>
+          {payrollPeriods.map((pp) => (
+            <div
+              key={pp.id}
+              className={`flex flex-wrap items-center gap-1.5 rounded border px-2 py-1 ${
+                pp.active
+                  ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow'
+                  : 'border-slate-700 bg-slate-950/70 text-slate-300'
+              }`}
+            >
+              <label
+                className="flex cursor-pointer select-none items-center gap-1 font-bold"
+                title="Check to scope Grid, Vacation (Vac), Benefits & ABI Export strictly to this Payroll Block"
+              >
+                <input
+                  type="checkbox"
+                  checked={pp.active}
+                  onChange={(e) => {
+                    const next = payrollPeriods.map((x) =>
+                      x.id === pp.id
+                        ? { ...x, active: e.target.checked }
+                        : { ...x, active: false }
+                    )
+                    void persistPayrollPeriods(next)
+                  }}
+                />
+                <span>Payroll {pp.id}</span>
+              </label>
+              <input
+                type="date"
+                value={pp.start}
+                title={`Payroll ${pp.id} Start Date`}
+                onChange={(e) => {
+                  const next = payrollPeriods.map((x) =>
+                    x.id === pp.id ? { ...x, start: e.target.value } : x
+                  )
+                  void persistPayrollPeriods(next)
+                }}
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white [color-scheme:dark]"
+              />
+              <span className="text-slate-500">&rarr;</span>
+              <input
+                type="date"
+                value={pp.end}
+                title={`Payroll ${pp.id} End Date`}
       {activeTab === 'ABI' ? (
         <AbiQuickEntryView
           show={show}
