@@ -315,6 +315,7 @@ function StewardReconciliationInner() {
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriodBlock[]>(createDefaultPayrollPeriods)
   const periodsLoadedRef = useRef(false)
   const [dateFilter, setDateFilter] = useState<string>('ALL')
+  const autoDayPickedRef = useRef(false)
   const [showArchived, setShowArchived] = useState(false)
   const [adpDone, setAdpDone] = useState<Set<string>>(new Set())
   const [drafts, setDrafts] = useState<Record<string, StewardDraftPatch>>({})
@@ -448,15 +449,38 @@ function StewardReconciliationInner() {
     setEntries(entRows);
     setSplitShifts((splitsRes?.data || []) as SplitShiftItem[]);
     setCalls(lcRows);
+    if (!autoDayPickedRef.current && lcRows.length > 60) {
+      const days = Array.from(new Set(lcRows.map((x) => (x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '')).filter(Boolean))).sort();
+      if (days.length > 1) {
+        setDateFilter(days[0]);
+        autoDayPickedRef.current = true;
+      }
+    }
     setAssignments(flatAsg);
     setLevelRates(embeddedRates);
     setPosOverrides(embeddedOverrides);
+    const nextCrewArr = Array.from(scopedCrew.values());
     setCrew((prev) => {
-      if (prev.length === 0) return Array.from(scopedCrew.values());
+      if (prev.length === 0) return nextCrewArr;
       const merged = new Map(prev.map((x) => [String(x.id), x]));
       scopedCrew.forEach((v, k) => merged.set(k, v));
       return Array.from(merged.values());
     });
+    try {
+      sessionStorage.setItem(
+        `np_steward_snap_${showId}`,
+        JSON.stringify({
+          show: showData,
+          employer: empObj,
+          entries: entRows,
+          calls: lcRows,
+          assignments: flatAsg,
+          crew: nextCrewArr,
+          levelRates: embeddedRates,
+          posOverrides: embeddedOverrides,
+        })
+      );
+    } catch {}
 
     if (showData?.report_col_labels && typeof showData.report_col_labels === 'object') setColLabels(showData.report_col_labels);
     if (showData && !periodsLoadedRef.current) {
@@ -504,6 +528,20 @@ function StewardReconciliationInner() {
   }, [showId])
   useEffect(() => {
     let active = true;
+    try {
+      const rawSnap = sessionStorage.getItem(`np_steward_snap_${showId}`);
+      if (rawSnap) {
+        const snap = JSON.parse(rawSnap);
+        if (snap?.show) setShow(snap.show);
+        if (snap?.employer) setEmployer(snap.employer);
+        if (Array.isArray(snap?.entries)) setEntries(snap.entries);
+        if (Array.isArray(snap?.calls)) setCalls(snap.calls);
+        if (Array.isArray(snap?.assignments)) setAssignments(snap.assignments);
+        if (Array.isArray(snap?.crew)) setCrew(snap.crew);
+        if (Array.isArray(snap?.levelRates)) setLevelRates(snap.levelRates);
+        if (Array.isArray(snap?.posOverrides)) setPosOverrides(snap.posOverrides);
+      }
+    } catch {}
     void Promise.resolve().then(() => {
       if (active) void load();
     });

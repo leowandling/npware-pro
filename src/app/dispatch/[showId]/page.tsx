@@ -277,26 +277,10 @@ function ShowDispatchInner() {
   const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(new Set())
   const [actionShelfCollapsed, setActionShelfCollapsed] = useState(true)
 
-  // Dispatch Call Timers & Top-Right Controls
-  const [globalTimerSeconds, setGlobalTimerSeconds] = useState(0)
-  const [jobTimerSeconds, setJobTimerSeconds] = useState(0)
+  // Dispatch Call Timers & Top-Right Controls (isolated from 780-row tree)
+  const [timerResetKey, setTimerResetKey] = useState(0)
   const [autofillMetric, setAutofillMetric] = useState<'seniority' | 'low_hours' | 'participation' | 'continuity'>('seniority')
   const [autofillEnabled, setAutofillEnabled] = useState(true)
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setGlobalTimerSeconds((s) => s + 1)
-      setJobTimerSeconds((s) => s + 1)
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [])
-
-  const formatTimer = useCallback((totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600)
-    const m = Math.floor((totalSeconds % 3600) / 60)
-    const s = totalSeconds % 60
-    return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':')
-  }, [])
 
   const [batchNotifyModalOpen, setBatchNotifyModalOpen] = useState(false)
   const [batchNotifyTargetAsg, setBatchNotifyTargetAsg] = useState<CallAssignmentRecord | null>(null)
@@ -454,7 +438,9 @@ function ShowDispatchInner() {
     setOrgSettings(orgData)
     if (embeddedRates.length > 0) setLevelRates(embeddedRates)
     if (embeddedOverrides.length > 0) setPosOverrides(embeddedOverrides)
-    setCrew(Array.from(crewByIdRef.current.values()))
+    const crewArr = Array.from(crewByIdRef.current.values())
+    setCrew(crewArr)
+    try { sessionStorage.setItem(`np_dispatch_snap_`, JSON.stringify({ show: rawShow, employer: empObj, venue: venObj, calls: rawCalls, assignments: flatAsg, crew: crewArr })) } catch {}
   }, [showId])
 
   // Lazy conflict/list context loader (runs ONCE per show when first drawer or Autofill opens)
@@ -701,6 +687,7 @@ function ShowDispatchInner() {
   useEffect(() => {
     let active = true
     let warmTimer: ReturnType<typeof setTimeout> | null = null
+    try { const s = JSON.parse(sessionStorage.getItem(`np_dispatch_snap_`) || 'null'); if (s?.show) { setShow(s.show); setEmployer(s.employer || null); setVenue(s.venue || null); setCalls(s.calls || []); setAssignments(s.assignments || []); setCrew(s.crew || []) } } catch {}
     const run = async () => {
       if (!active) return
       await load()
@@ -3226,25 +3213,7 @@ function ShowDispatchInner() {
 
           {/* Top-Right Dispatch Controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            {/* Global Call Timer */}
-            <div
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm"
-              title="Global Call Timer (HH:MM:SS) - Tracks active dispatch session"
-            >
-              <Clock className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Global:</span>
-              <span className="font-bold text-cyan-300">{formatTimer(globalTimerSeconds)}</span>
-            </div>
-
-            {/* Job Call Timer */}
-            <div
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm"
-              title="Job Call Timer (HH:MM:SS) - Tracks active time working on this show"
-            >
-              <Clock className="h-3.5 w-3.5 text-amber-400" />
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Job:</span>
-              <span className="font-bold text-amber-300">{formatTimer(jobTimerSeconds)}</span>
-            </div>
+            <DispatchTimers resetKey={timerResetKey} />
 
             {/* Select Autofill Metric */}
             <div className="flex items-center gap-1.5">
@@ -4759,6 +4728,30 @@ function ShowDispatchInner() {
         )
       })()}
     </div>
+  )
+}
+
+function DispatchTimers({ resetKey }: { resetKey: number }) {
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    setSec(0)
+    const t = setInterval(() => setSec((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [resetKey])
+  const fmt = (n: number) => [Math.floor(n / 3600), Math.floor((n % 3600) / 60), n % 60].map((v) => String(v).padStart(2, '0')).join(':')
+  return (
+    <>
+      <div className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm" title="Global Call Timer (HH:MM:SS)">
+        <Clock className="h-3.5 w-3.5 text-cyan-400" />
+        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Global:</span>
+        <span className="font-bold text-cyan-300">{fmt(sec)}</span>
+      </div>
+      <div className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 font-mono shadow-sm" title="Job Call Timer (HH:MM:SS)">
+        <Clock className="h-3.5 w-3.5 text-amber-400" />
+        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Job:</span>
+        <span className="font-bold text-amber-300">{fmt(sec)}</span>
+      </div>
+    </>
   )
 }
 
