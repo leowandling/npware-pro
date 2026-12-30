@@ -1,4 +1,3 @@
-import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 'use client'
 import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 
@@ -98,10 +97,85 @@ export default function EditJobPage() {
   const [masterContractId, setMasterContractId] = useState('')
   const [rateSheetId, setRateSheetId] = useState('')
   const [venueId, setVenueId] = useState('')
-  const [ownerStewardId, setOwnerStewardId] = useState('')
-  const [crewOptions, setCrewOptions] = useState<Array<{ id: string; label: string }>>([])
+  const [jobCreatorLabel, setJobCreatorLabel] = useState<string | null>(null)
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [status, setStatus] = useState('OPEN')
+  const [notes, setNotes] = useState('')
+
   useEffect(() => {
-    void fetchStewardSkillCrew(supabase).then((rows) => setCrewOptions(rows))` : ''
+    let active = true
+    const load = async () => {
+      setLoading(true)
+      setErr('')
+      const [showRes, empRes, venRes, mcRes, rsRes] = await Promise.all([
+        supabase
+          .from('shows')
+          .select(
+            'id, project_name, job_number, emp_job_number, employer_id, payroll_company_id, venue_id, master_contract_id, rate_sheet_id, contract_id, start_date, end_date, status, notes'
+          )
+          .eq('id', showId)
+          .single(),
+        supabase.from('employers').select('id, legal_name'),
+        supabase.from('venues').select('id, venue_name'),
+        supabase
+          .from('master_contracts')
+          .select('id, title, employer_id, contract_start_date, contract_end_date, is_test')
+          .order('title'),
+        supabase
+          .from('contracts')
+          .select('id, contract_name, is_active, employer_id, parent_contract_id')
+          .order('contract_name'),
+      ])
+      if (!active) return
+
+      if (showRes.error || !showRes.data) {
+        setErr(showRes.error?.message || 'Could not load show details.')
+        setLoading(false)
+        return
+      }
+
+      const sh = showRes.data as EditJobShowRow
+      const emps = ((empRes.data || []) as EditJobEmployer[]).sort((a, b) =>
+        getEmployerName(a).localeCompare(getEmployerName(b))
+      )
+      const vens = ((venRes.data || []) as EditJobVenue[]).sort((a, b) =>
+        getVenueName(a).localeCompare(getVenueName(b))
+      )
+      const mcs = ((mcRes.data || []) as EditJobMasterCba[]).sort((a, b) =>
+        String(a.title || '').localeCompare(String(b.title || ''), undefined, {
+          sensitivity: 'base',
+        })
+      )
+      const sheets = ((rsRes.data || []) as Array<Omit<EditJobRateSheet, 'name'> & { name?: string | null }>).map(
+        (c) => ({
+          ...c,
+          id: String(c.id),
+          name: c.contract_name || c.name || c.title || 'Unnamed Rate Sheet',
+        })
+      )
+
+      const initialSheetId = String(sh.rate_sheet_id || sh.contract_id || '')
+      const initialSheet = sheets.find((s) => String(s.id) === initialSheetId)
+      const initialCbaId = String(sh.master_contract_id || initialSheet?.parent_contract_id || '')
+
+      setEmployers(emps)
+      setVenues(vens)
+      setMasterContracts(mcs)
+      setRateSheets(sheets)
+
+      const rawCreatorId = (sh as unknown as Record<string, unknown>).created_by as string | null | undefined
+      const rawCreatedAt = (sh as unknown as Record<string, unknown>).created_at as string | null | undefined
+      if (rawCreatorId) {
+        void Promise.all([
+          supabase.from('user_profiles').select('*').eq('user_id', rawCreatorId).maybeSingle(),
+          supabase.from('user_profiles').select('*').eq('id', rawCreatorId).maybeSingle(),
+          supabase.from('crew_members').select('first_name, last_name, full_name').eq('auth_user_id', rawCreatorId).maybeSingle(),
+        ]).then(([p1, p2Res, cRes]) => {
+          const pr = (p1.data || p2Res.data || {}) as Record<string, unknown>
+          const cr = (cRes.data || {}) as Record<string, unknown>
+          const nm = String(pr.full_name || [pr.first_name, pr.last_name].filter(Boolean).join(' ') || cr.full_name || [cr.first_name, cr.last_name].filter(Boolean).join(' ') || '').trim()
+          const dt = rawCreatedAt ? ` (${new Date(rawCreatedAt).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })})` : ''
           if (nm) setJobCreatorLabel(`Created by: ${nm}${dt}`)
         })
       }
