@@ -1117,7 +1117,9 @@ export default function NewJobCallSheetPage() {
     if (!finalProjectName) { setErr('Please enter a Show / Event Name.'); return; }
     setSaving(true); setErr('');
     try {
+      const { data: authData } = await supabase.auth.getUser()
       const { data: sh, error: sErr } = await supabase.from('shows').insert({
+        created_by: authData?.user?.id || undefined,
         project_name: finalProjectName, job_number: manualJobNum && String(jobNumber ?? '') ? String(jobNumber ?? '') : null, emp_job_number: String(empJobNumber ?? '') || null, employer_id: employerId || null,
         payroll_company_id: payrollCompanyId || employerId || null, venue_id: venueId || null, contract_id: rateSheetId || null, rate_sheet_id: rateSheetId || null,
         master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,

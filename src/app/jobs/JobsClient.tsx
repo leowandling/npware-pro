@@ -19,10 +19,13 @@ export interface JobDirectoryRow {
   project_name: string
   start_date: string | null
   end_date: string | null
+  created_by?: string | null
   venue_name: string | null | undefined
   employer_name: string | null | undefined
   call_rows: number
   crew_total: number
+  created_by_name?: string | null
+  created_by_initials?: string | null
 }
 
 interface RawShowQueryRow {
@@ -31,6 +34,7 @@ interface RawShowQueryRow {
   project_name: string
   start_date: string | null
   end_date: string | null
+  created_by?: string | null
   venues?: { venue_name: string | null } | Array<{ venue_name: string | null }> | null
   employers?: { legal_name: string | null } | Array<{ legal_name: string | null }> | null
   labor_calls?: Array<{ headcount_needed: number | null; cancelled_at: string | null }> | null
@@ -99,7 +103,7 @@ export function JobsClient({
     let q = supabase
       .from('shows')
       .select(
-        'id, job_number, project_name, start_date, end_date, venues(venue_name), employers!shows_employer_id_fkey(legal_name), labor_calls(headcount_needed, cancelled_at)',
+        'id, job_number, project_name, start_date, end_date, created_by, venues(venue_name), employers!shows_employer_id_fkey(legal_name), labor_calls(headcount_needed, cancelled_at)',
         { count: term ? 'exact' : 'estimated' }
       )
       .order('start_date', { ascending: false })
@@ -325,7 +329,7 @@ export function JobsClient({
               <th className="p-2.5">Venue</th>
               <th className="p-2.5">Employer</th>
               <th className="p-2.5">Dates</th>
-              <th className="p-2.5">Calls / Crew</th>
+              <th className="p-2.5">Calls / Crew</th>`r`n              <th className="p-2.5">Created By</th>
               <th className="p-2.5 text-right">Actions</th>
             </tr>
           </thead>
