@@ -3219,7 +3219,7 @@ function ShowDispatchInner() {
             <div className="flex items-center gap-1.5">
               <span className="text-slate-400 font-semibold">Steward:</span>
               <select
-                value={show.owner_steward_id || ''}
+                value={String(show.owner_steward_id || '')}
                 disabled={savingSteward}
                 onChange={(e) => void handleInlineStewardChange(e.target.value)}
                 title="Select or change the Job Steward for this show (updates green Event badge & Steward Grid)"
