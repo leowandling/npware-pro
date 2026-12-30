@@ -367,22 +367,8 @@ function ShowDispatchInner() {
   )
 
   const load = useCallback(async () => {
-    const [sh, lc, skData, posData, orgData] = await Promise.all([
-      supabase
-        .from('shows')
-        .select(
-          'id, project_name, job_number, status, pipeline_stage, start_date, end_date, created_by, created_at, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)'
-        )
-        .eq('id', showId)
-        .single(),
-      supabase
-        .from('labor_calls')
-        .select(
-          'id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at, call_assignments(id, call_id, employee_id, status, response_code, notes, needs_reconfirmation, reconfirmation_sent_at, offered_at, responded_at, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, notify_enabled, auth_user_id))'
-        )
-        .eq('show_id', showId)
-        .is('cancelled_at', null)
-        .order('call_start'),
+    const [bundleRes, skData, posData, orgData] = await Promise.all([
+      supabase.rpc('get_dispatch_show_bundle', { p_show_id: showId }),
       getSessionCached<SkillRecord[]>('np_dispatch_skills_v1', async () => {
         const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
         return (data || []) as SkillRecord[]
@@ -403,6 +389,19 @@ function ShowDispatchInner() {
         return (data || null) as OrgSettingsRecord | null
       }),
     ])
+
+    type DispatchBundle = { show?: unknown; labor_calls?: unknown[] } | null
+    const bundle = (!bundleRes.error ? (bundleRes.data as DispatchBundle) : null)
+    let sh: { data: unknown; error: { message: string } | null } = { data: bundle?.show ?? null, error: null }
+    let lc: { data: unknown[] | null; error: { message: string } | null } = { data: bundle?.labor_calls ?? [], error: null }
+    if (bundleRes.error || !bundle?.show) {
+      const [shFb, lcFb] = await Promise.all([
+        supabase.from('shows').select('id, project_name, job_number, status, pipeline_stage, start_date, end_date, created_by, created_at, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)').eq('id', showId).single(),
+        supabase.from('labor_calls').select('id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at, call_assignments(id, call_id, employee_id, status, response_code, notes, needs_reconfirmation, reconfirmation_sent_at, offered_at, responded_at, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, notify_enabled, auth_user_id))').eq('show_id', showId).is('cancelled_at', null).order('call_start'),
+      ])
+      sh = shFb
+      lc = lcFb
+    }
 
     if (sh.error) setErrBanner(`Show load error: ${sh.error.message}`)
     if (lc.error) setErrBanner(`Labor calls load error: ${lc.error.message}`)

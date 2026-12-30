@@ -401,31 +401,27 @@ function StewardReconciliationInner() {
       return fresh;
     };
 
-    const [sh, ctRows, posRows, ent, lc, orgData, splitsRes] = await Promise.all([
-      supabase
-        .from('shows')
-        .select('id, project_name, event_series, job_number, status, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, report_col_labels, payroll_periods, pay_start_1, pay_end_1, event_id_p1, pay_start_2, pay_end_2, event_id_p2, venues(venue_name), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))')
-        .eq('id', showId)
-        .single(),
+    const [bundleRes, ctRows, posRows, orgData] = await Promise.all([
+      supabase.rpc('get_steward_show_bundle', { p_show_id: showId }),
       getCached<StewardContractRecord[]>('np_contracts_v4', async () => ((await supabase.from('contracts').select('id, parent_contract_id, contract_name, is_active, contract_end_date, vac_plan_rate, flex_plan_rate, ret_plan_rate, dues_rate, meal_penalty_trigger_hours, turnaround_window_hours, rules_json, parsing_rules, notes').order('contract_name')).data || []) as StewardContractRecord[]),
       getCached<StewardPositionRecord[]>('np_positions_v2', async () => ((await supabase.from('positions').select('id, position_title, level_number').order('position_title')).data || []) as StewardPositionRecord[]),
-      supabase
-        .from('steward_time_entries')
-        .select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn)')
-        .eq('show_id', showId),
-      supabase
-        .from('labor_calls')
-        .select('id, show_id, position_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, archived_position_title, call_assignments(id, call_id, employee_id, status, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn))')
-        .eq('show_id', showId)
-        .is('cancelled_at', null)
-        .order('call_start'),
       getCached<{ hdr_multiplier?: number | null } | null>('np_steward_org_v1', async () => ((await supabase.from('org_settings').select('hdr_multiplier').limit(1).maybeSingle()).data as { hdr_multiplier?: number | null } | null) || null),
-      supabase
-        .from('steward_shift_splits')
-        .select('id, row_key, show_id, employee_id, date_worked, entry_id, position_id, split_index, start_time, end_time, meals, st_hours, ot_hours, dt_hours, hdr_hours, mp_hours, num_show_calls, show_call_rate, num_ext_shows, base_rate')
-        .eq('show_id', showId)
-        .order('split_index', { ascending: true }),
     ]);
+    type StewardBundle = { show?: unknown; time_entries?: unknown[]; labor_calls?: unknown[]; shift_splits?: unknown[] };
+    const bundle = (bundleRes.error ? undefined : bundleRes.data) as StewardBundle;
+    let sh: { data: unknown } = { data: bundle?.show ?? null };
+    let ent: { data: unknown[] } = { data: bundle?.time_entries ?? [] };
+    let lc: { data: unknown[] } = { data: bundle?.labor_calls ?? [] };
+    let splitsRes: { data: unknown[] } = { data: bundle?.shift_splits ?? [] };
+    if (bundleRes.error ? true : !bundle?.show) {
+      const [shFb, entFb, lcFb, spFb] = await Promise.all([
+        supabase.from('shows').select('id, project_name, event_series, job_number, status, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, report_col_labels, payroll_periods, pay_start_1, pay_end_1, event_id_p1, pay_start_2, pay_end_2, event_id_p2, venues(venue_name), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))').eq('id', showId).single(),
+        supabase.from('steward_time_entries').select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn)').eq('show_id', showId),
+        supabase.from('labor_calls').select('id, show_id, position_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, archived_position_title, call_assignments(id, call_id, employee_id, status, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn))').eq('show_id', showId).is('cancelled_at', null).order('call_start'),
+        supabase.from('steward_shift_splits').select('id, row_key, show_id, employee_id, date_worked, entry_id, position_id, split_index, start_time, end_time, meals, st_hours, ot_hours, dt_hours, hdr_hours, mp_hours, num_show_calls, show_call_rate, num_ext_shows, base_rate').eq('show_id', showId).order('split_index', { ascending: true }),
+      ]);
+      sh = { data: shFb.data ?? null }; ent = { data: entFb.data ?? [] }; lc = { data: lcFb.data ?? [] }; splitsRes = { data: spFb.data ?? [] };
+    }
 
     const showData: StewardShowRecord | null = (sh.data as StewardShowRecord | null) || null;
     const empObj = showData?.employers
