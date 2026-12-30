@@ -43,6 +43,12 @@ export interface DispatchDayTableProps {
   dayLabel: string
   dayRows: DispatchDisplayRow[]
   fillMode: 'INDIVIDUAL' | 'GROUPED'
+  groupMode: 'DATE' | 'POSITION'
+  showDays: string[]
+  jumpDay: string
+  onChangeFillMode: (m: 'INDIVIDUAL' | 'GROUPED') => void
+  onChangeGroupMode: (m: 'DATE' | 'POSITION') => void
+  onJumpDay: (d: string) => void
   busyAction: string | null
   changingPosRowKey: string | null
   defaultCallEndTime: string
@@ -244,12 +250,31 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
           <span className="font-bold text-white">{dayLabel}</span>
           <span className="font-mono text-[11px] text-slate-400">({dayRows.length} {fillMode === 'GROUPED' ? 'group' : 'slot'}{dayRows.length === 1 ? '' : 's'})</span>
         </div>
-        {dayStr !== 'UNSCHEDULED' && (
-          <div className="flex items-center gap-1.5">
-            <button type="button" disabled={busyAction !== null} onClick={() => props.onCloneDayQuick(dayStr)} className="rounded bg-indigo-600 px-2.5 py-1 font-bold text-white hover:bg-indigo-500 disabled:opacity-40">Clone Day +1d</button>
-            <button type="button" onClick={() => props.onOpenAdvClone(dayStr)} className="rounded border border-indigo-500/50 bg-slate-900 px-2 py-1 font-semibold text-indigo-200 hover:bg-indigo-950">Advance...</button>
+        <div className="flex flex-wrap items-center gap-2">
+          {props.showDays.length > 0 && (
+            <label className="flex items-center gap-1 text-[11px] text-slate-300">
+              <span className="text-slate-400">Day:</span>
+              <select value={props.jumpDay} onChange={(e) => props.onJumpDay(e.target.value)} className="h-7 rounded border border-slate-700 bg-slate-950 px-2 font-mono text-[11px] text-cyan-200">
+                <option value="">All ({props.showDays.length})</option>
+                {props.showDays.map((d, i) => (<option key={d} value={d}>Day {i + 1} • {d}</option>))}
+              </select>
+            </label>
+          )}
+          <div className="inline-flex h-7 items-center rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+            <button type="button" onClick={() => props.onChangeFillMode('INDIVIDUAL')} className={`h-6 rounded px-2 font-semibold transition ${fillMode === 'INDIVIDUAL' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Individual</button>
+            <button type="button" onClick={() => props.onChangeFillMode('GROUPED')} className={`h-6 rounded px-2 font-semibold transition ${fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Bulk</button>
           </div>
-        )}
+          <div className="inline-flex h-7 items-center rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+            <button type="button" onClick={() => props.onChangeGroupMode('DATE')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Time</button>
+            <button type="button" onClick={() => props.onChangeGroupMode('POSITION')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Position</button>
+          </div>
+          {dayStr !== 'UNSCHEDULED' && (
+            <div className="flex items-center gap-1.5">
+              <button type="button" disabled={busyAction !== null} onClick={() => props.onCloneDayQuick(dayStr)} className="rounded bg-indigo-600 px-2.5 py-1 font-bold text-white hover:bg-indigo-500 disabled:opacity-40">Clone Day +1d</button>
+              <button type="button" onClick={() => props.onOpenAdvClone(dayStr)} className="rounded border border-indigo-500/50 bg-slate-900 px-2 py-1 font-semibold text-indigo-200 hover:bg-indigo-950">Advance...</button>
+            </div>
+          )}
+        </div>
       </div>
       <div ref={scrollParentRef} className={shouldVirtualize ? 'max-h-[72vh] overflow-auto' : 'overflow-x-auto'}>
         <table className="w-full text-left">

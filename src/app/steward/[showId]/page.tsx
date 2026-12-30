@@ -1465,52 +1465,6 @@ function StewardReconciliationInner() {
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-800 pt-2.5">
-          {/* Mode Switcher: Reconciliation Grid vs A-Z ABI Quick-Entry */}
-          <div className="flex rounded-lg border border-cyan-500/50 bg-slate-950 p-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('GRID')}
-              className={`rounded-md px-3 py-1 font-bold transition ${
-                activeTab === 'GRID'
-                  ? 'bg-cyan-500 text-slate-950 shadow'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Steward Grid
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('ABI')}
-              className={`rounded-md px-3 py-1 font-bold transition ${
-                activeTab === 'ABI'
-                  ? 'bg-emerald-400 text-slate-950 shadow'
-                  : 'text-emerald-300 hover:text-emerald-200'
-              }`}
-            >
-              ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
-            </button>
-          </div>
-          <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
-            <span className="font-bold text-slate-400">Date:</span>
-            <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
-            <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
-            <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
-          </div>
-          {activeTab === 'GRID' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
-                <button type="button" onClick={() => setViewMode('POSITION')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
-                <button type="button" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
-                <button type="button" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
-                <button type="button" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
-              </div>
-              <button type="button" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
-                {groupBySkill ? '\u25BE Grouped by Skill' : '\u25B8 Group by Skill'}
-              </button>
-            </div>
-          )}
-        </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">
           <span className="font-bold text-cyan-300">Payroll Blocks:</span>
           {payrollPeriods.map((pp) => (
@@ -1654,6 +1608,53 @@ function StewardReconciliationInner() {
           })
         }}
       />
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+          {/* Mode Switcher: Reconciliation Grid vs A-Z ABI Quick-Entry */}
+          <div className="flex rounded-lg border border-cyan-500/50 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('GRID')}
+              className={`rounded-md px-3 py-1 font-bold transition ${
+                activeTab === 'GRID'
+                  ? 'bg-cyan-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Steward Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ABI')}
+              className={`rounded-md px-3 py-1 font-bold transition ${
+                activeTab === 'ABI'
+                  ? 'bg-emerald-400 text-slate-950 shadow'
+                  : 'text-emerald-300 hover:text-emerald-200'
+              }`}
+            >
+              ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
+            <span className="font-bold text-slate-400">Date:</span>
+            <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
+            <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
+            <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
+          </div>
+          {activeTab === 'GRID' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
+                <button type="button" onClick={() => setViewMode('POSITION')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
+                <button type="button" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
+                <button type="button" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
+                <button type="button" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
+              </div>
+              <button type="button" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
+                {groupBySkill ? '\u25BE Grouped by Skill' : '\u25B8 Group by Skill'}
+              </button>
+            </div>
+          )}
+        </div>
+
       {activeTab === 'ABI' ? (
         <AbiQuickEntryView
           show={show}
@@ -1667,7 +1668,7 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className={`w-full max-w-full rounded-lg border border-slate-800 bg-[#0F172A] ${shouldVirtualizeSteward ? "max-h-[75vh] overflow-auto" : "overflow-x-auto"}`}>
+      <div ref={stewardScrollRef} className={`w-full max-w-full rounded-b-lg border border-slate-800 bg-[#0F172A] ${shouldVirtualizeSteward ? "max-h-[75vh] overflow-auto" : "overflow-x-auto"}`}>
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">

@@ -2997,54 +2997,6 @@ function ShowDispatchInner() {
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {mainTab === 'calls' && (
               <>
-                <div className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFillMode('INDIVIDUAL')
-                      setAfSelectedKeys(new Set())
-                    }}
-                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
-                      fillMode === 'INDIVIDUAL' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Individual
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFillMode('GROUPED')
-                      setAfSelectedKeys(new Set())
-                    }}
-                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
-                      fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Bulk
-                  </button>
-                </div>
-
-                <div className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode('DATE')}
-                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
-                      groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    By Time
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode('POSITION')}
-                    className={`h-7 whitespace-nowrap rounded-md px-2.5 font-semibold transition ${
-                      groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    By Position
-                  </button>
-                </div>
-
                 {showDays.length > 0 && (
                   <button
                     type="button"
@@ -3299,60 +3251,6 @@ function ShowDispatchInner() {
           }}
         />
 
-        {/* Calls-specific Jump to Day + Autofill Toolbar */}
-        {mainTab === 'calls' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/60 pt-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Jump to Day */}
-              {showDays.length > 0 && (
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                  <span>View Day:</span>
-                  <select
-                    value={jumpDay}
-                    onChange={(e) => { setDidAutoSelectDay(true); handleJumpToDay(e.target.value) }}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200"
-                  >
-                    <option value="">All ({showDays.length} days)</option>
-                    {showDays.map((d, i) => (
-                      <option key={d} value={d}>
-                        Day {i + 1} • {d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-
-            {/* AF (Autofill) Batch Action */}
-            {selectedAfRows.length > 0 && (
-              <div className="flex items-center gap-1.5 rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1">
-                <select
-                  value={afStatusMode}
-                  onChange={(e) => setAfStatusMode(e.target.value as 'offered' | 'confirmed')}
-                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white"
-                >
-                  <option value="offered">AF as Offered</option>
-                  <option value="confirmed">AF as Confirmed</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={busyAction !== null || !autofillEnabled}
-                  onClick={() => runAutofillRows(selectedAfRows)}
-                  title={!autofillEnabled ? 'Autofill is turned OFF in Dispatch Controls' : 'Autofill selected open slots'}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {busyAction === 'autofill'
-                    ? 'Autofilling...'
-                    : !autofillEnabled
-                      ? `Autofill OFF (${selectedAfRows.length})`
-                      : `Autofill Selected (${selectedAfRows.length})`}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
         {/* ACTIVE NOTIFY / ACTION SHELF PANEL */}
         {/* Directly beneath "Jump to Day" dropdown bar and at bottom of top dispatch control box, immediately above the labor calls list */}
         {mainTab === 'calls' && renderActiveActionShelf()}
@@ -3378,6 +3276,20 @@ function ShowDispatchInner() {
       {/* CALLS TAB CONTENT */}
       {mainTab === 'calls' && (
         <>
+        {selectedAfRows.length > 0 && (
+          <div className="sticky top-0 z-30 flex items-center justify-end rounded-lg border border-emerald-500/50 bg-emerald-950/90 px-3 py-1.5 shadow-lg backdrop-blur">
+            <div className="flex items-center gap-1.5">
+              <select value={afStatusMode} onChange={(e) => setAfStatusMode(e.target.value as 'offered' | 'confirmed')} className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                <option value="offered">AF as Offered</option>
+                <option value="confirmed">AF as Confirmed</option>
+              </select>
+              <button type="button" disabled={busyAction !== null || !autofillEnabled} onClick={() => runAutofillRows(selectedAfRows)} className="inline-flex items-center gap-1 rounded bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40">
+                <Sparkles className="h-3 w-3" />
+                {busyAction === 'autofill' ? 'Autofilling...' : !autofillEnabled ? `Autofill OFF (${selectedAfRows.length})` : `Autofill Selected (${selectedAfRows.length})`}
+              </button>
+            </div>
+          </div>
+        )}
           {/* Automatic Reconfirmation Queue & One-Click Batch Notify Bar */}
           {(reconfirmQueue.length > 0 || reconfirmSentQueue.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/40 px-4 py-2.5 shadow-lg">
@@ -3478,6 +3390,12 @@ function ShowDispatchInner() {
               dayLabel={dayLabel}
               dayRows={dayRows}
               fillMode={fillMode}
+              groupMode={groupMode}
+              showDays={showDays}
+              jumpDay={jumpDay}
+              onChangeFillMode={(m) => { setFillMode(m); setAfSelectedKeys(new Set()) }}
+              onChangeGroupMode={setGroupMode}
+              onJumpDay={(d) => { setDidAutoSelectDay(true); handleJumpToDay(d) }}
               busyAction={busyAction}
               changingPosRowKey={changingPosRowKey}
               defaultCallEndTime={defaultCallEndTime}
