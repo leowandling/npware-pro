@@ -1,5 +1,5 @@
-import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 'use client'
+import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 const safeTrim = (v: unknown): string => (Array.isArray(v) ? v.join(' ') : String(v ?? '')).trim();
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { memo } from 'react'

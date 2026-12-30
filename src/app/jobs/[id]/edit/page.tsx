@@ -1,5 +1,5 @@
-import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 'use client'
+import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
