@@ -1465,52 +1465,6 @@ function StewardReconciliationInner() {
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
           </div>
         </div>
-                onChange={(e) => {
-                  const next = payrollPeriods.map((x) =>
-                    x.id === pp.id ? { ...x, end: e.target.value } : x
-                  )
-                  void persistPayrollPeriods(next)
-                }}
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white [color-scheme:dark]"
-              />
-              <input
-                type="text"
-                value={pp.event_id}
-                placeholder="Event / ABI ID"
-                title={`Payroll ${pp.id} Event / ABI ID`}
-                onChange={(e) => {
-                  setPayrollPeriods((prev) =>
-                    prev.map((x) => (x.id === pp.id ? { ...x, event_id: e.target.value } : x))
-                  )
-                }}
-                onBlur={() => void persistPayrollPeriods(payrollPeriods)}
-                className="w-28 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
-              />
-              {pp.id > 2 && (
-                <button
-                  type="button"
-                  title={`Remove Payroll ${pp.id}`}
-                  onClick={() => {
-                    const next = payrollPeriods
-                      .filter((x) => x.id !== pp.id)
-                      .map((x, idx) => ({ ...x, id: idx + 1 }))
-                    void persistPayrollPeriods(next)
-                  }}
-                  className="rounded bg-rose-950/70 px-1 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-800"
-                >
-                  &times;
-                </button>
-              )}
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              const next: PayrollPeriodBlock[] = [
-                ...payrollPeriods,
-                { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false },
-              ]
-              void persistPayrollPeriods(next)
             }}
             className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-semibold text-cyan-300 hover:bg-slate-700"
           >
@@ -1656,6 +1610,52 @@ function StewardReconciliationInner() {
                 type="date"
                 value={pp.end}
                 title={`Payroll ${pp.id} End Date`}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+                  const next = payrollPeriods.map((x) =>
+                    x.id === pp.id ? { ...x, end: e.target.value } : x
+                  )
+                  void persistPayrollPeriods(next)
+                }}
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-white [color-scheme:dark]"
+              />
+              <input
+                type="text"
+                value={pp.event_id}
+                placeholder="Event / ABI ID"
+                title={`Payroll ${pp.id} Event / ABI ID`}
+                onChange={(e) => {
+                  setPayrollPeriods((prev) =>
+                    prev.map((x) => (x.id === pp.id ? { ...x, event_id: e.target.value } : x))
+                  )
+                }}
+                onBlur={() => void persistPayrollPeriods(payrollPeriods)}
+                className="w-28 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+              {pp.id > 2 && (
+                <button
+                  type="button"
+                  title={`Remove Payroll ${pp.id}`}
+                  onClick={() => {
+                    const next = payrollPeriods
+                      .filter((x) => x.id !== pp.id)
+                      .map((x, idx) => ({ ...x, id: idx + 1 }))
+                    void persistPayrollPeriods(next)
+                  }}
+                  className="rounded bg-rose-950/70 px-1 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-800"
+                >
+                  &times;
+                </button>
+              )}
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              const next: PayrollPeriodBlock[] = [
+                ...payrollPeriods,
+                { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false },
+              ]
+              void persistPayrollPeriods(next)
       {activeTab === 'ABI' ? (
         <AbiQuickEntryView
           show={show}
