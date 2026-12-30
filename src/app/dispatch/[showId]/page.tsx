@@ -3192,15 +3192,6 @@ function ShowDispatchInner() {
               Edit Job
             </Link>
 
-            <Link
-              href={`/steward/${showId}`}
-              prefetch={true}
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-cyan-500/60 bg-cyan-950/80 px-2.5 font-semibold text-cyan-200 hover:bg-cyan-900 hover:text-white transition"
-              title="Open Steward Grid to enter end times, meal penalties, and reconcile payroll hours"
-            >
-              <span>Steward Grid</span>
-              <ArrowRight className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-            </Link>
           </div>
         </div>
 
@@ -3268,7 +3259,8 @@ function ShowDispatchInner() {
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+            {hasHts && (
+              <div className="flex items-center gap-1.5">
               <span className="text-slate-400 font-semibold">HTS:</span>
               <span
                 className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold ${
@@ -3279,16 +3271,13 @@ function ShowDispatchInner() {
               >
                 {hasHts ? 'Yes' : 'No'}
               </span>
-            </div>
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <span className="text-slate-400 font-semibold">Filled:</span>
               <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono font-bold'}>
                 {totalFilled} / {totalNeeded}
               </strong>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 font-semibold font-mono text-[11px]">Default End:</span>
-              <strong className="text-slate-200 font-mono text-[11px]">{defaultCallEndTime}</strong>
             </div>
             {(() => {
               const missingRateCalls = calls.filter(
