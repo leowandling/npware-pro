@@ -3497,11 +3497,9 @@ function ShowDispatchInner() {
             if (bucket) bucket.push(r); else rowsByDay.set(k, [r])
           }
           const fmt = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-          const visibleDays = !jumpDay && daysToRender.length > 3 ? daysToRender.slice(0, 3) : daysToRender
-          const hiddenCount = daysToRender.length - visibleDays.length
-          return (
+                    return (
             <>
-              {visibleDays.map((dayStr, dayIdx) => {
+              {daysToRender.map((dayStr, dayIdx) => {
                 const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDay.get(dayStr) ?? [])
                 const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : fmt.format(new Date(dayStr + 'T12:00:00'))
                 return (
@@ -3547,12 +3545,6 @@ function ShowDispatchInner() {
                   />
                 )
               })}
-              {hiddenCount > 0 && (
-                <div className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs text-slate-300">
-                  <span>Showing first 3 days ({hiddenCount} more day section(s) deferred for fast initial paint).</span>
-                  <button type="button" onClick={() => { setDidAutoSelectDay(true); handleJumpToDay(daysToRender[3]) }} className="rounded bg-cyan-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-cyan-400">Jump to Day 4</button>
-                </div>
-              )}
             </>
           )
         })()}
