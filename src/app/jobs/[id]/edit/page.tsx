@@ -492,6 +492,22 @@ export default function EditJobPage() {
               ))}
             </select>
           </label>
+
+          <label className="space-y-1 md:col-span-2">
+            <span className="font-semibold text-amber-300">5. Job Steward (Show Steward)</span>
+            <select
+              value={ownerStewardId}
+              onChange={(e) => setOwnerStewardId(e.target.value)}
+              className="w-full rounded border border-amber-500/50 bg-slate-900 px-2.5 py-1.5 text-amber-100 [color-scheme:dark]"
+            >
+              <option value="">-- Auto-detect from Steward Call / Unassigned --</option>
+              {crewOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-3 md:grid-cols-6">

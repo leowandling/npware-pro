@@ -306,6 +306,32 @@ function ShowDispatchInner() {
   const [notifsLoaded, setNotifsLoaded] = useState(false)
   const [dispatcherActor, setDispatcherActor] = useState<{ id: string | null; name: string; initials: string }>({ id: null, name: 'Dispatcher', initials: 'DP' })
   const [jobCreatorField, setJobCreatorField] = useState<{ name: string; createdAt: string | null } | null>(null)
+  const [stewardPickerOptions, setStewardPickerOptions] = useState<Array<{ id: string; first_name: string; last_name: string; label: string }>>([])
+  const [savingSteward, setSavingSteward] = useState(false)
+  useEffect(() => {
+    void supabase.from('crew_members').select('id, first_name, last_name, sen_number').neq('is_active', false).order('last_name').limit(2000).then(({ data }) => {
+      setStewardPickerOptions(((data || []) as Array<Record<string, unknown>>).map((w) => ({
+        id: String(w.id),
+        first_name: String(w.first_name || ''),
+        last_name: String(w.last_name || ''),
+        label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
+      })))
+    })
+  }, [])
+  const handleInlineStewardChange = async (newStewardId: string) => {
+    if (!show?.id) return
+    setSavingSteward(true)
+    const nextVal = newStewardId || null
+    const { error } = await supabase.from('shows').update({ owner_steward_id: nextVal }).eq('id', show.id)
+    setSavingSteward(false)
+    if (error) { setErrBanner(`Steward update failed: ${error.message}`); return }
+    const picked = stewardPickerOptions.find((x) => x.id === nextVal)
+    if (picked) {
+      crewByIdRef.current.set(picked.id, { id: picked.id, first_name: picked.first_name, last_name: picked.last_name } as never)
+    }
+    setShow((prev) => (prev ? { ...prev, owner_steward_id: nextVal } : prev))
+    appToast(picked ? `Job Steward set to ${picked.label}` : 'Job Steward cleared')
+  }
   const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
   const showPdfInputRef = useRef<HTMLInputElement | null>(null)
   const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
@@ -3192,7 +3218,18 @@ function ShowDispatchInner() {
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <div className="flex items-center gap-1.5">
               <span className="text-slate-400 font-semibold">Steward:</span>
-              <strong className="text-amber-300 font-bold">{derivedStewardName || 'Unassigned'}</strong>
+              <select
+                value={show.owner_steward_id || ''}
+                disabled={savingSteward}
+                onChange={(e) => void handleInlineStewardChange(e.target.value)}
+                title="Select or change the Job Steward for this show (updates green Event badge & Steward Grid)"
+                className="rounded border border-amber-500/40 bg-slate-950/90 px-2 py-0.5 text-xs font-bold text-amber-300 [color-scheme:dark] hover:border-amber-400 focus:border-amber-400 focus:outline-none"
+              >
+                <option value="">{derivedStewardName ? `${derivedStewardName} (From Call)` : 'Unassigned — Select Steward'}</option>
+                {stewardPickerOptions.map((s) => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
             </div>
             {jobCreatorField && (
               <div className="flex items-center gap-1.5">
