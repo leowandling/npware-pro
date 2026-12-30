@@ -440,7 +440,7 @@ function ShowDispatchInner() {
     if (embeddedOverrides.length > 0) setPosOverrides(embeddedOverrides)
     const crewArr = Array.from(crewByIdRef.current.values())
     setCrew(crewArr)
-    try { sessionStorage.setItem(`np_dispatch_snap_`, JSON.stringify({ show: rawShow, employer: empObj, venue: venObj, calls: rawCalls, assignments: flatAsg, crew: crewArr })) } catch {}
+    try { sessionStorage.setItem(`np_dispatch_snap_${showId}`, JSON.stringify({ show: rawShow, employer: empObj, venue: venObj, calls: rawCalls, assignments: flatAsg, crew: crewArr })) } catch {}
   }, [showId])
 
   // Lazy conflict/list context loader (runs ONCE per show when first drawer or Autofill opens)
@@ -684,16 +684,34 @@ function ShowDispatchInner() {
     [positions, skills, ensureCandidatesForSkills]
   )
 
+  const snapHydratedRef = useRef<string | null>(null)
+  const conflictWarmRef = useRef(ensureConflictContext)
+  conflictWarmRef.current = ensureConflictContext
+
   useEffect(() => {
     let active = true
     let warmTimer: ReturnType<typeof setTimeout> | null = null
-    try { const s = JSON.parse(sessionStorage.getItem(`np_dispatch_snap_`) || 'null'); if (s?.show) { setShow(s.show); setEmployer(s.employer || null); setVenue(s.venue || null); setCalls(s.calls || []); setAssignments(s.assignments || []); setCrew(s.crew || []) } } catch {}
+    const snapKey = `np_dispatch_snap_${showId}`
+    if (snapHydratedRef.current !== snapKey) {
+      snapHydratedRef.current = snapKey
+      try {
+        const s = JSON.parse(sessionStorage.getItem(snapKey) || 'null')
+        if (s?.show) {
+          setShow(s.show)
+          setEmployer(s.employer || null)
+          setVenue(s.venue || null)
+          setCalls(s.calls || [])
+          setAssignments(s.assignments || [])
+          setCrew(s.crew || [])
+        }
+      } catch {}
+    }
     const run = async () => {
       if (!active) return
       await load()
       if (active) {
         warmTimer = setTimeout(() => {
-          if (active) void ensureConflictContext()
+          if (active) void conflictWarmRef.current()
         }, 180)
       }
     }
@@ -702,7 +720,7 @@ function ShowDispatchInner() {
       active = false
       if (warmTimer) clearTimeout(warmTimer)
     }
-  }, [load, ensureConflictContext])
+  }, [load, showId])
 
   const defaultCallEndTime = orgSettings?.default_call_end_time || '23:59'
   const memberLabel = orgSettings?.member_label || 'Member'
