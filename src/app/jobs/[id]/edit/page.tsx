@@ -162,6 +162,21 @@ export default function EditJobPage() {
       setMasterContracts(mcs)
       setRateSheets(sheets)
 
+      const rawCreatorId = (sh as unknown as Record<string, unknown>).created_by as string | null | undefined
+      const rawCreatedAt = (sh as unknown as Record<string, unknown>).created_at as string | null | undefined
+      if (rawCreatorId) {
+        void Promise.all([
+          supabase.from('user_profiles').select('*').eq('user_id', rawCreatorId).maybeSingle(),
+          supabase.from('user_profiles').select('*').eq('id', rawCreatorId).maybeSingle(),
+          supabase.from('crew_members').select('first_name, last_name, full_name').eq('auth_user_id', rawCreatorId).maybeSingle(),
+        ]).then(([p1, p2Res, cRes]) => {
+          const pr = (p1.data || p2Res.data || {}) as Record<string, unknown>
+          const cr = (cRes.data || {}) as Record<string, unknown>
+          const nm = String(pr.full_name || [pr.first_name, pr.last_name].filter(Boolean).join(' ') || cr.full_name || [cr.first_name, cr.last_name].filter(Boolean).join(' ') || '').trim()
+          const dt = rawCreatedAt ? ` (${new Date(rawCreatedAt).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })})` : ''
+          if (nm) setJobCreatorLabel(`Created by: ${nm}${dt}`)
+        })
+      }
       setProjectName(sh.project_name || '')
       setJobNumber(sh.job_number || '')
       setEmpJobNumber(sh.emp_job_number || '')

@@ -446,6 +446,16 @@ function ShowDispatchInner() {
         if (nm) setJobCreatorField({ name: nm, createdAt: rawCreatedAt || null })
       })
     }
+    if (rawShow?.owner_steward_id && !crewByIdRef.current.has(String(rawShow.owner_steward_id))) {
+      const { data: stwRow } = await supabase
+        .from('crew_members')
+        .select('id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, notify_enabled, auth_user_id')
+        .eq('id', rawShow.owner_steward_id)
+        .maybeSingle()
+      if (stwRow) {
+        crewByIdRef.current.set(String(stwRow.id), stwRow as unknown as CrewMember)
+      }
+    }
     setShow(rawShow)
     setEmployer(empObj)
     setVenue(venObj)
