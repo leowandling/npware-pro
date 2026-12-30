@@ -49,6 +49,8 @@ export interface DispatchDayTableProps {
   onChangeFillMode: (m: 'INDIVIDUAL' | 'GROUPED') => void
   onChangeGroupMode: (m: 'DATE' | 'POSITION') => void
   onJumpDay: (d: string) => void
+  checkedEmpIds: string[]
+  onNotifyChecked: () => void
   busyAction: string | null
   changingPosRowKey: string | null
   defaultCallEndTime: string
@@ -268,7 +270,19 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
             <button type="button" onClick={() => props.onChangeGroupMode('DATE')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Time</button>
             <button type="button" onClick={() => props.onChangeGroupMode('POSITION')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Position</button>
           </div>
-          {dayStr !== 'UNSCHEDULED' && (
+          <button
+            type="button"
+            onClick={props.onNotifyChecked}
+            title={props.checkedEmpIds.length > 0 ? `Send work call message to ${props.checkedEmpIds.length} checked crew` : 'Open Batch Notify for show/day crew'}
+            className={`inline-flex h-7 items-center gap-1 rounded px-2.5 text-[11px] font-bold transition ${
+              props.checkedEmpIds.length > 0
+                ? 'bg-cyan-500 text-slate-950 shadow hover:bg-cyan-400'
+                : 'border border-cyan-500/50 bg-slate-950 text-cyan-300 hover:bg-cyan-950'
+            }`}
+          >
+            <MessageSquare className="h-3 w-3" />
+            <span>{props.checkedEmpIds.length > 0 ? `Notify Checked (${props.checkedEmpIds.length})` : 'Notify Checked'}</span>
+          </button>          {dayStr !== 'UNSCHEDULED' && (
             <div className="flex items-center gap-1.5">
               <button type="button" disabled={busyAction !== null} onClick={() => props.onCloneDayQuick(dayStr)} className="rounded bg-indigo-600 px-2.5 py-1 font-bold text-white hover:bg-indigo-500 disabled:opacity-40">Clone Day +1d</button>
               <button type="button" onClick={() => props.onOpenAdvClone(dayStr)} className="rounded border border-indigo-500/50 bg-slate-900 px-2 py-1 font-semibold text-indigo-200 hover:bg-indigo-950">Advance...</button>

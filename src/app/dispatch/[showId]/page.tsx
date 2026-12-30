@@ -3413,6 +3413,8 @@ function ShowDispatchInner() {
               onChangeFillMode={(m) => { setFillMode(m); setAfSelectedKeys(new Set()) }}
               onChangeGroupMode={setGroupMode}
               onJumpDay={(d) => { setDidAutoSelectDay(true); handleJumpToDay(d) }}
+              checkedEmpIds={selectedCheckedEmpIds}
+              onNotifyChecked={() => selectedCheckedEmpIds.length > 0 ? openBatchNotify(null, selectedCheckedEmpIds) : openBatchNotify(null)}
               busyAction={busyAction}
               changingPosRowKey={changingPosRowKey}
               defaultCallEndTime={defaultCallEndTime}
