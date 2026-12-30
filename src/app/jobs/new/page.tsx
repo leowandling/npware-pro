@@ -288,19 +288,7 @@ export default function NewJobCallSheetPage() {
   useEffect(() => {
     void supabase
       .from('crew_members')
-      .select('id, first_name, last_name, sen_number')
-      .neq('is_active', false)
-      .order('last_name')
-      .limit(2000)
-      .then(({ data }) => {
-        setCrewOptions(
-          ((data || []) as Array<Record<string, unknown>>).map((w) => ({
-            id: String(w.id),
-            label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}`,
-          }))
-        )
-      })
-  }, [])
+  useEffect(() => { void fetchStewardSkillCrew(supabase).then((rows) => setCrewOptions(rows)) }, [])
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
 
