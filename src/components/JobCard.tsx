@@ -201,7 +201,7 @@ export function JobCard({ show, venue, employer, contact, stewardName, hc, emplo
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/timecards?show=${show.id}`} prefetch={true} className="text-[11px] text-slate-300 hover:underline">Report: <span className="text-emerald-400">HW</span> Ã¢â‚¬Â¢ <span className="text-slate-400">Other</span> Ã¢â‚¬Â¢ <span className="text-slate-400">HTS</span></Link>
+            <Link href={`/timecards?show=${show.id}`} prefetch={true} className="text-[11px] text-slate-300 hover:underline">Report: <span className="text-emerald-400">HW</span> &bull; <span className="text-slate-400">Other</span> &bull; <span className="text-slate-400">HTS</span></Link>
             <span className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-bold text-white ${pillColor}`}>{hc.conf}/{hc.off}/{hc.need}</span>
           </div>
         </div>
