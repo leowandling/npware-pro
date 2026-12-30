@@ -412,6 +412,7 @@ export default function NewJobCallSheetPage() {
       const vens = ((v.data || []) as NewJobVenue[]).sort((a, b) => venName(a).localeCompare(venName(b)))
       setEmployers(emps); setVenues(vens); setSkills((s.data || []) as NewJobSkill[]); setOverrides((ov.data || []) as NewJobPositionOverride[]); setPositions((p.data || []) as NewJobPosition[]); setRateSheets(((rs.data || []) as Array<Omit<NewJobRateSheet, 'name'> & { name?: string | null }>).map((c) => ({ ...c, name: c.contract_name || c.name || c.title || 'Unnamed Rate Sheet' }))); setMasterContracts(((mc.data || []) as NewJobMasterCba[]).sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }))); setLevelRates((lr.data || []) as NewJobLevelRate[])
       setAllShows((sh.data || []) as NewJobShowSummary[])
+      setCrewOptions(((cw?.data || []) as Array<Record<string, unknown>>).map((w) => ({ id: String(w.id), label: `${w.last_name || ''}, ${w.first_name || ''}${w.sen_number ? ` (#${w.sen_number})` : ''}` })))
     })
   }, [])
 
@@ -1121,7 +1122,7 @@ export default function NewJobCallSheetPage() {
       const { data: sh, error: sErr } = await supabase.from('shows').insert({
         created_by: authData?.user?.id || undefined,
         project_name: finalProjectName, job_number: manualJobNum && String(jobNumber ?? '') ? String(jobNumber ?? '') : null, emp_job_number: String(empJobNumber ?? '') || null, employer_id: employerId || null,
-        payroll_company_id: payrollCompanyId || employerId || null, venue_id: venueId || null, contract_id: rateSheetId || null, rate_sheet_id: rateSheetId || null,
+        payroll_company_id: payrollCompanyId || employerId || null, venue_id: venueId || null, owner_steward_id: ownerStewardId || null, contract_id: rateSheetId || null, rate_sheet_id: rateSheetId || null,
         master_contract_id: masterContractId || selectedSheet?.parent_contract_id || null,
         start_date: startDate, end_date: endDate || startDate, status: 'OPEN', notes: notes || null,
       }).select('id').single();
@@ -1571,6 +1572,11 @@ export default function NewJobCallSheetPage() {
           <select form="new-job-form" value={venueId} onChange={(e) => applyVenueSelection(e.target.value)} className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-white [color-scheme:dark]">
             <option value="">Select Venue...</option>
             {venues.map((v) => <option key={v.id} value={v.id}>{venName(v)}</option>)}
+          </select>
+          <div className="pt-1.5 text-amber-300 font-semibold">Job Steward (Optional)</div>
+          <select form="new-job-form" value={ownerStewardId} onChange={(e) => setOwnerStewardId(e.target.value)} className="w-full rounded border border-amber-500/50 bg-slate-800 px-2.5 py-1.5 text-amber-100 [color-scheme:dark]">
+            <option value="">Auto-detect from Steward Call / Unassigned</option>
+            {crewOptions.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         </div>
         {canShowMasterCba && (

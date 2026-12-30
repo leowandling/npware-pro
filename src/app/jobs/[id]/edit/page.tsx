@@ -96,6 +96,7 @@ export default function EditJobPage() {
   const [masterContractId, setMasterContractId] = useState('')
   const [rateSheetId, setRateSheetId] = useState('')
   const [venueId, setVenueId] = useState('')
+  const [jobCreatorLabel, setJobCreatorLabel] = useState<string | null>(null)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [status, setStatus] = useState('OPEN')

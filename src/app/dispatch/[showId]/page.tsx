@@ -453,7 +453,7 @@ function ShowDispatchInner() {
         .eq('id', rawShow.owner_steward_id)
         .maybeSingle()
       if (stwRow) {
-        crewByIdRef.current.set(String(stwRow.id), stwRow as unknown as CrewMember)
+        crewByIdRef.current.set(String(stwRow.id), stwRow as never)
       }
     }
     setShow(rawShow)
