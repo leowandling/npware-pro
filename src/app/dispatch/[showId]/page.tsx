@@ -43,6 +43,7 @@ import { fetchSkillsForSkillIds } from '@/lib/fetchSkills'
 import { fetchAllCrew, fetchCrewByIds } from '@/lib/fetchCrew'
 const ContractAssistantDrawer = dynamic(() => import('@/components/ContractAssistantDrawer').then((m) => m.ContractAssistantDrawer), { ssr: false })
 import { useCbaAccess } from '@/lib/useCbaAccess'
+import { HelpBubble } from '@/components/HelpBubble'
 import { useUserPermissions } from '@/lib/useUserRole'
 import { resolveCallLinePay, type RateEngineOverrideRef } from '@/lib/rateSheetRules'
 import {
@@ -100,6 +101,8 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
+
+const EMPTY_STRING_ARRAY: string[] = []
 
 interface ShowRecord {
   id: string
@@ -263,11 +266,37 @@ function ShowDispatchInner() {
 
   const [addingCall, setAddingCall] = useState(false)
   const [modalCallKey, setModalCallKey] = useState<string | null>(null)
-  const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>('DATE')
-  const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>('INDIVIDUAL')
-  const [jumpDay, setJumpDay] = useState('')
+  const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>(() => {
+    if (typeof window === 'undefined') return 'DATE'
+    return new URLSearchParams(window.location.search).get('group') === 'POSITION' ? 'POSITION' : 'DATE'
+  })
+  const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>(() => {
+    if (typeof window === 'undefined') return 'INDIVIDUAL'
+    return new URLSearchParams(window.location.search).get('mode') === 'GROUPED' ? 'GROUPED' : 'INDIVIDUAL'
+  })
+  const [jumpDay, setJumpDay] = useState(() => {
+    if (typeof window === 'undefined') return ''
+    return new URLSearchParams(window.location.search).get('day') || ''
+  })
   const [isDayPending, startDayTransition] = useTransition()
-  const [didAutoSelectDay, setDidAutoSelectDay] = useState(false)
+  const [didAutoSelectDay, setDidAutoSelectDay] = useState(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).has('day')
+  })
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (jumpDay) url.searchParams.set('day', jumpDay)
+    else url.searchParams.delete('day')
+    if (fillMode !== 'INDIVIDUAL') url.searchParams.set('mode', fillMode)
+    else url.searchParams.delete('mode')
+    if (groupMode !== 'DATE') url.searchParams.set('group', groupMode)
+    else url.searchParams.delete('group')
+    window.history.replaceState(window.history.state, '', url.toString())
+  }, [jumpDay, fillMode, groupMode])
+
+  const [visibleDaysCount, setVisibleDaysCount] = useState<number>(3)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
   const [afSelectedKeys, setAfSelectedKeys] = useState<Set<string>>(new Set())
   const [afStatusMode, setAfStatusMode] = useState<'offered' | 'confirmed'>('offered')
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -300,6 +329,26 @@ function ShowDispatchInner() {
   const [notifyChannel, setNotifyChannel] = useState<'auto' | 'push' | 'sms' | 'email'>('auto')
   const [notifyLogOpen, setNotifyLogOpen] = useState(false)
   const [phoneSheetOpen, setPhoneSheetOpen] = useState(false)
+  const drawerOpenForHistory = Boolean(modalCallKey || phoneSheetOpen)
+  const pushedDrawerHistoryRef = useRef(false)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (drawerOpenForHistory && !pushedDrawerHistoryRef.current) {
+      window.history.pushState({ ...(window.history.state || {}), npwDrawer: true }, '')
+      pushedDrawerHistoryRef.current = true
+    } else if (!drawerOpenForHistory && pushedDrawerHistoryRef.current) {
+      pushedDrawerHistoryRef.current = false
+    }
+    const onPopState = () => {
+      if (modalCallKey || phoneSheetOpen) {
+        pushedDrawerHistoryRef.current = false
+        setModalCallKey(null)
+        setPhoneSheetOpen(false)
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [drawerOpenForHistory, modalCallKey, phoneSheetOpen])
   const [advCloneOpen, setAdvCloneOpen] = useState(false)
   const [advCloneDefaultDay, setAdvCloneDefaultDay] = useState('')
   const [showVenueMap, setShowVenueMap] = useState(false)
@@ -328,6 +377,7 @@ function ShowDispatchInner() {
   const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
   const showPdfInputRef = useRef<HTMLInputElement | null>(null)
   const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
+  const creatorCheckedRef = useRef<Set<string>>(new Set())
   const empSkillsByKeyRef = useRef<Map<string, EmployeeSkillRecord>>(new Map())
   const loadedSkillIdsRef = useRef<Set<string>>(new Set())
   const fullCrewLoadedRef = useRef(false)
@@ -425,7 +475,18 @@ function ShowDispatchInner() {
       : null
     const rsObj = Array.isArray(rawShow?.rate_sheet) ? rawShow?.rate_sheet[0] : rawShow?.rate_sheet
     const ctObj = Array.isArray(rawShow?.contract) ? rawShow?.contract[0] : rawShow?.contract
-    const activeRsMeta = rsObj || ctObj || null
+    let activeRsMeta = rsObj || ctObj || null
+    const linkedRsId = rawShow?.rate_sheet_id || rawShow?.contract_id
+    if (!activeRsMeta && linkedRsId) {
+      const { data: rsMetaRow } = await supabase
+        .from('contracts')
+        .select('id, contract_name, parent_contract_id, rules_json, notes')
+        .eq('id', linkedRsId)
+        .maybeSingle()
+      if (rsMetaRow) {
+        activeRsMeta = rsMetaRow as unknown as DispatchRateSheetMeta
+      }
+    }
     const embeddedRates = (rsObj?.contract_level_rates || ctObj?.contract_level_rates || []) as LevelRateRecord[]
     const embeddedOverrides = (rsObj?.rate_sheet_position_overrides ||
       ctObj?.rate_sheet_position_overrides ||
@@ -452,7 +513,8 @@ function ShowDispatchInner() {
 
     const rawCreatorId = (rawShow as unknown as Record<string, unknown>)?.created_by as string | null | undefined
     const rawCreatedAt = (rawShow as unknown as Record<string, unknown>)?.created_at as string | null | undefined
-    if (rawCreatorId) {
+    if (rawCreatorId && !creatorCheckedRef.current.has(rawCreatorId)) {
+      creatorCheckedRef.current.add(rawCreatorId)
       void Promise.all([
         supabase.from('user_profiles').select('*').eq('user_id', rawCreatorId).maybeSingle(),
         supabase.from('user_profiles').select('*').eq('id', rawCreatorId).maybeSingle(),
@@ -826,9 +888,24 @@ function ShowDispatchInner() {
     [posMap, skills]
   )
 
+  const assignmentsByCallId = useMemo(() => {
+    const m = new Map<string, CallAssignmentRecord[]>()
+    for (const a of assignments) {
+      if (!isActiveAssignmentStatus(a.status)) continue
+      const k = String(a.call_id)
+      const b = m.get(k); if (b) b.push(a); else m.set(k, [a])
+    }
+    return m
+  }, [assignments])
+
   const showDays = useMemo(
     () => Array.from(new Set(calls.map((c) => toLocalDateKey(c.call_start)).filter(Boolean))).sort(),
     [calls]
+  )
+
+  const daysToRender = useMemo(
+    () => (jumpDay ? [jumpDay] : showDays.length ? showDays : ['UNSCHEDULED']),
+    [jumpDay, showDays]
   )
 
   useEffect(() => {
@@ -838,6 +915,42 @@ function ShowDispatchInner() {
       setDidAutoSelectDay(true)
     }
   }, [didAutoSelectDay, showDays, calls, jumpDay])
+
+  useEffect(() => {
+    if (!jumpDay) {
+      setVisibleDaysCount(3)
+    }
+  }, [jumpDay])
+
+  useEffect(() => {
+    if (jumpDay || visibleDaysCount >= daysToRender.length) return
+    const el = sentinelRef.current
+    if (!el) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const first = entries[0]
+        if (first && first.isIntersecting) {
+          startDayTransition(() => {
+            setVisibleDaysCount((prev) => Math.min(prev + 3, daysToRender.length))
+          })
+        }
+      },
+      { rootMargin: '600px' }
+    )
+
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [jumpDay, visibleDaysCount, daysToRender.length, startDayTransition])
+
+  const visibleDays = useMemo(() => {
+    if (!jumpDay && daysToRender.length > 3) {
+      return daysToRender.slice(0, visibleDaysCount)
+    }
+    return daysToRender
+  }, [jumpDay, daysToRender, visibleDaysCount])
+
+  const hasMoreDays = !jumpDay && daysToRender.length > 3 && visibleDaysCount < daysToRender.length
 
   const displayRows: DisplayDispatchRow[] = useMemo(() => {
     if (fillMode === 'GROUPED') {
@@ -852,7 +965,7 @@ function ShowDispatchInner() {
     })
     return sorted.flatMap((c): IndividualSlotRow[] => {
       const qty = Math.max(1, Number(c.headcount_needed) || 1)
-      const cAsg = assignments.filter((a) => String(a.call_id) === String(c.id) && isActiveAssignmentStatus(a.status))
+      const cAsg = assignmentsByCallId.get(String(c.id)) ?? []
       const dayKey = toLocalDateKey(c.call_start) || 'UNSCHEDULED'
       return Array.from({ length: qty }, (_, idx) => ({
         ...c,
@@ -867,7 +980,31 @@ function ShowDispatchInner() {
         _groupedCallIds: [String(c.id)],
       }))
     })
-  }, [calls, assignments, fillMode, groupMode, resolvePositionLabel, defaultCallEndTime])
+  }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, resolvePositionLabel, defaultCallEndTime])
+
+  const rowsByDayMemo = useMemo(() => {
+    const m = new Map<string, DispatchDisplayRow[]>()
+    for (const r of displayRows) {
+      const k = r._dayKey || 'UNSCHEDULED'
+      const b = m.get(k); if (b) b.push(r); else m.set(k, [r])
+    }
+    return m
+  }, [displayRows])
+  const dayLabelFmt = useMemo(() => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), [])
+
+  const selectedCheckedEmpIds = useMemo(() => {
+    if (afSelectedKeys.size === 0) return EMPTY_STRING_ARRAY
+    const selected = displayRows.filter((r) => afSelectedKeys.has(r._rowKey))
+    return Array.from(
+      new Set(
+        selected.flatMap((r) =>
+          ('_activeAssignments' in r ? r._activeAssignments : r._slotAsg)
+            .map((a) => String(a.employee_id))
+            .filter(Boolean)
+        )
+      )
+    )
+  }, [displayRows, afSelectedKeys])
 
   const modalCall = useMemo(() => {
     if (!modalCallKey) return null
@@ -1768,47 +1905,50 @@ function ShowDispatchInner() {
     await setAsgStatus(item.assignment, nextStatus)
   }
 
-  function openBatchNotify(
-    targetAssignment?: CallAssignmentRecord | null,
-    preselectedEmpIds?: string[]
-  ) {
-    if (targetAssignment) {
-      setBatchNotifyTargetAsg(targetAssignment)
-      setBatchNotifyAudience('single')
-      const w = crewMap.get(String(targetAssignment.employee_id))
-      const c = callMap.get(String(targetAssignment.call_id))
-      const pos = resolvePositionLabel(c)
-      const dateStr = c ? toLocalDateKey(c.call_start) : ''
-      const startT = c ? formatTimeDisplay(c.call_start, '08:00') : '08:00'
-      const endT = c ? formatTimeDisplay(c.call_end, defaultCallEndTime) : defaultCallEndTime
-      setBatchNotifySubject(`Work Call Offer: ${show?.project_name || 'Show'} - ${pos}`)
-      setBatchNotifyMessage(
-        `Hi ${w?.first_name || 'there'}, you have a work call for ${show?.project_name || 'Show'} as ${pos} on ${dateStr} from ${startT} to ${endT} at ${venue?.venue_name || 'the venue'}. Please reply to confirm your call.`
-      )
-    } else if (preselectedEmpIds && preselectedEmpIds.length > 0) {
-      setBatchNotifyTargetAsg(null)
-      setBatchNotifyAudience('custom')
-      setBatchNotifySelectedEmpIds(new Set(preselectedEmpIds))
-      setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
-      setBatchNotifyMessage(
-        `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
-      )
-    } else {
-      setBatchNotifyTargetAsg(null)
-      const unconfCount = activeQueueItems.length
-      setBatchNotifyAudience(unconfCount > 0 ? 'unconfirmed' : 'all')
-      setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
-      setBatchNotifyMessage(
-        `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
-      )
-    }
-    setBatchNotifyChannel('auto')
-    setBatchNotifyType('work_call')
-    if (!preselectedEmpIds || preselectedEmpIds.length === 0) {
-      setBatchNotifySelectedEmpIds(new Set(allMessageItems.map((m) => String(m.assignment.employee_id))))
-    }
-    setBatchNotifyModalOpen(true)
-  }
+  const openBatchNotify = useCallback(
+    (
+      targetAssignment?: CallAssignmentRecord | null,
+      preselectedEmpIds?: string[]
+    ) => {
+      if (targetAssignment) {
+        setBatchNotifyTargetAsg(targetAssignment)
+        setBatchNotifyAudience('single')
+        const w = crewMap.get(String(targetAssignment.employee_id))
+        const c = callMap.get(String(targetAssignment.call_id))
+        const pos = resolvePositionLabel(c)
+        const dateStr = c ? toLocalDateKey(c.call_start) : ''
+        const startT = c ? formatTimeDisplay(c.call_start, '08:00') : '08:00'
+        const endT = c ? formatTimeDisplay(c.call_end, defaultCallEndTime) : defaultCallEndTime
+        setBatchNotifySubject(`Work Call Offer: ${show?.project_name || 'Show'} - ${pos}`)
+        setBatchNotifyMessage(
+          `Hi ${w?.first_name || 'there'}, you have a work call for ${show?.project_name || 'Show'} as ${pos} on ${dateStr} from ${startT} to ${endT} at ${venue?.venue_name || 'the venue'}. Please reply to confirm your call.`
+        )
+      } else if (preselectedEmpIds && preselectedEmpIds.length > 0) {
+        setBatchNotifyTargetAsg(null)
+        setBatchNotifyAudience('custom')
+        setBatchNotifySelectedEmpIds(new Set(preselectedEmpIds))
+        setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
+        setBatchNotifyMessage(
+          `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
+        )
+      } else {
+        setBatchNotifyTargetAsg(null)
+        const unconfCount = activeQueueItems.length
+        setBatchNotifyAudience(unconfCount > 0 ? 'unconfirmed' : 'all')
+        setBatchNotifySubject(`Work Call Notice: ${show?.project_name || 'Show'}`)
+        setBatchNotifyMessage(
+          `Hi, this is a dispatch notice for ${show?.project_name || 'Show'} at ${venue?.venue_name || 'the venue'}. Please check your upcoming call times and reply to confirm your assignment.`
+        )
+      }
+      setBatchNotifyChannel('auto')
+      setBatchNotifyType('work_call')
+      if (!preselectedEmpIds || preselectedEmpIds.length === 0) {
+        setBatchNotifySelectedEmpIds(new Set(allMessageItems.map((m) => String(m.assignment.employee_id))))
+      }
+      setBatchNotifyModalOpen(true)
+    },
+    [crewMap, callMap, resolvePositionLabel, defaultCallEndTime, show, venue, activeQueueItems, allMessageItems]
+  )
 
   const batchNotifyRecipients = useMemo((): MessageSheetItem[] => {
     if (batchNotifyAudience === 'single' && batchNotifyTargetAsg) {
@@ -2226,14 +2366,14 @@ function ShowDispatchInner() {
     }
   }
 
-  function toggleAfRow(rowKey: string) {
+  const toggleAfRow = useCallback((rowKey: string) => {
     setAfSelectedKeys((prev) => {
       const next = new Set(prev)
       if (next.has(rowKey)) next.delete(rowKey)
       else next.add(rowKey)
       return next
     })
-  }
+  }, [])
 
   async function runAutofillRows(targetRows: DisplayDispatchRow[]) {
     if (!targetRows.length) return
@@ -2341,14 +2481,64 @@ function ShowDispatchInner() {
     }
   }
 
-  function handleJumpToDay(dayStr: string) {
-    startDayTransition(() => {
-      setJumpDay(dayStr)
+  const handleJumpToDay = useCallback(
+    (dayStr: string) => {
+      setDidAutoSelectDay(true)
+      if (!dayStr) {
+        setVisibleDaysCount(3)
+      }
+      startDayTransition(() => {
+        setJumpDay(dayStr)
+      })
+      if (!dayStr) return
+      const el = document.getElementById(`dispatch-day-${dayStr}`)
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    },
+    [startDayTransition]
+  )
+
+  const handleChangeFillMode = useCallback((m: 'INDIVIDUAL' | 'GROUPED') => {
+    setFillMode(m)
+    setAfSelectedKeys(new Set())
+  }, [])
+
+  const handleNotifyChecked = useCallback(() => {
+    if (selectedCheckedEmpIds.length > 0) {
+      openBatchNotify(null, selectedCheckedEmpIds)
+    } else {
+      openBatchNotify(null)
+    }
+  }, [selectedCheckedEmpIds, openBatchNotify])
+
+  const handleToggleAllDayAf = useCallback((rows: DispatchDisplayRow[], chk: boolean) => {
+    setAfSelectedKeys((prev) => {
+      const n = new Set(prev)
+      for (let i = 0; i < rows.length; i++) {
+        if (chk) n.add(rows[i]._rowKey); else n.delete(rows[i]._rowKey)
+      }
+      return n
     })
-    if (!dayStr) return
-    const el = document.getElementById(`dispatch-day-${dayStr}`)
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  }, [])
+
+  const handleOpenAdvClone = useCallback((d: string) => {
+    setAdvCloneDefaultDay(d)
+    setAdvCloneOpen(true)
+  }, [])
+
+  const handleAutofillSingleRow = useCallback(
+    (r: DispatchDisplayRow) => {
+      void runAutofillRows([r])
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runAutofillRows]
+  )
+
+  const handleOpenBatchNotify = useCallback(
+    (asg: CallAssignmentRecord) => {
+      openBatchNotify(asg)
+    },
+    [openBatchNotify]
+  )
 
   if (!show) {
     return (
@@ -2382,13 +2572,11 @@ function ShowDispatchInner() {
 
   const totalNeeded = calls.reduce((a, b) => a + (Number(b.headcount_needed) || 0), 0)
   const totalFilled = assignments.filter((a) => isActiveAssignmentStatus(a.status)).length
-  const daysToRender = jumpDay ? [jumpDay] : (showDays.length ? showDays : ['UNSCHEDULED'])
   const selectedAfRows = displayRows.filter((r) => afSelectedKeys.has(r._rowKey))
   const openSelectedAfRows = selectedAfRows.filter((r) => {
     const active = '_activeAssignments' in r ? r._activeAssignments.length : r._slotAsg.length
     return active < Number(r.headcount_needed || 1)
   })
-  const selectedCheckedEmpIds = Array.from(new Set(selectedAfRows.flatMap((r) => ('_activeAssignments' in r ? r._activeAssignments : r._slotAsg).map((a) => String(a.employee_id)).filter(Boolean))))
 
   const handleUploadShowPdf = async (file: File) => {
     if (!show?.id) return
@@ -2420,6 +2608,7 @@ function ShowDispatchInner() {
             <div className="flex items-center gap-2">
               <BellRing className="h-4 w-4 text-amber-400 animate-pulse" />
               <span className="font-bold text-xs text-white">Active Notify / Action Shelf</span>
+          <HelpBubble title="Active Notify & Action Shelf" text="Expand this shelf to send batch SMS, email, or push notifications to assigned crew and review pending offer responses." />
               {activeQueueItems.length > 0 ? (
                 <span className="rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[10px] font-black text-slate-950">
                   {activeQueueItems.length} Pending
@@ -3102,7 +3291,7 @@ function ShowDispatchInner() {
                       setAdvCloneDefaultDay(showDays[showDays.length - 1] || showDays[0])
                       setAdvCloneOpen(true)
                     }}
-                    className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
+                    className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
                   >
                     <Copy className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                     <span>Advance Clone</span>
@@ -3114,7 +3303,7 @@ function ShowDispatchInner() {
             <button
               type="button"
               onClick={openNotifyLogDrawer}
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
             >
               <History className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
               <span>Logs</span>
@@ -3127,7 +3316,7 @@ function ShowDispatchInner() {
               type="button"
               onClick={() => setPhoneSheetOpen(true)}
               title="Open Phone Sheet roster and printable Sign-In Sheet"
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
             >
               <Phone className="h-3.5 w-3.5 text-amber-400 shrink-0" />
               <span>Phone / Sign-In</span>
@@ -3157,36 +3346,15 @@ function ShowDispatchInner() {
 
             <button
               type="button"
-              disabled={busyAction !== null || totalAssignedCount === 0}
-              onClick={handleConfirmAllAssigned}
-              title="Confirm all assigned and offered crew on this show in one click and sync start times & pay rates to the Steward Grid"
-              className={`inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                unconfirmedAssignedCount > 0
-                  ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-sm shadow-emerald-500/20'
-                  : 'border border-emerald-500/40 bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/70'
-              }`}
-            >
-              <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${unconfirmedAssignedCount > 0 ? 'text-slate-950' : 'text-emerald-400'}`} />
-              <span>
-                {busyAction === 'confirm-all'
-                  ? 'Confirming...'
-                  : unconfirmedAssignedCount > 0
-                    ? `Confirm All (${unconfirmedAssignedCount})`
-                    : 'Confirm All'}
-              </span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setAddingCall(!addingCall)}
-              className="inline-flex h-8 whitespace-nowrap items-center rounded-lg bg-emerald-500 px-3 font-bold text-slate-950 hover:bg-emerald-400 transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
             >
               + Add Calls
             </button>
 
             <Link
               href={`/jobs/${showId}/edit`}
-              className="inline-flex h-8 whitespace-nowrap items-center rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
+              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
               title="Edit show details, Master CBA, or Rate Sheet"
             >
               Edit Job
@@ -3303,7 +3471,10 @@ function ShowDispatchInner() {
 
           {/* Top-Right Dispatch Controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <DispatchTimers resetKey={timerResetKey} />
+            <div className="inline-flex items-center gap-1.5">
+              <DispatchTimers resetKey={timerResetKey} />
+              <HelpBubble title="Global & Job Offer Timers" text="Live countdown timers showing how long a technician has to accept or pass an offered work call before it moves to the next person." />
+            </div>
 
             {/* Select Autofill Metric */}
             <div className="flex items-center gap-1.5">
@@ -3488,66 +3659,78 @@ function ShowDispatchInner() {
 
       {/* Day Sections */}
       <div className="space-y-4">
-        {(() => {
-          const rowsByDay = new Map<string, DispatchDisplayRow[]>()
-          for (let i = 0; i < displayRows.length; i++) {
-            const r = displayRows[i]
-            const k = r._dayKey || 'UNSCHEDULED'
-            const bucket = rowsByDay.get(k)
-            if (bucket) bucket.push(r); else rowsByDay.set(k, [r])
-          }
-          const fmt = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-                    return (
-            <>
-              {daysToRender.map((dayStr, dayIdx) => {
-                const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDay.get(dayStr) ?? [])
-                const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : fmt.format(new Date(dayStr + 'T12:00:00'))
-                return (
-                  <DispatchDayTable
-                    key={dayStr}
-                    dayStr={dayStr}
-                    dayIdx={dayIdx}
-                    dayLabel={dayLabel}
-                    dayRows={dayRows}
-                    fillMode={fillMode}
-                    groupMode={groupMode}
-                    showDays={showDays}
-                    jumpDay={jumpDay}
-                    onChangeFillMode={(m) => { setFillMode(m); setAfSelectedKeys(new Set()) }}
-                    onChangeGroupMode={setGroupMode}
-                    onJumpDay={(d) => { setDidAutoSelectDay(true); handleJumpToDay(d) }}
-                    checkedEmpIds={selectedCheckedEmpIds}
-                    onNotifyChecked={() => selectedCheckedEmpIds.length > 0 ? openBatchNotify(null, selectedCheckedEmpIds) : openBatchNotify(null)}
-                    busyAction={busyAction}
-                    changingPosRowKey={changingPosRowKey}
-                    defaultCallEndTime={defaultCallEndTime}
-                    afSelectedKeys={afSelectedKeys}
-                    posMap={posMap}
-                    activePositions={activePositions}
-                    crewMap={crewMap}
-                    resolvePositionLabel={resolvePositionLabel}
-                    onToggleAllDayAf={(rows, chk) => setAfSelectedKeys((prev) => { const n = new Set(prev); rows.forEach((r) => chk ? n.add(r._rowKey) : n.delete(r._rowKey)); return n })}
-                    onToggleAfRow={toggleAfRow}
-                    onCloneDayQuick={cloneDayQuick}
-                    onOpenAdvClone={(d) => { setAdvCloneDefaultDay(d); setAdvCloneOpen(true) }}
-                    onOpenTimeEdit={setTimeEditTarget}
-                    onChangeCallPosition={handleCallPositionChange}
-                    onSelectEmployee={setSelectedEmpId}
-                    onSetAsgStatus={setAsgStatus}
-                    onMarkReconfirmed={markReconfirmed}
-                    onOpenBatchNotify={openBatchNotify}
-                    onRemoveAssignment={removeAssignmentCompletely}
-                    onOpenAssignDrawer={openAssignDrawerForRow}
-                    onAutofillSingleRow={(r) => void runAutofillRows([r])}
-                    onConfirmRow={handleConfirmRow}
-                    onCloneRow={cloneSingleOrGroup}
-                    onDeleteRow={deleteCallRow}
-                  />
-                )
-              })}
-            </>
+        {visibleDays.map((dayStr, idx) => {
+          const dayIdx = showDays.indexOf(dayStr) >= 0 ? showDays.indexOf(dayStr) : idx
+          const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? [])
+          const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : dayLabelFmt.format(new Date(dayStr + 'T12:00:00'))
+          return (
+            <DispatchDayTable
+              key={dayStr}
+              dayStr={dayStr}
+              dayIdx={dayIdx}
+              dayLabel={dayLabel}
+              dayRows={dayRows}
+              fillMode={fillMode}
+              groupMode={groupMode}
+              showDays={showDays}
+              jumpDay={jumpDay}
+              onChangeFillMode={handleChangeFillMode}
+              onChangeGroupMode={setGroupMode}
+              onJumpDay={handleJumpToDay}
+              checkedEmpIds={selectedCheckedEmpIds}
+              onNotifyChecked={handleNotifyChecked}
+              busyAction={busyAction}
+              changingPosRowKey={changingPosRowKey}
+              defaultCallEndTime={defaultCallEndTime}
+              afSelectedKeys={afSelectedKeys}
+              posMap={posMap}
+              activePositions={activePositions}
+              crewMap={crewMap}
+              resolvePositionLabel={resolvePositionLabel}
+              onToggleAllDayAf={handleToggleAllDayAf}
+              onToggleAfRow={toggleAfRow}
+              onCloneDayQuick={cloneDayQuick}
+              onOpenAdvClone={handleOpenAdvClone}
+              onOpenTimeEdit={setTimeEditTarget}
+              onChangeCallPosition={handleCallPositionChange}
+              onSelectEmployee={setSelectedEmpId}
+              onSetAsgStatus={setAsgStatus}
+              onMarkReconfirmed={markReconfirmed}
+              onOpenBatchNotify={handleOpenBatchNotify}
+              onRemoveAssignment={removeAssignmentCompletely}
+              onOpenAssignDrawer={openAssignDrawerForRow}
+              onAutofillSingleRow={handleAutofillSingleRow}
+              onConfirmRow={handleConfirmRow}
+              onCloneRow={cloneSingleOrGroup}
+              onDeleteRow={deleteCallRow}
+            />
           )
-        })()}
+        })}
+        {hasMoreDays && (
+          <div className="flex flex-col items-center justify-center gap-2 py-6 rounded-lg border border-slate-800 bg-[#0F172A]/80 p-4">
+            <div ref={sentinelRef} className="h-2 w-full" />
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-400 font-mono">
+                Showing {visibleDays.length} of {daysToRender.length} days
+              </span>
+              <span className="text-slate-600">•</span>
+              <button
+                type="button"
+                onClick={() => {
+                  startDayTransition(() => {
+                    setVisibleDaysCount(daysToRender.length)
+                  })
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/50 bg-cyan-950/60 px-3 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-900/80 hover:border-cyan-400 transition shadow"
+              >
+                <span>Show All ({daysToRender.length - visibleDays.length} remaining) Now</span>
+              </button>
+            </div>
+            <span className="text-[10px] text-slate-500">
+              Remaining days mount automatically as you scroll down
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Candidate Assign / Bulk Assign Modal */}

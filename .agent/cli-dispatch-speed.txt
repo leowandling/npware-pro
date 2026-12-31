@@ -1,0 +1,5 @@
+Work on NPware Pro in D:\projects\npware-pro.
+Never read src/app/admin/cbas/page.tsx; do not run npm run build or git push.
+1. Speed up initial job open in src/app/dispatch/[showId]/page.tsx for 760+ calls (keep get_dispatch_show_bundle + fallback, Map lookups, stable callbacks).
+2. Fix "Days Picked" vs "All Days" switching: show ALL days in full-height auto-expanding cards (no nested scrollbars, no spacer gaps, no permanent day cap) using memoized rowsByDay + chunked/deferred mounting and useTransition.
+3. Stabilize DispatchDayTable props for fillMode/sort/group toggles. End with npx tsc --noEmit.
