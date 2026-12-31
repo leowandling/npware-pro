@@ -34,6 +34,7 @@ export interface ShowDocument {
   file_name: string
   storage_path: string
   display_in_calendar: boolean
+  display_in_dispatch?: boolean
   created_by_name: string | null
   created_at: string
   is_legacy?: boolean
@@ -85,6 +86,7 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
   const [stagedFiles, setStagedFiles] = useState<File[]>([])
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [selectedStaged, setSelectedStaged] = useState<Set<number>>(new Set())
+  const [askDispatchModalOpen, setAskDispatchModalOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadMessage, setUploadMessage] = useState('')
   const [updatingDocId, setUpdatingDocId] = useState<string | null>(null)
@@ -278,7 +280,13 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
   }
 
   // Start Upload
-  const handleStartUpload = async () => {
+  const handleStartUpload = () => {
+    if (stagedFiles.length === 0) return
+    setAskDispatchModalOpen(true)
+  }
+
+  const executeUpload = async (floatInDispatch: boolean) => {
+    setAskDispatchModalOpen(false)
     if (stagedFiles.length === 0) return
 
     setUploading(true)
@@ -304,7 +312,14 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
         setStagedFiles([])
         setSelectedStaged(new Set())
         setUploadMessage('')
-        appToast('Document(s) uploaded successfully.')
+        if (floatInDispatch && Array.isArray(json.documents) && json.documents.length > 0) {
+          const ids = json.documents.map((d: { id: string }) => d.id).filter(Boolean)
+          if (ids.length > 0) {
+            await (supabase as unknown as { from: (tbl: string) => { update: (v: Record<string, unknown>) => { in: (c: string, ids: string[]) => Promise<unknown> } } }).from('show_documents').update({ display_in_dispatch: true }).in('id', ids)
+          }
+        }
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('npware:show-docs-updated'))
+        appToast(floatInDispatch ? 'Uploaded & pinned to Dispatch header.' : 'Document(s) uploaded successfully.')
         // Refresh document list
         await fetchDocuments()
       }
@@ -314,6 +329,20 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
     } finally {
       setUploading(false)
     }
+  }
+
+  const handleToggleDispatch = async (doc: ShowDocument, display: boolean) => {
+    if (Boolean(doc.display_in_dispatch) === display) return
+    setUpdatingDocId(doc.id)
+    try {
+      const headers = await getAuthHeaders()
+      const res = await fetch('/api/shows/' + encodeURIComponent(showId) + '/documents', { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ docId: doc.id, display_in_dispatch: display }) })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.ok) { appToast(json.error || 'Failed to update Dispatch display setting.'); return }
+      setDocuments((prev) => prev.map((d) => (d.id === doc.id ? { ...d, display_in_dispatch: display, id: json.document?.id || d.id, is_legacy: false } : d)))
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('npware:show-docs-updated'))
+      appToast('Show in Dispatch set to ' + (display ? 'Yes' : 'No') + '.')
+    } finally { setUpdatingDocId(null) }
   }
 
   // Toggle Display In Calendar
@@ -796,6 +825,10 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
                           </span>
                         </label>
                         {isUpdating && <Loader2 className="h-3 w-3 animate-spin text-cyan-400" />}
+                        <span className="text-slate-600">|</span>
+                        <span className="text-slate-400 font-medium text-[11px]">Show In Dispatch:</span>
+                        <label className="inline-flex items-center gap-1 cursor-pointer text-xs"><input type="radio" name={'disp_hdr_' + doc.id} checked={doc.display_in_dispatch === true} disabled={isUpdating} onChange={() => void handleToggleDispatch(doc, true)} className="text-cyan-500 focus:ring-0" /><span className={doc.display_in_dispatch === true ? 'text-cyan-300 font-bold' : 'text-slate-400'}>Yes</span></label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer text-xs"><input type="radio" name={'disp_hdr_' + doc.id} checked={doc.display_in_dispatch !== true} disabled={isUpdating} onChange={() => void handleToggleDispatch(doc, false)} className="text-cyan-500 focus:ring-0" /><span className={doc.display_in_dispatch !== true ? 'text-slate-300 font-bold' : 'text-slate-400'}>No</span></label>
                       </div>
 
                       {/* Action Links & Buttons */}
@@ -841,6 +874,20 @@ export function ShowNotesAndDocuments({ showId }: ShowNotesAndDocumentsProps) {
           )}
         </div>
       </div>
+      {askDispatchModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => setAskDispatchModalOpen(false)}>
+          <div className="w-full max-w-md rounded-xl border border-cyan-500/50 bg-[#0B1220] p-5 text-white shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-cyan-300">Display in Dispatch Header?</h3>
+            <p className="text-xs text-slate-300">
+              Do you want the uploaded document(s) to float as clickable pills in the main Dispatch header so dispatchers see employer call changes right away?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button type="button" autoFocus onClick={() => void executeUpload(false)} className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700">No (Default)</button>
+              <button type="button" onClick={() => void executeUpload(true)} className="rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400">Yes, Show in Dispatch</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -199,3 +199,7 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 - **CS Notes (`CallAssignDrawer.tsx`):** Populated `crew_members.cs_notes` and enabled full-text wrapping + inline Supabase save.
 - **Parser Rule (`Loader` vs `Fly Loader`):** Verified across **both** AI parser (`/api/parse-callsheet`) and Local/Offline parser (`parserCore.ts` + `jobs/new/page.tsx`) that `Loader` / `Loaders` / `Truck Loader` maps to `Loaders` (L1) and never fuzzy-matches `Fly Loader` unless `"fly"` is in the source text.
 - **Admin Navigation Help Bubble Rule:** Every top-level navigation category `?` help bubble must automatically list all submenu shortcuts inside that section (`Submenus: ...`) in plain English.
+
+# Dual-Parser Parity (Dec 30, 2026)
+- Route CSV/TSV via XLSX.read + extractMatrixCalls at top of /api/parse-callsheet.
+- Keep normalizeMatrixRole & display_in_dispatch documented across AI & Local.

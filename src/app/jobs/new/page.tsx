@@ -747,7 +747,7 @@ export default function NewJobCallSheetPage() {
       const workingPositions: NewJobPosition[] = [...positions]
       const pendingNewSkills = new Map<string, NewJobSkill>()
       for (const c of ((data.calls || []) as ParsedApiCall[])) {
-        const skObj = resolveSkillFromNotesAndRole(c.role_name || '', c.notes || '')
+        const skObj = resolveSkillFromNotesAndRole(c.role_name || '', '')
         const skTitle = safeTrim(skObj?.skill_name || '')
         if (skObj && skTitle) {
           const skNorm = skTitle.toLowerCase().replace(/s\b/g, '').replace(/\s+/g, ' ').trim()
@@ -777,7 +777,7 @@ export default function NewJobCallSheetPage() {
           knownPrefixes,
           stripPrefixes: globalSettings?.strip_venue_prefixes !== false,
         })
-        const noteMatchedSkill = resolveSkillFromNotesAndRole(c.role_name || '', c.notes || '')
+        const noteMatchedSkill = resolveSkillFromNotesAndRole(c.role_name || '', '')
         const cleanRoleName = safeTrim(noteMatchedSkill?.skill_name || '') || canonicalRes.canonical || c.role_name || ''
         const rememberedPosId = useFormatMemory
           ? matchEmployerRememberedPosition(c.raw_role_name || c.role_name || '', activeEmpMemory, positions) ||
@@ -1077,9 +1077,7 @@ export default function NewJobCallSheetPage() {
       }
 
       const sideEffects: PromiseLike<unknown>[] = []
-      if (isPdfFile(file)) {
-        sideEffects.push(uploadShowPdfViaApi(supabase, sh.id, file!))
-      }
+      if (file) { sideEffects.push((async () => { const { data: sess } = await supabase.auth.getSession(); const token = sess.session?.access_token; const fd = new FormData(); fd.append('files', file); fd.append('display_in_calendar', 'false'); fd.append('display_in_dispatch', 'false'); await fetch('/api/shows/' + encodeURIComponent(sh.id) + '/documents', { method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {}, body: fd }); })()) }
 
       if (employerId && calls.length > 0) {
         const nextMem = learnEmployerFormatMemory({
@@ -1175,9 +1173,7 @@ export default function NewJobCallSheetPage() {
       }
       // Persist uploaded call-sheet PDF to dispatch-docs bucket and Employer Format Memory concurrently
       const sideEffects: PromiseLike<unknown>[] = [];
-      if (isPdfFile(file)) {
-        sideEffects.push(uploadShowPdfViaApi(supabase, sh.id, file!));
-      }
+      if (file) { sideEffects.push((async () => { const { data: sess } = await supabase.auth.getSession(); const token = sess.session?.access_token; const fd = new FormData(); fd.append('files', file); fd.append('display_in_calendar', 'false'); fd.append('display_in_dispatch', 'false'); await fetch('/api/shows/' + encodeURIComponent(sh.id) + '/documents', { method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {}, body: fd }); })()) }
       if (employerId && calls.length > 0) {
         const nextMem = learnEmployerFormatMemory({
           existing: employerMemory,

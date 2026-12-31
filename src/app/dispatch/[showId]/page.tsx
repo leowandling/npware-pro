@@ -313,6 +313,7 @@ function ShowDispatchInner() {
 
   // Dispatch Call Timers & Top-Right Controls (isolated from 780-row tree)
   const [timerResetKey, setTimerResetKey] = useState(0)
+  const [timersCollapsed, setTimersCollapsed] = useState(false)
   const [autofillMetric, setAutofillMetric] = useState<'seniority' | 'low_hours' | 'participation' | 'continuity'>('seniority')
   const [autofillEnabled, setAutofillEnabled] = useState(true)
 
@@ -374,6 +375,31 @@ function ShowDispatchInner() {
     setShow((prev) => (prev ? { ...prev, owner_steward_id: nextVal } : prev))
     appToast(picked ? `Job Steward set to ${picked.label}` : 'Job Steward cleared')
   }
+  const [showDocs, setShowDocs] = useState<Array<{ id: string; file_name: string }>>([])
+  const [docsDropdownOpen, setDocsDropdownOpen] = useState(false)
+  useEffect(() => {
+    if (!showId) return
+    let active = true
+    void (async () => {
+      const { data } = await (supabase as unknown as { from: (tbl: string) => { select: (cols: string) => { eq: (c: string, v: string) => { eq: (c: string, v: boolean) => { order: (c: string, o: { ascending: boolean }) => Promise<{ data: unknown[] | null }> } } } } }).from('show_documents').select('id, file_name').eq('show_id', showId).eq('display_in_dispatch', true).order('created_at', { ascending: false })
+      if (active && Array.isArray(data)) setShowDocs(data as Array<{ id: string; file_name: string }>)
+    })()
+    return () => { active = false }
+  }, [showId])
+
+  const [unpinTargetDoc, setUnpinTargetDoc] = useState<{ id: string; file_name: string } | null>(null)
+  const confirmUnpinHeaderDoc = async () => {
+    if (!unpinTargetDoc) return
+    const doc = unpinTargetDoc
+    setUnpinTargetDoc(null)
+    await (supabase as unknown as { from: (tbl: string) => { update: (v: Record<string, unknown>) => { eq: (c: string, id: string) => Promise<unknown> } } })
+      .from('show_documents')
+      .update({ display_in_dispatch: false })
+      .eq('id', doc.id)
+    setShowDocs((prev) => prev.filter((d) => d.id !== doc.id))
+    appToast('Moved "' + doc.file_name + '" out of Dispatch header (saved in Job Files).')
+  }
+
   const [uploadingShowPdf, setUploadingShowPdf] = useState(false)
   const showPdfInputRef = useRef<HTMLInputElement | null>(null)
   const crewByIdRef = useRef<Map<string, CrewMemberRecord>>(new Map())
@@ -908,13 +934,18 @@ function ShowDispatchInner() {
     [jumpDay, showDays]
   )
 
+  const getPreferredShowDay = useCallback((days: string[]) => {
+    if (!days.length) return ''
+    const now = new Date()
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    return days.includes(todayKey) ? todayKey : days[0]
+  }, [])
   useEffect(() => {
-    const sum = calls.reduce((a, b) => a + (Number(b.headcount_needed) || 0), 0)
-    if (!didAutoSelectDay && showDays.length > 1 && sum > 120 && !jumpDay) {
-      setJumpDay(showDays[0])
+    if (!didAutoSelectDay && showDays.length > 0 && !jumpDay) {
+      setJumpDay(getPreferredShowDay(showDays))
       setDidAutoSelectDay(true)
     }
-  }, [didAutoSelectDay, showDays, calls, jumpDay])
+  }, [didAutoSelectDay, showDays, jumpDay, getPreferredShowDay])
 
   useEffect(() => {
     if (!jumpDay) {
@@ -3152,7 +3183,7 @@ function ShowDispatchInner() {
         <div className="flex flex-nowrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setMainTab('calls')}
+            onClick={() => { setMainTab('calls'); if (!jumpDay && showDays.length > 0) setJumpDay(getPreferredShowDay(showDays)) }}
             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
               mainTab === 'calls'
                 ? 'bg-cyan-500 text-slate-950 shadow-sm shadow-cyan-500/30'
@@ -3248,183 +3279,38 @@ function ShowDispatchInner() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">{show.status || 'OPEN'}</span>
+              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">{show.status || 'OPEN'}</span><button type="button" onClick={() => setMainTab('details')} className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-950/80 px-2 py-0.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 hover:text-white transition" title="Quick Edit Job Settings, Venue, Rate Sheet & Steward">Quick Edit Job</button>
               <ShowPresenceBadges showId={showId} view="dispatch" />
-              {show.pdf_storage_path && (
-                <a
-                  href={getShowPdfHref(show.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={`Open stored Show / Call Sheet PDF (${show.pdf_file_name || 'call-sheet.pdf'}) in new tab`}
-                  className="inline-flex items-center gap-1 rounded-full border border-cyan-400/60 bg-cyan-950/75 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 hover:underline"
-                >
-                  <FileText className="h-3 w-3 text-amber-300" />
-                  <span>{show.pdf_file_name || 'Call Sheet PDF'}</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-              <button
-                type="button"
-                disabled={uploadingShowPdf}
-                onClick={() => showPdfInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-900/70 disabled:opacity-50"
-              >
-                <FileText className="h-3 w-3" />
-                <span>
-                  {uploadingShowPdf
-                    ? 'Uploading PDF...'
-                    : show.pdf_storage_path
-                      ? 'Replace PDF'
-                      : '+ Attach PDF'}
+              {showDocs.slice(0, 2).map((doc) => (
+                <span key={doc.id} className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-950/75 px-2.5 py-0.5 text-[11px] font-bold text-indigo-200">
+                  <a href={'/api/shows/' + encodeURIComponent(show.id) + '/documents/' + encodeURIComponent(doc.id)} target="_blank" rel="noopener noreferrer" title={'Open ' + doc.file_name + ' in new tab'} className="inline-flex items-center gap-1 hover:text-white hover:underline max-w-[165px]">
+                    <FileText className="h-3 w-3 text-indigo-300 shrink-0" /><span className="truncate">{doc.file_name}</span><ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                  </a>
+                  <label title="Unpin from Dispatch header after updates are complete (stays in Job Files)" className="inline-flex items-center gap-1 border-l border-indigo-400/40 pl-1.5 text-[10px] font-normal text-indigo-300 hover:text-white cursor-pointer select-none">
+                    <input type="checkbox" checked={false} onChange={() => setUnpinTargetDoc(doc)} className="h-3 w-3 rounded border-indigo-400 bg-slate-900 text-cyan-400 cursor-pointer" />
+                    <span>Unpin</span>
+                  </label>
                 </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {mainTab === 'calls' && (
-              <>
-                {showDays.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdvCloneDefaultDay(showDays[showDays.length - 1] || showDays[0])
-                      setAdvCloneOpen(true)
-                    }}
-                    className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
-                  >
-                    <Copy className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
-                    <span>Advance Clone</span>
-                  </button>
-                )}
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={openNotifyLogDrawer}
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
-            >
-              <History className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-              <span>Logs</span>
-              <span className="rounded-full bg-slate-800 px-1.5 py-0.2 font-mono text-[10px] text-cyan-300">
-                {notifications.length + actionLog.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPhoneSheetOpen(true)}
-              title="Open Phone Sheet roster and printable Sign-In Sheet"
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
-            >
-              <Phone className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span>Phone / Sign-In</span>
-            </button>
-
-            {(() => {
-              const governingCbaId =
-                show.master_contract_id || dispatchRateSheet?.parent_contract_id || null
-              const canShowDispatchCba =
-                Boolean(governingCbaId) &&
-                cbaAccess.loaded &&
-                cbaAccess.canViewAnyCba &&
-                cbaAccess.canAccessContract(governingCbaId)
-              if (!canShowDispatchCba) return null
-              return (
-                <button
-                  type="button"
-                  onClick={() => setCbaDrawerOpen(true)}
-                  title="Ask a typed or spoken question about this show's governing Master CBA before dispatching crew"
-                  className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-slate-900/90 px-2.5 font-semibold text-cyan-300 hover:bg-slate-800 hover:text-white transition"
-                >
-                  <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>Ask CBA</span>
-                </button>
-              )
-            })()}
-
-            <button
-              type="button"
-              onClick={() => setAddingCall(!addingCall)}
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
-            >
-              + Add Calls
-            </button>
-
-            <Link
-              href={`/jobs/${showId}/edit`}
-              className="inline-flex h-8 whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition"
-              title="Edit show details, Master CBA, or Rate Sheet"
-            >
-              Edit Job
-            </Link>
-
-          </div>
-        </div>
-
-        {/* Call Steward Dispatch Show Summary Strip & Top-Right Controls Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 shadow-inner">
-          {/* Show Summary Strip */}
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 font-semibold">Steward:</span>
-              <select
-                value={String(show.owner_steward_id || '')}
-                disabled={savingSteward}
-                onChange={(e) => void handleInlineStewardChange(e.target.value)}
-                title="Select or change the Job Steward for this show (updates green Event badge & Steward Grid)"
-                className="rounded border border-amber-500/40 bg-slate-950/90 px-2 py-0.5 text-xs font-bold text-amber-300 [color-scheme:dark] hover:border-amber-400 focus:border-amber-400 focus:outline-none"
-              >
-                <option value="">{derivedStewardName ? `${derivedStewardName} (From Call)` : 'Unassigned — Select Steward'}</option>
-                {stewardPickerOptions.map((s) => (
-                  <option key={s.id} value={s.id}>{s.label}</option>
-                ))}
-              </select>
-            </div>
-            {jobCreatorField && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 font-semibold">Created by:</span>
-                <strong className="text-emerald-300 font-bold">{jobCreatorField.name}</strong>
-                {jobCreatorField.createdAt && (
-                  <span className="font-mono text-[11px] text-slate-400">
-                    ({new Date(jobCreatorField.createdAt).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })})
-                  </span>
-                )}
-              </div>
-            )}
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 font-semibold">Employer:</span>
-              <strong className="text-cyan-200 font-bold">{employer?.legal_name || '—'}</strong>
-            </div>
-            <div className="inline-flex items-center gap-1.5">
-              <span className="text-slate-400 font-semibold">Venue:</span>
-              {venue || show.venue_id ? (
-                <button
-                  type="button"
-                  onClick={() => setVenueEditOpen(true)}
-                  title="Click to edit venue details"
-                  className="inline-flex items-center gap-1 font-bold text-white hover:text-amber-300 hover:underline transition"
-                >
-                  <span>{venue?.venue_name || 'Edit Venue'}</span>
-                  <Pencil className="h-3 w-3 text-amber-300" />
-                </button>
-              ) : (
-                <strong className="text-slate-400">—</strong>
-              )}
-              {venue && (
-                <button
-                  type="button"
-                  onClick={() => setShowVenueMap((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition ${
-                    showVenueMap
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                      : 'border-cyan-500/40 bg-slate-900 text-cyan-200 hover:bg-slate-800'
-                  }`}
-                >
-                  <MapPin className="h-3 w-3" />
-                  {showVenueMap ? 'Hide Map' : 'Venue Map'}
-                </button>
+              ))}
+              {showDocs.length > 2 && (
+                <div className="relative">
+                  <button type="button" onClick={() => setDocsDropdownOpen((v) => !v)} className="inline-flex items-center gap-1 rounded-full border border-indigo-400/60 bg-indigo-950/90 px-2.5 py-0.5 text-[11px] font-bold text-indigo-200 hover:bg-indigo-900">+{showDocs.length - 2} Docs ({showDocs.length})</button>
+                  {docsDropdownOpen && (
+                    <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-xl space-y-1">
+                      {showDocs.map((doc) => (
+                        <div key={doc.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800">
+                          <a href={'/api/shows/' + encodeURIComponent(show.id) + '/documents/' + encodeURIComponent(doc.id)} target="_blank" rel="noopener noreferrer" onClick={() => setDocsDropdownOpen(false)} className="flex items-center gap-1.5 truncate hover:text-cyan-300">
+                            <span className="truncate">{doc.file_name}</span><ExternalLink className="h-3 w-3 shrink-0 text-slate-400" />
+                          </a>
+                          <label title="Unpin from Dispatch header (stays in Job Files)" className="inline-flex items-center gap-1 shrink-0 text-[10px] font-normal text-slate-400 hover:text-white cursor-pointer select-none">
+                            <input type="checkbox" checked={false} onChange={() => setUnpinTargetDoc(doc)} className="h-3 w-3 rounded border-slate-600 bg-slate-950 text-cyan-400 cursor-pointer" />
+                            <span>Unpin</span>
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
             {hasHts && (
@@ -3441,12 +3327,6 @@ function ShowDispatchInner() {
               </span>
               </div>
             )}
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 font-semibold">Filled:</span>
-              <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono font-bold'}>
-                {totalFilled} / {totalNeeded}
-              </strong>
-            </div>
             {(() => {
               const missingRateCalls = calls.filter(
                 (r) => !r.cancelled_at && !(Number(r.base_pay_rate) > 0)
@@ -3471,14 +3351,18 @@ function ShowDispatchInner() {
 
           {/* Top-Right Dispatch Controls */}
           <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 text-xs">
+              <span className="text-slate-400 font-semibold">Filled:</span>
+              <strong className={totalFilled >= totalNeeded && totalNeeded > 0 ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono font-bold'}>{totalFilled} / {totalNeeded}</strong>
+            </div>
             <div className="inline-flex items-center gap-1.5">
-              <DispatchTimers resetKey={timerResetKey} />
-              <HelpBubble title="Global & Job Offer Timers" text="Live countdown timers showing how long a technician has to accept or pass an offered work call before it moves to the next person." />
+              {!timersCollapsed && <DispatchTimers resetKey={timerResetKey} />}<button type="button" onClick={() => setTimersCollapsed((v) => !v)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:bg-slate-800 hover:text-cyan-300">{timersCollapsed ? 'Show Timers' : 'Collapse Timers'}</button>
+              <HelpBubble title="Global & Job Offer Timers" text="Live countdown timers showing how long a technician has to accept or pass an offered work call before it moves to the next person. Click Collapse Timers to hide them when not in use." />
             </div>
 
             {/* Select Autofill Metric */}
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-slate-300 font-semibold whitespace-nowrap">Autofill Metric:</span>
+              <span className="text-[11px] text-slate-300 font-semibold whitespace-nowrap">Autofill Metric:</span><HelpBubble title="Autofill Metric" text="Chooses how Autofill ranks eligible, available crew members: Seniority (roster order), Low Hours (fewest scheduled hours first), Participation, or Continuity (crew already working prior days on this show)." />
               <select
                 value={autofillMetric}
                 onChange={(e) => setAutofillMetric(e.target.value as 'seniority' | 'low_hours' | 'participation' | 'continuity')}
@@ -3493,7 +3377,7 @@ function ShowDispatchInner() {
 
             {/* Autofill On/Off Toggle Switch */}
             <div className="flex items-center gap-1.5 pl-1 border-l border-slate-700">
-              <span className="text-[11px] text-slate-300 font-semibold">Autofill:</span>
+              <span className="text-[11px] text-slate-300 font-semibold">Autofill:</span><HelpBubble title="Autofill Master Switch" text="Turns one-click Autofill buttons ON or OFF across all call rows and bulk selection bars to prevent accidental auto-assignments." />
               <button
                 type="button"
                 onClick={() => setAutofillEnabled((prev) => !prev)}
@@ -4563,6 +4447,19 @@ function ShowDispatchInner() {
           </SlideOverDrawer>
         )
       })()}
+      {unpinTargetDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => setUnpinTargetDoc(null)}>
+          <div className="w-full max-w-md rounded-xl border border-cyan-500/50 bg-[#0B1220] p-5 text-white shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-cyan-300">Unpin from Dispatch Header?</h3>
+            <p className="text-xs text-slate-300">Done applying changes for <strong className="text-white">{unpinTargetDoc.file_name}</strong>? This will clear it from the Dispatch header and keep it saved in Job Files.</p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setUnpinTargetDoc(null)} className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700">Cancel</button>
+              <button type="button" autoFocus onClick={() => void confirmUnpinHeaderDoc()} className="rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400">Unpin (Keep in Job Files)</button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }

@@ -178,56 +178,72 @@ export interface MatrixCallRow {
  * Deterministic parser for tour "matrix" sheets: roles down column A, one column per day,
  * with DAYS OUT FROM SHOW / ACTIVITY / CALL TIME header rows. Plant/equipment tabs (no CALL TIME row) default to 08:00.
  */
-export function extractMatrixCalls(
-  buf: Buffer,
-  opts: { anchorDate: string; defaultEndTime: string }
-): MatrixCallRow[] {
-  const wb = XLSX.read(buf, { type: 'buffer' })
+function normalizeMatrixRole(raw: string): string {
+  const s = raw.replace(/\s+/g, " ").trim()
+  if (/^stage\s*hands?\s*[-–]\s*lighting/i.test(s)) return "Electrician / Lighting"
+  if (/^stage\s*hands?\s*[-–]\s*audio/i.test(s)) return "Audio"
+  if (/^stage\s*hands?\s*[-–]\s*video/i.test(s)) return "Video"
+  if (/^stage\s*hands?\s*[-–]\s*set\s*carps/i.test(s)) return "Carpenter"
+  if (/^stage\s*hands?\s*[-–]\s*sfx/i.test(s)) return "Pyro / SFX"
+  if (/riggers?\s*up/i.test(s)) return "Up Rigger"
+  if (/riggers?\s*down/i.test(s)) return "Down Rigger"
+  if (/barricade/i.test(s)) return "Barricade / Steel Hand"
+  if (/fork\s*lift\s*drivers?/i.test(s)) return "Forklift Driver"
+  if (/steel\s*fork\s*lifts?/i.test(s)) return "Steel Forklift"
+  if (/runner/i.test(s)) return "Runner"
+  if (/catering/i.test(s)) return "Catering Hand"
+  if (/^local\s*crew\s*[-–]\s*/i.test(s)) return s.replace(/^local\s*crew\s*[-–]\s*/i, "").trim()
+  return s
+}
+export function extractMatrixCalls(buf: Buffer, opts: { anchorDate: string; defaultEndTime: string }): MatrixCallRow[] {
+  const wb = XLSX.read(buf, { type: "buffer" })
   const out: MatrixCallRow[] = []
   for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName]
-    if (!ws || !ws['!ref']) continue
-    const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false, raw: false }) as string[][]
-    const find = (re: RegExp) => raw.findIndex((r) => re.test(String(r[0] ?? '').trim()))
-    const daysIdx = find(/^days?\s*out/i)
-    const actIdx = find(/^activity/i)
-    const callIdx = find(/^call\s*time/i)
-    const headerEnd = Math.max(callIdx, actIdx, daysIdx)
-    if (daysIdx < 0) { out.push(...extractStackedDailyRows(raw, sheetName, opts)); continue }
+    if (!ws || !ws["!ref"]) continue
+    const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", blankrows: false, raw: false }) as string[][]
+    const daysRows = raw.map((r, idx) => (/^days?\s*out/i.test(String(r[0] ?? "").trim()) ? idx : -1)).filter((i) => i >= 0)
+    if (daysRows.length === 0) { out.push(...extractStackedDailyRows(raw, sheetName, opts)); continue }
     const width = Math.max(...raw.map((r) => r.length))
-
-    const cols: { c: number; daysOut: number; start: string; activity: string }[] = []
-    let lastDays: number | null = null
-    for (let c = 1; c < width; c++) {
-      const dv = String(raw[daysIdx][c] ?? '').trim()
-      if (/^-?\d+$/.test(dv)) lastDays = parseInt(dv, 10)
-      if (lastDays === null) continue
-      cols.push({
-        c,
-        daysOut: lastDays,
-        start: (callIdx >= 0 ? parseHHMM(String(raw[callIdx][c] ?? '')) : '') || '08:00',
-        activity: actIdx >= 0 ? String(raw[actIdx][c] ?? '').replace(/\s+/g, ' ').trim() : '',
-      })
-    }
-
-    for (let r = headerEnd + 1; r < raw.length; r++) {
-      const role = String(raw[r][0] ?? '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim()
-      if (!role || NOTE_ROW.test(role)) continue
-      for (const col of cols) {
-        const cell = String(raw[r][col.c] ?? '').trim()
-        const m = cell.match(/^\(?\s*(\d+)/)
-        const qty = m ? parseInt(m[1], 10) : 0
-        if (qty <= 0) continue
-        out.push({
-          date: addDays(opts.anchorDate, -col.daysOut),
-          start_time: col.start,
-          end_time: opts.defaultEndTime,
-          phase: col.daysOut > 0 ? 'LOAD_IN' : col.daysOut === 0 ? 'SHOW' : 'STRIKE',
-          role_name: role,
-          qty,
-          silo: sheetName,
-          notes: [col.activity, /[a-z]/i.test(cell) ? cell.replace(/\s+/g, ' ') : ''].filter(Boolean).join(' - '),
-        })
+    for (let sIdx = 0; sIdx < daysRows.length; sIdx++) {
+      const daysIdx = daysRows[sIdx]
+      const nextDaysIdx = sIdx + 1 < daysRows.length ? daysRows[sIdx + 1] : raw.length
+      const dayBannerIdx = daysIdx > 0 && /^day\b/i.test(String(raw[daysIdx - 1][0] ?? "").trim()) ? daysIdx - 1 : -1
+      const actIdx = raw.findIndex((r, idx) => idx > daysIdx && idx < Math.min(daysIdx + 4, nextDaysIdx) && /^activity/i.test(String(r[0] ?? "").trim()))
+      const callIdx = raw.findIndex((r, idx) => idx > daysIdx && idx < Math.min(daysIdx + 5, nextDaysIdx) && /^call\s*time/i.test(String(r[0] ?? "").trim()))
+      const headerEnd = Math.max(daysIdx, actIdx, callIdx)
+      const dataEnd = sIdx + 1 < daysRows.length ? Math.max(headerEnd + 1, nextDaysIdx - 2) : raw.length
+      const topTitle = sheetName === "Sheet1" ? (String(raw[0]?.[0] ?? raw[0]?.[1] ?? "").replace(/\(.*?\)/g, "").replace(/\s+/g, " ").trim() || sheetName) : sheetName
+      const siloName = sIdx === 0 ? topTitle : topTitle + " - PLANT"
+      const cols: { c: number; daysOut: number; dayShift: number; start: string; activity: string }[] = []
+      let lastDays: number | null = null, lastStart = "08:00", lastDayBanner = "", showZeroSeen = false, secondShowDay = false
+      for (let c = 1; c < width; c++) {
+        const dv = String(raw[daysIdx][c] ?? "").trim()
+        const bText = dayBannerIdx >= 0 ? String(raw[dayBannerIdx][c] ?? "").replace(/\s+/g, " ").trim() : ""
+        if (bText) lastDayBanner = bText
+        if (/^-?\d+$/.test(dv)) {
+          const parsedDays = parseInt(dv, 10)
+          if (parsedDays === 0 && showZeroSeen && /show\s*day\s*2/i.test(lastDayBanner)) secondShowDay = true
+          if (parsedDays === 0) showZeroSeen = true
+          if (lastDays !== parsedDays) lastStart = "08:00"
+          lastDays = parsedDays
+        }
+        if (lastDays === null) continue
+        const rawCall = callIdx >= 0 ? parseHHMM(String(raw[callIdx][c] ?? "")) : ""
+        if (rawCall) lastStart = rawCall
+        cols.push({ c, daysOut: lastDays, dayShift: secondShowDay && lastDays <= 0 ? 1 : 0, start: rawCall || lastStart || "08:00", activity: actIdx >= 0 ? String(raw[actIdx][c] ?? "").replace(/\s+/g, " ").trim() : "" })
+      }
+      for (let r = headerEnd + 1; r < dataEnd; r++) {
+        const rawRole = String(raw[r][0] ?? "").split(/\r?\n/)[0].replace(/\s+/g, " ").trim()
+        if (!rawRole || NOTE_ROW.test(rawRole) || /^(day|days?\s*out|activity|call\s*time|other\s*plant)/i.test(rawRole)) continue
+        const role = normalizeMatrixRole(rawRole)
+        for (const col of cols) {
+          const cell = String(raw[r][col.c] ?? "").trim()
+          const m = cell.match(/^\(?\s*(\d+)/)
+          const qty = m ? parseInt(m[1], 10) : 0
+          if (qty <= 0) continue
+          out.push({ date: addDays(opts.anchorDate, -col.daysOut + col.dayShift), start_time: col.start, end_time: opts.defaultEndTime, phase: col.daysOut > 0 ? "LOAD_IN" : col.daysOut === 0 ? "SHOW" : "STRIKE", role_name: role, qty, silo: siloName, notes: col.activity })
+        }
       }
     }
   }

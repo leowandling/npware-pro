@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
           data: pdfMatch[1].replace(/\s+/g, ''),
         }
       }
-    } else if (/\.(xlsx|xls|xlsm|ods)$/i.test(name)) {
+    } else if (/\.(xlsx|xls|xlsm|ods|csv|tsv)$/i.test(name)) {
       const blocks = extractWorkbookBlocks(buf)
       excelSheetNames = blocks.map((b) => b.sheetName)
       matrixCalls = extractMatrixCalls(buf, { anchorDate, defaultEndTime })

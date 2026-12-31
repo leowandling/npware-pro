@@ -23,7 +23,7 @@ export async function GET(
     const [docsRes, showRes] = await Promise.all([
       sb
         .from('show_documents')
-        .select('id, show_id, file_name, storage_path, display_in_calendar, created_by_name, created_at')
+        .select('id, show_id, file_name, storage_path, display_in_calendar, display_in_dispatch, created_by_name, created_at')
         .eq('show_id', showId)
         .order('created_at', { ascending: false }),
       sb
@@ -40,7 +40,7 @@ export async function GET(
       )
     }
 
-    const docs = ((docsRes.data || []) as ShowDocumentRow[]).map((d) => ({
+    const docs: Array<ShowDocumentRow & { display_in_dispatch?: boolean; is_legacy: boolean }> = ((docsRes.data || []) as ShowDocumentRow[]).map((d) => ({
       ...d,
       is_legacy: false,
     }))
@@ -65,6 +65,7 @@ export async function GET(
           file_name: show.pdf_file_name || 'Primary Call Sheet / Document.pdf',
           storage_path: show.pdf_storage_path.trim(),
           display_in_calendar: false,
+          display_in_dispatch: false,
           created_by_name: 'Primary Attachment',
           created_at: show.created_at || new Date().toISOString(),
           is_legacy: true,
@@ -143,9 +144,10 @@ export async function POST(
           file_name: file.name,
           storage_path: storagePath,
           display_in_calendar: false,
+          display_in_dispatch: false,
           created_by_name: creatorName,
         })
-        .select('id, show_id, file_name, storage_path, display_in_calendar, created_by_name, created_at')
+        .select('id, show_id, file_name, storage_path, display_in_calendar, display_in_dispatch, created_by_name, created_at')
         .single()
 
       if (insertError || !docData) {
@@ -195,6 +197,7 @@ export async function PATCH(
       docId?: string
       id?: string
       display_in_calendar?: boolean
+      display_in_dispatch?: boolean
     }
 
     const docId = body.docId || body.id
@@ -205,7 +208,10 @@ export async function PATCH(
       )
     }
 
+    const hasCal = typeof body.display_in_calendar === 'boolean'
+    const hasDisp = typeof body.display_in_dispatch === 'boolean'
     const displayInCalendar = Boolean(body.display_in_calendar)
+    const displayInDispatch = Boolean(body.display_in_dispatch)
     const sb = createServerSupabase(req)
 
     // If updating the legacy primary PDF, convert it to a persistent show_documents row
@@ -233,7 +239,7 @@ export async function PATCH(
           display_in_calendar: displayInCalendar,
           created_by_name: creatorName,
         })
-        .select('id, show_id, file_name, storage_path, display_in_calendar, created_by_name, created_at')
+        .select('id, show_id, file_name, storage_path, display_in_calendar, display_in_dispatch, created_by_name, created_at')
         .single()
 
       if (insErr || !inserted) {
@@ -248,10 +254,10 @@ export async function PATCH(
 
     const { data, error } = await sb
       .from('show_documents')
-      .update({ display_in_calendar: displayInCalendar })
+      .update({ ...(hasCal ? { display_in_calendar: displayInCalendar } : {}), ...(hasDisp ? { display_in_dispatch: displayInDispatch } : {}) })
       .eq('id', docId)
       .eq('show_id', showId)
-      .select('id, show_id, file_name, storage_path, display_in_calendar, created_by_name, created_at')
+      .select('id, show_id, file_name, storage_path, display_in_calendar, display_in_dispatch, created_by_name, created_at')
       .single()
 
     if (error || !data) {

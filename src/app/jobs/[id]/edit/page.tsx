@@ -9,6 +9,7 @@ import { ArrowLeft, Save } from 'lucide-react'
 import { HelpBubble } from '@/components/HelpBubble'
 import { appToast } from '@/components/AppDialogHost'
 import { useCbaAccess } from '@/lib/useCbaAccess'
+import { ShowNotesAndDocuments } from '@/components/ShowNotesAndDocuments'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -613,6 +614,8 @@ export default function EditJobPage() {
           </button>
         </div>
       </form>
+
+      {showId && <ShowNotesAndDocuments showId={String(showId)} />}
     </div>
   )
 }
