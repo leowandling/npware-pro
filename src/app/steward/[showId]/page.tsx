@@ -345,6 +345,13 @@ function StewardReconciliationInner() {
   const [saving, setSaving] = useState(false)
   const [colLabels, setColLabels] = useState<Record<string, string>>({})
   const [saveMsg, setSaveMsg] = useState('')
+  const [savedFlash, setSavedFlash] = useState(false)
+  const saveFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const triggerSavedFlash = () => {
+    setSavedFlash(true)
+    if (saveFlashTimerRef.current) clearTimeout(saveFlashTimerRef.current)
+    saveFlashTimerRef.current = setTimeout(() => setSavedFlash(false), 2000)
+  }
   const [cbaDrawerOpen, setCbaDrawerOpen] = useState(false)
   const [loadedMasterCba, setLoadedMasterCba] = useState<MasterContractRecord | null>(null)
   const [pdfMenuOpen, setPdfMenuOpen] = useState(false)
@@ -887,13 +894,13 @@ function StewardReconciliationInner() {
 
   async function commitAllPayroll() {
     const keys = Object.keys(drafts)
-    if (!keys.length) { setSaveMsg('All rows saved'); await load(); return }
+    if (!keys.length) { setSaveMsg(''); triggerSavedFlash(); await load(); return }
     setSaving(true)
     for (const k of keys) {
       const r = gridRows.find((x) => x.rowKey === k)
       if (r) await saveRowPatch(r, drafts[k], true)
     }
-    setSaving(false); setSaveMsg('Payroll Saved'); await load()
+    setSaving(false); setSaveMsg(''); triggerSavedFlash(); await load()
   }
 
   async function addWalkIn(e: React.FormEvent) {
@@ -1484,7 +1491,7 @@ function StewardReconciliationInner() {
                 <span>Ask CBA</span>
               </button>
             )}
-            <button type="button" onClick={commitAllPayroll} disabled={saving} className={`rounded px-3 py-1.5 font-bold ${Object.keys(drafts).length ? 'bg-amber-400 text-slate-950 animate-pulse' : 'bg-cyan-500 text-slate-950'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Sign Off & Save (${Object.keys(drafts).length})` : (saveMsg || 'Sign Off & Save')}</button>
+            <button type="button" onClick={commitAllPayroll} disabled={saving} className={`rounded px-3 py-1.5 font-bold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A–Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
             {/* Compact Grouped PARA Controls (Dates & Rate Sheet) for PDF Packet & Reports */}
@@ -1508,24 +1515,18 @@ function StewardReconciliationInner() {
             </div>
             <div className="relative inline-block" ref={pdfMenuRef}>
               <div className="inline-flex rounded shadow-sm">
-                <a
-                  href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-l bg-rose-600 px-3 py-1.5 font-bold text-white shadow transition hover:bg-rose-500"
-                  title="Open the complete 3-Report PDF Packet (Cover Sheet, Contribution Sheet & Hours Sheet) in a new tab"
-                >
+                <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex items-center gap-1.5 rounded-l bg-rose-600 px-3 py-1.5 font-bold text-white shadow transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
                   <FileText className="h-4 w-4" />
                   <span>PDF Packet</span>
-                </a>
+                </button>
                 <button
                   type="button"
                   onClick={() => setPdfMenuOpen((prev) => !prev)}
-                  className="rounded-r border-l border-rose-700 bg-rose-600 px-2 py-1.5 font-bold text-white transition hover:bg-rose-500"
+                  className="inline-flex items-center justify-center rounded-r border-l-2 border-white/50 bg-rose-800/80 px-2.5 py-1.5 font-bold text-white transition hover:bg-rose-900"
                   title="Choose individual PDF reports to open or download"
                   aria-expanded={pdfMenuOpen}
                 >
-                  <ChevronDown className="h-4 w-4" />
+                  <ChevronDown className="h-4 w-4 stroke-[2.5] text-white" />
                 </button>
               </div>
 

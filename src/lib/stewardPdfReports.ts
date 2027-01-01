@@ -182,12 +182,12 @@ export function renderCoverSheet(
     rateSheet,
   })
 
-  const employerName = employer?.company_name || employer?.legal_name || '—'
+  const employerName = employer?.company_name || employer?.legal_name || ''
   const payrollName = payrollCo?.company_name || payrollCo?.legal_name || employerName
-  const venueName = venue?.venue_name || venue?.name || '—'
+  const venueName = venue?.venue_name || venue?.name || ''
   const orgName = org?.org_name || org?.local_code || 'Organization'
-  const effectiveBegin = startDate || show?.start_date || '—'
-  const effectiveEnd = endDate || show?.end_date || show?.start_date || '—'
+  const effectiveBegin = startDate || show?.start_date || ''
+  const effectiveEnd = endDate || show?.end_date || show?.start_date || ''
   const grandTotal = totals.gross + totals.flex + totals.ret + (totals.training || 0)
 
   let y = drawPdfHeader(doc, org, 'EMPLOYER COVER SHEET', show?.project_name, 612, logoImg)
@@ -203,7 +203,7 @@ export function renderCoverSheet(
 
   const metaData = [
     [
-      { label: 'SHOW:', val: show?.project_name || '—', bold: true },
+      { label: 'SHOW:', val: show?.project_name || '', bold: true },
       { label: 'BEGIN DATE:', val: effectiveBegin, mono: true },
     ],
     [
@@ -212,7 +212,7 @@ export function renderCoverSheet(
     ],
     [
       { label: 'VENUE:', val: venueName },
-      { label: 'JOB #:', val: show?.job_number || '—', mono: true, bold: true },
+      { label: 'JOB #:', val: show?.job_number || '', mono: true, bold: true },
     ],
     [
       { label: 'PAYROLL CO:', val: payrollName },
@@ -304,7 +304,7 @@ export function renderCoverSheet(
   doc.setTextColor(0, 0, 0)
   doc.text('DESCRIPTION', metaMargin + 6, y + 12.5)
   doc.text('TOTALS', metaMargin + totalsTableW - 6, y + 12.5, { align: 'right' })
-  y += 18
+      y += 20
 
   totalsRows.forEach((tr, i) => {
     const isGrand = i === totalsRows.length - 1
@@ -423,11 +423,11 @@ export function renderBenefitsInvoice(
 ) {
   const { org, show, employer, payrollCo, venue, rows, totals, fmtSsn, startDate, endDate } = data
 
-  const employerName = employer?.company_name || employer?.legal_name || '—'
+  const employerName = employer?.company_name || employer?.legal_name || ''
   const payrollName = payrollCo?.company_name || payrollCo?.legal_name || employerName
-  const venueName = venue?.venue_name || venue?.name || '—'
-  const effectiveBegin = startDate || show?.start_date || '—'
-  const effectiveEnd = endDate || show?.end_date || show?.start_date || '—'
+  const venueName = venue?.venue_name || venue?.name || ''
+  const effectiveBegin = startDate || show?.start_date || ''
+  const effectiveEnd = endDate || show?.end_date || show?.start_date || ''
 
   const pageWidth = 792
   const margin = 36
@@ -453,13 +453,13 @@ export function renderBenefitsInvoice(
   doc.setFont('Helvetica-Bold', 7.5)
   doc.setTextColor(0, 0, 0)
   doc.text(`COMPANY: ${employerName}`, margin + 6, y + 10)
-  doc.text(`PROJECT: ${show?.project_name || '—'}`, margin + 6, y + 20)
+  doc.text(`PROJECT: ${show?.project_name || ''}`, margin + 6, y + 20)
 
   doc.text(`PAYROLL: ${payrollName}`, margin + 260, y + 10)
   doc.text(`VENUE: ${venueName}`, margin + 260, y + 20)
 
   doc.text(`DATES: ${effectiveBegin} to ${effectiveEnd}`, margin + 500, y + 10)
-  doc.text(`JOB #: ${show?.job_number || '—'}`, margin + 500, y + 20)
+  doc.text(`JOB #: ${show?.job_number || ''}`, margin + 500, y + 20)
 
   y += boxH + 8
 
@@ -504,12 +504,12 @@ export function renderBenefitsInvoice(
         ? fmtSsn(r.w)
         : r.w?.last4_ssn
           ? `***-**-${r.w.last4_ssn}`
-          : '—'
+          : ''
       const empName = r.w ? `${r.w.last_name}, ${r.w.first_name}` : 'Technician'
 
       return [
         idxNum,
-        String(show?.project_name || '—').slice(0, 16),
+        String(show?.project_name || '').slice(0, 16),
         ssnStr,
         empName.slice(0, 22),
         fmtMoney(r.sub),
@@ -601,243 +601,270 @@ export function renderBenefitsInvoice(
 export function renderHoursSheet(
   doc: PdfDocument,
   data: StewardPdfData,
-  logoImg?: PdfImageRef | null
+  _logoImg?: PdfImageRef | null, opts?: { pagePerEmployee?: boolean }
 ) {
-  const { org, show, employer, payrollCo, venue, rateSheet, rows, stewardName, singleEmpId, startDate, endDate } = data
+  const { org, show, rateSheet, employer, payrollCo, fmtSsn } = data; const computedRows = (data as unknown as { rows?: PayrollReportRow[]; computedRows?: PayrollReportRow[] }).rows || (data as unknown as { computedRows?: PayrollReportRow[] }).computedRows || []
+  const margin = 24
+  const pageW = 612
+  const pageH = 792
+  const usableW = pageW - margin * 2
+  const pageBottom = pageH - 36
+  const pagePerEmp = opts?.pagePerEmployee === true
 
-  const employerName = employer?.company_name || employer?.legal_name || '—'
-  const payrollName = payrollCo?.company_name || payrollCo?.legal_name || employerName
-  const venueName = venue?.venue_name || venue?.name || '—'
-  const memberLabel = (org?.member_label || 'Employee').toUpperCase()
-  const benefitSummaryPill = `Vac ${pctStr(rateSheet?.vac_plan_rate)} * Flex ${pctStr(rateSheet?.flex_plan_rate)} * 401k ${pctStr(rateSheet?.ret_plan_rate)} * Dues ${pctStr(rateSheet?.dues_rate)}${rateSheet?.training_fund_rate ? ` * TF ${pctStr(rateSheet.training_fund_rate)}` : ''}`
+  const pctNum = (v: unknown) => {
+    const n = Number(v || 0)
+    return n > 1 ? n : n * 100
+  }
+  const vacPct = pctNum(rateSheet?.vac_plan_rate)
+  const flexPct = pctNum(rateSheet?.flex_plan_rate)
+  const retPct = pctNum(rateSheet?.ret_plan_rate)
+  const duesPct = pctNum(rateSheet?.dues_rate)
+  const tfPct = pctNum(rateSheet?.training_fund_rate)
 
-  const filtered = singleEmpId
-    ? rows.filter((r) => String(r.employee_id) === String(singleEmpId))
-    : rows
+  const orgRec = (org || {}) as unknown as Record<string, unknown>; const orgName = String(orgRec.union_name || orgRec.company_name || orgRec.name || 'LOCAL UNION').toUpperCase()
+  const showRec = (show || {}) as unknown as Record<string, unknown>; const showTitle = String(showRec.show_name || showRec.project_name || showRec.name || '')
+  const jobNum = String(show?.job_number || '')
+  const venue = String(showRec.venue_name || showRec.venue || '')
+  const vendorName = String(employer?.legal_name || '')
+  const payrollName = String(payrollCo?.legal_name || employer?.legal_name || '')
+  const stewardName = String((data as unknown as Record<string, unknown>).stewardName || showRec.steward_name || showRec.owner_steward_name || showRec.steward || (data as unknown as Record<string, unknown>).steward || '').trim()
 
-  interface WorkerGroup {
-    w?: WorkerPrintInfo | null
+  type EmpGroup = {
+    key: string
+    name: string
+    idLabel: string
     shifts: PayrollReportRow[]
-    stH: number
-    stPay: number
-    otH: number
-    otPay: number
-    dtH: number
-    dtPay: number
-    sub: number
-    vac: number
-    gross: number
-    flex: number
-    ret: number
-    training: number
-    dues: number
+    stH: number; otH: number; dtH: number
+    stPay: number; otPay: number; dtPay: number
+    mpTot: number; taTot: number; hdtTot: number; spHrs: number; spRate: number; taHrs: number; extShows: number; shoCalls: number; shoTot: number
+    sub: number; vac: number; flex: number; ret: number; dues: number; training: number; gross: number
   }
 
-  const grouped: WorkerGroup[] = Array.from(
-    filtered.reduce((acc, r) => {
-      const k = String(r.employee_id || r.id)
-      const cur = acc.get(k) || {
-        w: r.w,
-        shifts: [],
-        stH: 0,
-        stPay: 0,
-        otH: 0,
-        otPay: 0,
-        dtH: 0,
-        dtPay: 0,
-        sub: 0,
-        vac: 0,
-        gross: 0,
-        flex: 0,
-        ret: 0,
-        training: 0,
-        dues: 0,
-      }
-      cur.shifts.push(r)
-      cur.stH += Number(r.st_hours || 0)
-      cur.stPay += Number(r.st_hours || 0) * r.base
-      cur.otH += Number(r.ot_hours || 0)
-      cur.otPay += Number(r.ot_hours || 0) * r.base * 1.5
-      cur.dtH += Number(r.dt_hours || 0)
-      cur.dtPay += Number(r.dt_hours || 0) * r.base * 2
-      cur.sub += r.sub
-      cur.vac += r.vac
-      cur.gross += r.gross
-      cur.flex += r.flex
-      cur.ret += r.ret
-      cur.training += r.training || 0
-      cur.dues += r.dues
-      acc.set(k, cur)
-      return acc
-    }, new Map<string, WorkerGroup>()).values()
-  ).sort((a, b) =>
-    (a.w?.last_name || '').localeCompare(b.w?.last_name || '') ||
-    (a.w?.first_name || '').localeCompare(b.w?.first_name || '')
-  )
+  const groupMap = new Map<string, EmpGroup>()
+  for (const r of computedRows) {
+    const rec = r as unknown as Record<string, unknown>
+    const w = r.w
+    const empId = String(r.employee_id || w?.id || 'unknown')
+    const last = String(w?.last_name || '').trim()
+    const first = String(w?.first_name || '').trim()
+    const fullName = last && first ? `${last}, ${first}` : (last || first || 'Employee')
+    const idStr = fmtSsn ? fmtSsn(w) : String(w?.last4_ssn || '')
 
-  const margin = 36
-  const usableWidth = 540
-  const pageBottom = 716
-  let currentPage = 1
-  const drawPageChrome = (pageNum: number) => {
-    doc.setFont("Helvetica-Bold", 8); doc.setTextColor(80, 80, 80)
-    doc.text("TECH TIME REPORT", margin, 24)
-    doc.setFont("Courier", 8)
-    doc.text("Run Date: " + new Date().toLocaleDateString("en-US") + "    Page " + pageNum, margin + usableWidth, 24, { align: "right" })
-    return drawPdfHeader(doc, org, "TECH TIME REPORT", show?.project_name, 612, logoImg)
+    if (!groupMap.has(empId)) {
+      groupMap.set(empId, {
+        key: empId, name: fullName, idLabel: idStr, shifts: [],
+        stH: 0, otH: 0, dtH: 0, stPay: 0, otPay: 0, dtPay: 0,
+        mpTot: 0, taTot: 0, hdtTot: 0, spHrs: 0, spRate: 0, taHrs: 0, extShows: 0, shoCalls: 0, shoTot: 0,
+        sub: 0, vac: 0, flex: 0, ret: 0, dues: 0, training: 0, gross: 0,
+      })
+    }
+    const g = groupMap.get(empId)!
+    g.shifts.push(r)
+
+    const base = Number(r.base || 0)
+    const stH = Number(r.st_hours || 0)
+    const otH = Number(r.ot_hours || 0)
+    const dtH = Number(r.dt_hours || 0)
+    const mpH = Number(r.mp_hours || 0)
+    const hdtH = Number(rec.hdr_hours || 0)
+    const hdrMult = Number((org as Record<string, unknown>)?.hdr_multiplier || 2.5)
+    const taH = Number(rec.ta_rate1_hours || 0)
+    const taR = Number(rec.ta_rate1 || 0)
+    const taSpec = Number(rec.ta_rate_spec || 0)
+    const spH = Number(rec.sp_sho1_hours || 0) + Number(rec.sp_sho2_hours || 0) + Number(rec.sp_rate1_hours || 0) + Number(rec.sp_rate2_hours || 0) + Number(rec.special_rate_hours || 0) + Number(rec.special_rate2_hours || 0)
+    const spR = Number(rec.sp_sho1_rate || rec.sp_sho2_rate || rec.sp_rate1_rate || rec.sp_rate2_rate || rec.special_rate || rec.special_rate2 || 0)
+    const extShows = Number(rec.num_ext_shows || 0)
+    const shoCalls = Number(rec.num_show_calls || 0)
+    const shoRate = Number(rec.show_call_rate || 0)
+
+    g.stH += stH; g.otH += otH; g.dtH += dtH
+    g.stPay += stH * base
+    g.otPay += otH * base * 1.5
+    g.dtPay += dtH * base * 2
+    g.mpTot += mpH * base
+    g.hdtTot += hdtH * base * hdrMult
+    g.taHrs += taH
+    g.taTot += taH * taR + taSpec
+    g.spHrs += spH
+    if (spR > g.spRate) g.spRate = spR; g.extShows += extShows; g.shoCalls += shoCalls; g.shoTot += shoCalls * shoRate
+    g.sub += Number(r.sub || 0)
+    g.vac += Number(r.vac || 0)
+    g.flex += Number(r.flex || 0)
+    g.ret += Number(r.ret || 0)
+    g.dues += Number(r.dues || 0)
+    g.training += Number(r.training || 0)
+    g.gross += Number(r.gross || 0)
   }
-  let y = drawPageChrome(currentPage)
-  grouped.forEach((g, gIdx) => {
-    const needH = 96 + Math.min(4, Math.max(1, ((g as { rows?: unknown[]; entries?: unknown[] }).rows?.length ?? (g as { entries?: unknown[] }).entries?.length ?? 1))) * 26
-    if (gIdx > 0 && y + needH > pageBottom) {
-      doc.addPage({ landscape: false }); currentPage++; y = drawPageChrome(currentPage)
-    } else if (gIdx > 0) { y += 18; doc.setDrawColor(200, 206, 214); doc.line(margin, y - 9, margin + usableWidth, y - 9) }
-    const ssnDigits = String(g.w?.last4_ssn || g.w?.ssn_last4 || g.w?.ssn || "").replace(/\D/g, "")
-    const maskedL4 = ssnDigits ? "***-**-" + ssnDigits.slice(-4) : "—"
-    const techName = g.w ? `${g.w.last_name}, ${g.w.first_name}` : "Technician"
 
-
-    // Employee Metadata Bar
-    doc.setFillColor(242, 245, 248)
-    doc.setDrawColor(0, 0, 0)
-    doc.setLineWidth(0.6)
-    doc.rect(margin, y, usableWidth, 30, 'DF')
-
-    doc.setFont('Helvetica-Bold', 8)
+  for (const g of groupMap.values()) {
+    const vRate = vacPct > 1 ? vacPct / 100 : vacPct
+    const fRate = flexPct > 1 ? flexPct / 100 : flexPct
+    const rRate = retPct > 1 ? retPct / 100 : retPct
+    const dRate = duesPct > 1 ? duesPct / 100 : duesPct
+    const tRate = tfPct / 100
+    g.vac = g.sub * vRate
+    g.gross = g.sub + g.vac
+    g.flex = g.gross * fRate
+    g.ret = g.gross * rRate
+    g.dues = g.gross * dRate
+    g.training = g.gross * tRate
+  }
+  const groups = Array.from(groupMap.values())
+  const drawPageHeader = () => {
+    doc.setFont('Helvetica-Bold', 11)
     doc.setTextColor(0, 0, 0)
-    doc.text(`${memberLabel}: ${techName}`, margin + 5, y + 10)
-    doc.setFont('Courier-Bold', 8)
-    doc.text(`L4/ID: ${maskedL4}`, margin + 190, y + 10)
-    doc.text(`JOB #: ${show?.job_number || '—'}`, margin + 310, y + 10)
-    doc.setFont('Helvetica', 7.5)
-    doc.text(`STEWARD: ${stewardName || '—'}`, margin + 410, y + 10)
+    doc.text('TECH TIME REPORT', margin, 26)
+    doc.text(orgName, pageW / 2, 26, { align: 'center' })
+    doc.setFont('Helvetica', 8)
+    doc.text(new Date().toLocaleDateString('en-US'), pageW - margin, 26, { align: 'right' })
+    doc.setFont('Helvetica-Bold', 8)
+    doc.text(`${showTitle}${jobNum ? '  ' + jobNum : ''}`, pageW / 2, 38, { align: 'center' })
+    doc.setDrawColor(0, 0, 0)
+    doc.setLineWidth(0.8)
+    doc.line(margin, 44, pageW - margin, 44)
+    return 52
+  }
 
-    doc.setFont('Helvetica', 7.5)
-    doc.text(`EMPLOYER: ${employerName.slice(0, 24)}`, margin + 5, y + 21)
-    doc.text(`PAYROLL: ${payrollName.slice(0, 22)}`, margin + 170, y + 21)
-    doc.text(`VENUE: ${venueName.slice(0, 20)}`, margin + 310, y + 21)
-    doc.setFont('Courier', 6.5)
-    doc.text(benefitSummaryPill, margin + 5, y + 28)
+  let y = drawPageHeader()
 
-    y += 34
+  groups.forEach((g, idx) => {
+    const hasExtras = g.mpTot > 0 || g.taTot > 0 || g.hdtTot > 0 || g.spHrs > 0 || g.spRate > 0 || g.taHrs > 0 || g.extShows > 0 || g.shoCalls > 0 || g.shoTot > 0
+    const colsPerRow = 4
+    const shiftRows = Math.max(1, Math.ceil(g.shifts.length / colsPerRow))
+    const cardH = 34 + shiftRows * 46 + (hasExtras ? 24 : 0) + 50
 
-    // Group shifts by date_worked (sorted ascending)
-    const dayMap = new Map<string, PayrollReportRow[]>()
-    g.shifts.forEach((s) => {
-      const d = String(s.date_worked || 'Undated')
-      const arr = dayMap.get(d) || []
-      arr.push(s)
-      dayMap.set(d, arr)
-    })
-    const sortedDays = Array.from(dayMap.keys()).sort()
+    if ((pagePerEmp && idx > 0) || (y + cardH > pageBottom && y > 60)) {
+      doc.addPage({ landscape: false })
+      y = drawPageHeader()
+    }
 
-    const shiftCols = [
-      { header: 'Date', width: 65, align: 'left' as const },
-      { header: 'Start/End', width: 85, align: 'left' as const },
-      { header: 'M', width: 25, align: 'center' as const },
-      { header: 'Assignment', width: 175, align: 'left' as const },
-      { header: 'Rate', width: 50, align: 'right' as const },
-      { header: 'ST', width: 35, align: 'center' as const },
-      { header: 'OT', width: 35, align: 'center' as const },
-      { header: 'DT', width: 35, align: 'center' as const },
+    const startY = y
+    doc.setDrawColor(0, 0, 0)
+    doc.setLineWidth(0.7)
+    doc.rect(margin, y, usableW, cardH)
+
+    // 1. Employee Header Strip
+    doc.setFillColor(242, 244, 247)
+    doc.rect(margin, y, usableW, 28, 'DF')
+    doc.setTextColor(0, 0, 0)
+    doc.setFont('Helvetica-Bold', 9.5)
+    doc.text(g.name, margin + 6, y + 10.5)
+    doc.setFont('Helvetica', 8)
+    if (g.idLabel) doc.text(g.idLabel, margin + 150, y + 10.5)
+    if (stewardName) doc.text(`Steward: ${stewardName}`, margin + 260, y + 10.5)
+    doc.text(`Job# ${jobNum}`, pageW - margin - 6, y + 10.5, { align: 'right' })
+
+    doc.setFont('Helvetica', 7.2)
+    doc.text(`Venue: ${venue}`, margin + 6, y + 21.5)
+    doc.text(`Vendor: ${vendorName}`, margin + 170, y + 21.5)
+    doc.text(`Payroll: ${payrollName}`, margin + 320, y + 21.5)
+    const rateLine = `Vac ${vacPct.toFixed(1)}%  Dues ${duesPct.toFixed(1)}%  Flex ${flexPct.toFixed(1)}%  401k ${retPct.toFixed(1)}%`
+    doc.text(rateLine, pageW - margin - 6, y + 21.5, { align: 'right' })
+    y += 28
+
+    // 2. Tabular Shift / Split Rows (dynamic height for 1, 2, or 3+ splits)
+    const formatPdfTime = (val: unknown): string => {
+      if (val == null) return '--'
+      const t = String(val).trim()
+      if (!t) return '--'
+      const hhmm = t.match(/(\d{2}:\d{2})/)
+      return hhmm ? hhmm[1] : t
+    }
+    const cols = [
+      { label: 'Date', x: margin + 4, w: 56 },
+      { label: 'Start', x: margin + 62, w: 32 },
+      { label: 'End', x: margin + 96, w: 32 },
+      { label: 'M', x: margin + 130, w: 16 },
+      { label: 'Position', x: margin + 148, w: 132 },
+      { label: 'Rate', x: margin + 282, w: 46, right: true },
+      { label: 'MP', x: margin + 332, w: 22, right: true },
+      { label: 'ST', x: margin + 358, w: 26, right: true },
+      { label: 'OT', x: margin + 388, w: 26, right: true },
+      { label: 'DT', x: margin + 418, w: 26, right: true },
+      { label: 'Subtotal', x: margin + 448, w: usableW - 452, right: true },
     ]
-
-    sortedDays.forEach((dayKey) => {
-      const dayShifts = dayMap.get(dayKey) || []
-      let dayStH = 0
-      let dayOtH = 0
-      let dayDtH = 0
-      let daySub = 0
-
-      const shiftRows = dayShifts.map((s) => {
-        const startEnd = `${(s as unknown as Record<string, unknown>).start_time || '—'} - ${(s as unknown as Record<string, unknown>).end_time || '—'}`
-        const mealsVal = (s as unknown as Record<string, unknown>).meals != null && String((s as unknown as Record<string, unknown>).meals) !== '' ? String((s as unknown as Record<string, unknown>).meals) : '-'
-        const mpStr = Number(s.mp_hours || 0) > 0 ? ` (MP: ${s.mp_hours})` : ''
-        dayStH += Number(s.st_hours || 0)
-        dayOtH += Number(s.ot_hours || 0)
-        dayDtH += Number(s.dt_hours || 0)
-        daySub += Number(s.sub || 0)
-
-        return [
-          String(s.date_worked || '—'),
-          startEnd,
-          mealsVal,
-          `${s.posTitle || 'Stagehand'}${mpStr}`,
-          fmtMoney(s.base),
-          s.st_hours || 0,
-          s.ot_hours || 0,
-          s.dt_hours || 0,
-        ]
-      })
-
-      // Shift Table for this Day
-      y = doc.table({
-        startY: y,
-        columns: shiftCols,
-        rows: shiftRows,
-        rowHeight: 12.5,
-        headerHeight: 14,
-        fontSize: 7.2,
-        headerFontSize: 7.2,
-        margin,
-      })
-
-      // Daily Subtotal Row
-      doc.setFillColor(245, 247, 250)
-      doc.setDrawColor(0, 0, 0)
-      doc.setLineWidth(0.4)
-      doc.rect(margin, y, usableWidth, 13, 'DF')
-
-      doc.setFont('Helvetica-Bold', 7)
-      doc.setTextColor(0, 0, 0)
-      doc.text(`Daily Subtotal (${dayKey}):`, margin + 6, y + 9.5)
-      doc.setFont('Courier-Bold', 7.5)
-      doc.text(`ST: ${dayStH}h   OT: ${dayOtH}h   DT: ${dayDtH}h`, margin + 200, y + 9.5)
-      doc.text(`Day Pay: ${fmtMoney(daySub)}`, margin + usableWidth - 6, y + 9.5, {
-        align: 'right',
-      })
-
-      y += 15
-    })
-
-    // Overall Period Summary Grid
-    y += 2
-    const sumH = 15
-    doc.setFillColor(248, 249, 251)
-    doc.setDrawColor(0, 0, 0)
-    doc.setLineWidth(0.6)
-    doc.rect(margin, y, usableWidth, sumH * 2, 'DF')
-
-    doc.setFont('Helvetica-Bold', 7)
+    doc.setFillColor(238, 240, 244)
+    doc.rect(margin, y, usableW, 12.5, 'DF')
+    doc.setFont('Helvetica-Bold', 6.4)
     doc.setTextColor(0, 0, 0)
-    // Line 1: Period ST, OT, DT, SubTot
-    doc.text(`Period ST: ${g.stH}h  ${fmtMoney(g.stPay)}`, margin + 6, y + 10.5)
-    doc.text(`Period OT: ${g.otH}h  ${fmtMoney(g.otPay)}`, margin + 140, y + 10.5)
-    doc.text(`Period DT: ${g.dtH}h  ${fmtMoney(g.dtPay)}`, margin + 270, y + 10.5)
-    doc.setFont('Helvetica-Bold', 8)
-    doc.text(`Period SubToT: ${fmtMoney(g.sub)}`, margin + usableWidth - 6, y + 10.5, {
-      align: 'right',
+    for (const c of cols) {
+      const tx = c.right ? c.x + c.w : c.x
+      doc.text(c.label, tx, y + 8.6, c.right ? { align: 'right' } : undefined)
+    }
+    y += 12.5
+    doc.line(margin, y, pageW - margin, y)
+    g.shifts.forEach((s, si) => {
+      const sr = s as unknown as Record<string, unknown>
+      const rowH = 13
+      if (si % 2 === 1) {
+        doc.setFillColor(248, 249, 251)
+        doc.rect(margin, y, usableW, rowH, 'F')
+      }
+      const dStr = String(s.date_worked || '').slice(0, 10)
+      const stStr = formatPdfTime(sr.start_time)
+      const enStr = formatPdfTime(sr.end_time)
+      const mStr = sr.meals != null && String(sr.meals) !== '' ? String(sr.meals) : '-'
+      const posStr = String(s.posTitle || 'Stagehand').slice(0, 26)
+      const mpVal = Number(s.mp_hours || 0)
+      const sSub = Number(sr.sub ?? s.sub ?? sr.gross ?? 0)
+      doc.setFont('Courier', 6.7)
+      doc.setTextColor(0, 0, 0)
+      doc.text(dStr, cols[0].x, y + 8.9)
+      doc.text(stStr, cols[1].x, y + 8.9)
+      doc.text(enStr, cols[2].x, y + 8.9)
+      doc.text(mStr, cols[3].x, y + 8.9)
+      doc.setFont('Helvetica', 6.7)
+      doc.text(posStr, cols[4].x, y + 8.9)
+      doc.setFont('Courier', 6.7)
+      doc.text(fmtMoney(s.base), cols[5].x + cols[5].w, y + 8.9, { align: 'right' })
+      doc.text(mpVal > 0 ? String(mpVal) : '-', cols[6].x + cols[6].w, y + 8.9, { align: 'right' })
+      doc.text(String(s.st_hours || 0), cols[7].x + cols[7].w, y + 8.9, { align: 'right' })
+      doc.text(String(s.ot_hours || 0), cols[8].x + cols[8].w, y + 8.9, { align: 'right' })
+      doc.text(String(s.dt_hours || 0), cols[9].x + cols[9].w, y + 8.9, { align: 'right' })
+      doc.setFont('Courier-Bold', 6.7)
+      doc.text(sSub > 0 ? fmtMoney(sSub) : '-', cols[10].x + cols[10].w, y + 8.9, { align: 'right' })
+      y += rowH
+      doc.line(margin, y, pageW - margin, y)
     })
 
-    doc.line(margin, y + sumH, margin + usableWidth, y + sumH)
+    // 3. Conditional Middle Zone (SP / TA / HDT / MP extras only when present)
+    if (hasExtras) {
+      const exParts: string[] = []
+      if (g.mpTot > 0) exParts.push(`MP TOT ${fmtMoney(g.mpTot)}`)
+      if (g.spHrs > 0) exParts.push(`SP HRS ${g.spHrs}`)
+      if (g.spRate > 0) exParts.push(`SP RATE ${fmtMoney(g.spRate)}`)
+      if (g.taHrs > 0) exParts.push(`TA HRS ${g.taHrs}`)
+      if (g.taTot > 0) exParts.push(`TA TOT ${fmtMoney(g.taTot)}`)
+      if (g.hdtTot > 0) exParts.push(`HDT TOT ${fmtMoney(g.hdtTot)}`); if (g.extShows > 0) exParts.push(`EXT ${g.extShows}`); if (g.shoCalls > 0) exParts.push(`SHO ${g.shoCalls}`); if (g.shoTot > 0) exParts.push(`SHO TOT ${fmtMoney(g.shoTot)}`)
+      doc.setFillColor(250, 251, 253)
+      doc.rect(margin, y, usableW, 20, 'DF')
+      doc.setFont('Helvetica-Bold', 7.2)
+      doc.text(exParts.join(' | '), margin + 6, y + 12.2, { maxWidth: usableW - 12 })
+      y += 20
+    }
 
-    // Line 2: Flex, 401k, Dues, TF, Vac, Gross
+    // 4. Hours Subtotal Row (ST*, OT*, DT*, SubToT)
+    doc.setFont('Helvetica-Bold', 7.2)
+    doc.text(`ST HOURS ${g.stH}   ST* ${fmtMoney(g.stPay)}`, margin + 6, y + 11.5)
+    doc.text(`OT HOURS ${g.otH}   OT* ${fmtMoney(g.otPay)}`, margin + 150, y + 11.5)
+    doc.text(`DT HOURS ${g.dtH}   DT* ${fmtMoney(g.dtPay)}`, margin + 295, y + 11.5)
+    doc.text(`SubToT  ${fmtMoney(g.sub)}`, pageW - margin - 6, y + 11.5, { align: 'right' })
+    y += 17
+    doc.line(margin, y, pageW - margin, y)
+
+    // 5. Benefits & Gross Row (Flex, 401k, Dues, T.F., Vac, Gross)
     doc.setFont('Helvetica', 7)
-    doc.text(`Flex: ${fmtMoney(g.flex)}`, margin + 6, y + sumH + 10.5)
-    doc.text(`401k: ${fmtMoney(g.ret)}`, margin + 95, y + sumH + 10.5)
-    doc.text(`Dues: ${fmtMoney(g.dues)}`, margin + 185, y + sumH + 10.5)
-    doc.text(`T.F.: ${fmtMoney(g.training)}`, margin + 275, y + sumH + 10.5)
-    doc.text(`Vac: ${fmtMoney(g.vac)}`, margin + 355, y + sumH + 10.5)
-    doc.setFont('Helvetica-Bold', 8.5)
-    doc.text(`GROSS: ${fmtMoney(g.gross)}`, margin + usableWidth - 6, y + sumH + 10.5, {
-      align: 'right',
-    })
+    doc.text(`Flex ${flexPct.toFixed(1)}%  ${fmtMoney(g.flex)}`, margin + 6, y + 11.5)
+    doc.text(`401k ${retPct.toFixed(1)}%  ${fmtMoney(g.ret)}`, margin + 106, y + 11.5)
+    doc.text(`Dues ${duesPct.toFixed(1)}%  ${fmtMoney(g.dues)}`, margin + 206, y + 11.5)
+    doc.text(`T.F. ${tfPct.toFixed(1)}%  ${fmtMoney(g.training)}`, margin + 306, y + 11.5)
+    doc.text(`Vac ${vacPct.toFixed(1)}%  ${fmtMoney(g.vac)}`, margin + 392, y + 11.5)
+    doc.setFont('Helvetica-Bold', 8)
+    doc.text(`Gross  ${fmtMoney(g.gross)}`, pageW - margin - 6, y + 11.5, { align: 'right' })
+
+    y = startY + cardH + 12
   })
 }
-
-/**
- * Main Entry Point: Builds the requested PDF report or combined 3-report packet.
- */
 export function buildStewardPacketPdf(
   data: StewardPdfData,
   reportType: StewardReportType = 'packet'

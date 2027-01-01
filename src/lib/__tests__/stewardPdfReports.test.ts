@@ -185,9 +185,9 @@ describe('Steward 3-Report PDF Generator', () => {
     const str = Buffer.from(bytes).toString('utf-8')
     expect(str.startsWith('%PDF-1.4')).toBe(true)
     expect(str.includes('TECH TIME REPORT')).toBe(true)
-    expect(str.includes('EMPLOYEE: Smith, Jordan')).toBe(true)
-    expect(str).toContain('Daily Subtotal')
-    expect(str.includes('STEWARD: Sam Steward')).toBe(true)
+    expect(str.includes('Smith, Jordan')).toBe(true)
+    expect(str).toContain('SubToT')
+    expect(str.includes('Steward: Sam Steward')).toBe(true)
   })
 
   it('generates the combined 3-in-1 packet with multiple pages', () => {

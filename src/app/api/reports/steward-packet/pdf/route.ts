@@ -271,6 +271,25 @@ export async function GET(req: NextRequest) {
     if (entErr) {
       return NextResponse.json({ error: `Failed to load entries: ${entErr.message}` }, { status: 500 })
     }
+    // 9b. Fetch inline split-shift rows from steward_shift_splits (non-fatal if empty/unmigrated)
+    const entryIds = (entries || []).map((e) => (e as Record<string, unknown>).id).filter(Boolean)
+    type SplitRow = Record<string, unknown> & { entry_id?: string | number }
+    const splitsByEntry = new Map<string, SplitRow[]>()
+    if (entryIds.length > 0) {
+      const { data: splitRows, error: splitErr } = await sb
+        .from('steward_shift_splits')
+        .select('*')
+        .in('entry_id', entryIds)
+      if (!splitErr && Array.isArray(splitRows)) {
+        for (const sp of splitRows as SplitRow[]) {
+          const k = String(sp.entry_id ?? '')
+          if (!k) continue
+          const bucket = splitsByEntry.get(k) || []
+          bucket.push(sp)
+          splitsByEntry.set(k, bucket)
+        }
+      }
+    }
 
     const pct = (v: unknown) => {
       const n = Number(v || 0)
@@ -386,7 +405,20 @@ export async function GET(req: NextRequest) {
           meals: e.meals,
           mp_hours: e.mp_hours,
           hdr_hours: e.hdr_hours,
-          num_show_calls: e.num_show_calls,
+      num_show_calls: e.num_show_calls,
+      num_ext_shows: e.num_ext_shows,
+      show_call_rate: showRate,
+      special_rate: e.special_rate,
+      special_rate_hours: e.special_rate_hours,
+      sp_sho1_hours: e.sp_sho1_hours,
+      sp_sho1_rate: e.sp_sho1_rate,
+      sp_sho2_hours: e.sp_sho2_hours,
+      sp_sho2_rate: e.sp_sho2_rate,
+      special_rate2: e.special_rate2,
+      special_rate2_hours: e.special_rate2_hours,
+      ta_rate1: e.ta_rate1,
+      ta_rate1_hours: e.ta_rate1_hours,
+      ta_rate_spec: e.ta_rate_spec,
           w,
           posTitle: p?.position_title || 'Stagehand',
           lvl,
@@ -409,6 +441,75 @@ export async function GET(req: NextRequest) {
           (a.w?.first_name || '').localeCompare(b.w?.first_name || '') ||
           String(a.date_worked).localeCompare(String(b.date_worked))
       )
+const entryById = new Map(
+  (entries || []).map((e) => [String((e as Record<string, unknown>).id ?? ''), e as Record<string, unknown>])
+)
+const splitRowsMerged: PayrollReportRow[] = []
+for (const row of computedRows) {
+  const rec = row as unknown as Record<string, unknown>
+  const candidates = [rec.id, rec.entry_id, rec.time_entry_id]
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean)
+  const parentId = candidates.find((k) => splitsByEntry.has(k)) || candidates[0] || ''
+  const splits = splitsByEntry.get(parentId) || []
+  const parentEntry = entryById.get(parentId) || {}
+  for (const sp of splits) {
+    const spSt = Number(sp.st_hours ?? 0)
+    const spOt = Number(sp.ot_hours ?? 0)
+    const spDt = Number(sp.dt_hours ?? 0)
+    const spPid = Number(sp.position_id ?? parentEntry.position_id ?? 0)
+    const spPos = spPid > 0 ? posMap.get(spPid) : undefined
+    const spPosRec = (spPos || {}) as Record<string, unknown>
+    const spPosTitle = String(
+      spPosRec.position_title || spPosRec.title || spPosRec.name || sp.position_name || row.posTitle || ''
+    ).trim()
+    const baseRate = Number(sp.base_rate ?? spPosRec.base_rate ?? row.base ?? 0)
+    const sub = spSt * baseRate + spOt * baseRate * 1.5 + spDt * baseRate * 2
+    const vac = sub * pct(((rateSheet as unknown as Record<string, unknown> | null)?.vacation_pct ?? org?.default_vacation_pct ?? 0) as number)
+    const gross = sub + vac
+    const spEnd = String(sp.end_time ?? '').trim()
+    splitRowsMerged.push({
+      ...row,
+      position_id: spPid || rec.position_id,
+      posTitle: spPosTitle || row.posTitle,
+      base: baseRate,
+      st_hours: spSt,
+      ot_hours: spOt,
+      dt_hours: spDt,
+      sub,
+      vac,
+      gross,
+      flex: 0,
+      ret: 0,
+      training: 0,
+      dues: 0,
+      customTotal: 0,
+      customItems: [],
+      mp_hours: 0,
+      hdr_hours: 0,
+      num_show_calls: 0,
+      num_ext_shows: 0,
+      sp_sho1_hours: 0,
+      sp_sho2_hours: 0,
+      special_rate_hours: 0,
+      special_rate2_hours: 0,
+      ta_rate1_hours: 0,
+      ta_rate_spec: 0,
+      start_time: sp.start_time ?? parentEntry.start_time ?? null,
+      end_time: spEnd || null,
+      meals: sp.meals ?? parentEntry.meals ?? null,
+    } as PayrollReportRow)
+  }
+}
+if (splitRowsMerged.length > 0) {
+  computedRows.push(...splitRowsMerged)
+  computedRows.sort(
+    (a, b) =>
+      (a.w?.last_name || '').localeCompare(b.w?.last_name || '') ||
+      (a.w?.first_name || '').localeCompare(b.w?.first_name || '') ||
+      String(a.date_worked).localeCompare(String(b.date_worked))
+  )
+}
 
     // SSN formatting function with strict permissions
     const fmtSsn = (w?: WorkerPrintInfo | null) =>
