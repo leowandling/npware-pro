@@ -13,7 +13,7 @@ import { Suspense, useEffect, useState, useCallback, useMemo, useRef, useTransit
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { BookOpenCheck } from 'lucide-react'
+import { BookOpenCheck, FileText, ChevronDown, Download } from 'lucide-react'
 import HelpTip from '@/components/HelpTip'
 const InfractionDrawer = dynamic(() => import('@/components/InfractionDrawer').then((m) => m.InfractionDrawer), { ssr: false })
 import { createClient } from '@supabase/supabase-js'
@@ -347,6 +347,21 @@ function StewardReconciliationInner() {
   const [saveMsg, setSaveMsg] = useState('')
   const [cbaDrawerOpen, setCbaDrawerOpen] = useState(false)
   const [loadedMasterCba, setLoadedMasterCba] = useState<MasterContractRecord | null>(null)
+  const [pdfMenuOpen, setPdfMenuOpen] = useState(false)
+  const [showFullSsnInPdf, setShowFullSsnInPdf] = useState(false)
+  const pdfMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!pdfMenuOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      if (pdfMenuRef.current && !pdfMenuRef.current.contains(e.target as Node)) {
+        setPdfMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [pdfMenuOpen])
+
   const cbaAccess = useCbaAccess(supabase)
   const userPerms = useUserPermissions(supabase)
   const canViewQuickHistoryRates = userPerms.isAdmin || userPerms.role === 'DISPATCHER' || userPerms.role === 'STEWARD'
@@ -1459,6 +1474,89 @@ function StewardReconciliationInner() {
             <button type="button" onClick={commitAllPayroll} disabled={saving} className={`rounded px-3 py-1.5 font-bold ${Object.keys(drafts).length ? 'bg-amber-400 text-slate-950 animate-pulse' : 'bg-cyan-500 text-slate-950'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Sign Off & Save (${Object.keys(drafts).length})` : (saveMsg || 'Sign Off & Save')}</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A–Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
+            <div className="relative inline-block" ref={pdfMenuRef}>
+              <div className="inline-flex rounded shadow-sm">
+                <a
+                  href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-l bg-rose-600 px-3 py-1.5 font-bold text-white shadow transition hover:bg-rose-500"
+                  title="Open the complete 3-Report PDF Packet (Cover Sheet, Contribution Sheet & Hours Sheet) in a new tab"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>PDF Packet</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPdfMenuOpen((prev) => !prev)}
+                  className="rounded-r border-l border-rose-700 bg-rose-600 px-2 py-1.5 font-bold text-white transition hover:bg-rose-500"
+                  title="Choose individual PDF reports to open or download"
+                  aria-expanded={pdfMenuOpen}
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+              </div>
+
+              {pdfMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-slate-200">
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-700">
+                    Steward PDF Reports
+                  </div>
+                  <a
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setPdfMenuOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-slate-700 hover:text-white transition"
+                  >
+                    <span>1. Combined 3-in-1 Packet</span>
+                    <Download className="h-3.5 w-3.5 opacity-60" />
+                  </a>
+                  <a
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=cover`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setPdfMenuOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 hover:text-white transition"
+                  >
+                    <span>2. Tech Cover Sheet</span>
+                    <Download className="h-3.5 w-3.5 opacity-60" />
+                  </a>
+                  <a
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=benefits${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setPdfMenuOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 hover:text-white transition"
+                  >
+                    <span>3. Benefits Invoice Sheet</span>
+                    <Download className="h-3.5 w-3.5 opacity-60" />
+                  </a>
+                  <a
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=hours${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setPdfMenuOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 hover:text-white transition"
+                  >
+                    <span>4. Tech Hours Sheet</span>
+                    <Download className="h-3.5 w-3.5 opacity-60" />
+                  </a>
+
+                  {userPerms.canViewFullSsn && (
+                    <label className="flex items-center gap-2 border-t border-slate-700 bg-slate-900/90 px-3 py-2 text-[11px] font-bold text-amber-300 cursor-pointer hover:bg-slate-900">
+                      <input
+                        type="checkbox"
+                        checked={showFullSsnInPdf}
+                        onChange={(e) => setShowFullSsnInPdf(e.target.checked)}
+                        className="rounded border-slate-700 text-amber-500 focus:ring-0"
+                      />
+                      <span>Reveal Full SSN (Admin Only)</span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">

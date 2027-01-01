@@ -458,7 +458,26 @@ export default function ReportsHubPage() {
               <label className="flex items-center gap-1 text-cyan-200"><input type="checkbox" checked={empHeaderMode} onChange={(e) => setEmpHeaderMode(e.target.checked)} /> Employer Header</label>
             </>
           )}
-          {printReport && <button type="button" onClick={() => window.print()} className="ml-auto rounded bg-cyan-600 px-3 py-1 font-bold text-white shadow hover:bg-cyan-500">Print / Save PDF</button>}
+          {printReport && (
+            <div className="ml-auto flex items-center gap-2">
+              <a
+                href={`/api/reports/steward-packet/pdf?showId=${selectedShowId}&type=${printReport === 'cover' ? 'cover' : printReport === 'contrib' ? 'benefits' : printReport === 'tearoffs' ? 'hours' : 'packet'}${canRevealFullSsn && showFullSsn ? '&reveal_ssn=true' : ''}${singleTechId ? `&single_emp_id=${singleTechId}` : ''}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded bg-rose-600 px-3 py-1 font-bold text-white shadow hover:bg-rose-500 transition"
+                title="Download real binary PDF"
+              >
+                Download PDF
+              </a>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="rounded bg-cyan-600 px-3 py-1 font-bold text-white shadow hover:bg-cyan-500"
+              >
+                Print / Save PDF
+              </button>
+            </div>
+          )}
         </div>
         <div className="overflow-x-auto rounded border border-slate-800 print:hidden">
           <table className="w-full text-left border-collapse">

@@ -1,0 +1,402 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@supabase/supabase-js'
+import { extractSupabaseAccessToken } from '@/lib/cbaAccessServer'
+import { extractRawSsn, formatMaskedSsn } from '@/lib/ssnGovernance'
+import {
+  calculateCustomBenefits,
+  type CustomBenefitDefinition,
+} from '@/lib/payrollMath'
+import {
+  buildStewardPacketPdf,
+  type StewardPdfData,
+  type StewardReportType,
+} from '@/lib/stewardPdfReports'
+import { DISPATCH_DOC_BUCKET, sanitizePdfFileName } from '@/lib/contractPdfStorage'
+import type {
+  PayrollReportRow,
+  PrintTotals,
+  WorkerPrintInfo,
+} from '@/components/UnionPrintReports'
+
+function createServerSupabase(req?: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const key = serviceKey || anonKey
+  if (!url || !key) {
+    throw new Error('Missing NEXT_PUBLIC_SUPABASE_URL or Supabase API key')
+  }
+
+  const authHeader = !serviceKey ? req?.headers.get('authorization') : null
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(authHeader ? { global: { headers: { Authorization: authHeader } } } : {}),
+  })
+}
+
+interface ContractLevelRateRow {
+  contract_id?: string | number
+  level_number?: number
+  level?: number
+  base_pay_rate?: number
+  base_rate?: number
+  show_call_rate?: number
+  sho_rate?: number
+}
+
+interface RateOverrideRow {
+  rate_sheet_id?: string | number
+  position_id?: number
+  override_level?: number
+  override_hourly_rate?: number
+}
+
+export async function GET(req: NextRequest) {
+  const url = req.nextUrl
+  const showId = url.searchParams.get('showId')?.trim()
+  if (!showId) {
+    return NextResponse.json({ error: 'Missing required showId parameter.' }, { status: 400 })
+  }
+
+  const typeParam = (url.searchParams.get('type')?.trim().toLowerCase() || 'packet') as StewardReportType
+  const validTypes: StewardReportType[] = ['packet', 'cover', 'hours', 'benefits']
+  const reportType = validTypes.includes(typeParam) ? typeParam : 'packet'
+
+  const wantsFullSsn = url.searchParams.get('reveal_ssn') === 'true'
+  const singleEmpId = url.searchParams.get('single_emp_id')?.trim() || null
+  const payrollPeriodId = url.searchParams.get('payroll_id')?.trim() || null
+
+  try {
+    const sb = createServerSupabase(req)
+
+    // 1. Verify user permissions for SSN reveal
+    let canViewFullSsn = false
+    const token = extractSupabaseAccessToken(req)
+    if (token) {
+      const { data: authData } = await sb.auth.getUser(token)
+      if (authData?.user?.id) {
+        const { data: crewUser } = await sb
+          .from('crew_members')
+          .select('role, can_view_full_ssn')
+          .eq('auth_user_id', authData.user.id)
+          .maybeSingle()
+        if (
+          crewUser &&
+          crewUser.can_view_full_ssn === true &&
+          String(crewUser.role).toUpperCase() !== 'CREW'
+        ) {
+          canViewFullSsn = true
+        }
+      }
+    }
+
+    // 2. Fetch Show details
+    const { data: show, error: showErr } = await sb
+      .from('shows')
+      .select(
+        'id, project_name, event_series, job_number, vendor_job_number, emp_job_number, status, start_date, end_date, employer_id, payroll_company_id, venue_id, master_contract_id, rate_sheet_id, contract_id, owner_steward_id, report_col_labels, payroll_periods, pay_start_1, pay_end_1, event_id_p1, pay_start_2, pay_end_2, event_id_p2'
+      )
+      .eq('id', showId)
+      .maybeSingle()
+
+    if (showErr || !show) {
+      return NextResponse.json(
+        { error: `Show not found: ${showErr?.message || 'Invalid ID'}` },
+        { status: 404 }
+      )
+    }
+
+    // 3. Fetch Organization Settings
+    const { data: orgData } = await sb.from('org_settings').select('*').limit(1).maybeSingle()
+    const org = orgData || null
+
+    // 4. Fetch Venue
+    let venue: StewardPdfData['venue'] = null
+    if (show.venue_id) {
+      const { data: vData } = await sb
+        .from('venues')
+        .select('id, venue_name, name, address, city, state')
+        .eq('id', show.venue_id)
+        .maybeSingle()
+      venue = vData || null
+    }
+
+    // 5. Fetch Employer & Payroll Company
+    let employer: StewardPdfData['employer'] = null
+    if (show.employer_id) {
+      const { data: empData } = await sb
+        .from('employers')
+        .select('id, legal_name, company_name, address, city, state, zip_code, phone')
+        .eq('id', show.employer_id)
+        .maybeSingle()
+      employer = empData || null
+    }
+
+    let payrollCo: StewardPdfData['payrollCo'] = employer
+    if (show.payroll_company_id && show.payroll_company_id !== show.employer_id) {
+      const { data: payData } = await sb
+        .from('employers')
+        .select('id, legal_name, company_name, address, city, state, zip_code, phone')
+        .eq('id', show.payroll_company_id)
+        .maybeSingle()
+      if (payData) payrollCo = payData
+    }
+
+    // 6. Fetch Steward Name
+    let stewardName: string | null = null
+    if (show.owner_steward_id) {
+      const { data: stwMember } = await sb
+        .from('crew_members')
+        .select('first_name, last_name')
+        .eq('id', show.owner_steward_id)
+        .maybeSingle()
+      if (stwMember) {
+        stewardName = `${stwMember.first_name} ${stwMember.last_name}`.trim()
+      }
+    }
+
+    // 7. Fetch Rate Sheet & Level Rates
+    const effectiveContractId = show.rate_sheet_id || show.contract_id
+    let rateSheet: StewardPdfData['rateSheet'] = null
+    let levelRates: ContractLevelRateRow[] = []
+    let posOverrides: RateOverrideRow[] = []
+
+    if (effectiveContractId) {
+      const { data: cData } = await sb
+        .from('contracts')
+        .select('*')
+        .eq('id', effectiveContractId)
+        .maybeSingle()
+      rateSheet = cData || null
+
+      const [lrRes, ovRes] = await Promise.all([
+        sb.from('contract_level_rates').select('*').eq('contract_id', effectiveContractId),
+        sb
+          .from('rate_sheet_position_overrides')
+          .select('*')
+          .eq('rate_sheet_id', effectiveContractId),
+      ])
+      levelRates = (lrRes.data || []) as ContractLevelRateRow[]
+      posOverrides = (ovRes.data || []) as RateOverrideRow[]
+    }
+
+    // 8. Fetch Positions
+    const { data: posData } = await sb.from('positions').select('id, position_title, level_number')
+    const posMap = new Map((posData || []).map((p) => [Number(p.id), p]))
+
+    // 9. Fetch Reconciled Steward Time Entries
+    const { data: entries, error: entErr } = await sb
+      .from('steward_time_entries')
+      .select(
+        'id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, sen_number, phone, last4_ssn, full_ssn)'
+      )
+      .eq('show_id', showId)
+
+    if (entErr) {
+      return NextResponse.json({ error: `Failed to load entries: ${entErr.message}` }, { status: 500 })
+    }
+
+    const pct = (v: unknown) => {
+      const n = Number(v || 0)
+      return n > 1 ? n / 100 : n
+    }
+
+    const hdrMult = Number(org?.hdr_multiplier || 2.5)
+
+    const activeCustomBenefits: CustomBenefitDefinition[] =
+      Array.isArray(rateSheet?.custom_benefits) && rateSheet.custom_benefits.length > 0
+        ? (rateSheet.custom_benefits as unknown as CustomBenefitDefinition[])
+        : Array.isArray(org?.default_custom_benefits)
+          ? (org.default_custom_benefits as unknown as CustomBenefitDefinition[])
+          : []
+
+    // Filter by payroll block if requested
+    let periodStart: string | null = null
+    let periodEnd: string | null = null
+    if (payrollPeriodId && Array.isArray(show.payroll_periods)) {
+      const pp = (show.payroll_periods as { id: number; start?: string; end?: string }[]).find(
+        (x) => String(x.id) === String(payrollPeriodId)
+      )
+      if (pp) {
+        periodStart = pp.start || null
+        periodEnd = pp.end || null
+      }
+    }
+
+    // 10. Assemble and compute payroll for each row
+    const computedRows: PayrollReportRow[] = (entries || [])
+      .filter((e) => {
+        if (periodStart && String(e.date_worked) < periodStart) return false
+        if (periodEnd && String(e.date_worked) > periodEnd) return false
+        if (singleEmpId && String(e.employee_id) !== String(singleEmpId)) return false
+        return true
+      })
+      .map((e) => {
+        const pid = Number(e.position_id || 0)
+        const p = posMap.get(pid)
+        const ov = posOverrides.find((o) => Number(o.position_id) === pid)
+        const lvl = effectiveContractId
+          ? Number(ov?.override_level || p?.level_number || e.level_number || 1)
+          : Number(e.level_number || 1)
+        const lr = levelRates.find((r) => Number(r.level_number ?? r.level) === lvl)
+        const base = effectiveContractId
+          ? ov?.override_hourly_rate != null
+            ? Number(ov.override_hourly_rate)
+            : Number(lr?.base_pay_rate ?? lr?.base_rate ?? e.base_rate ?? 0)
+          : Number(e.base_rate || 0)
+        const showRate = effectiveContractId
+          ? Number(lr?.show_call_rate ?? lr?.sho_rate ?? e.show_call_rate ?? 0)
+          : Number(e.show_call_rate || 0)
+
+        const sub =
+          Number(e.st_hours || 0) * base +
+          Number(e.ot_hours || 0) * base * 1.5 +
+          Number(e.dt_hours || 0) * base * 2 +
+          Number(e.hdr_hours || 0) * base * hdrMult +
+          Number(e.mp_hours || 0) * base +
+          Number(e.num_show_calls || 0) * showRate +
+          Number(e.num_ext_shows || 0) * base * 1.5 +
+          Number(e.sp_sho1_hours || 0) * Number(e.sp_sho1_rate || 0) +
+          Number(e.sp_sho2_hours || 0) * Number(e.sp_sho2_rate || 0) +
+          Number(e.special_rate_hours || 0) * Number(e.special_rate || 0) +
+          Number(e.special_rate2_hours || 0) * Number(e.special_rate2 || 0) +
+          Number(e.ta_rate1_hours || 0) * Number(e.ta_rate1 || 0) +
+          Number(e.ta_rate_spec || 0)
+
+        const vac = sub * pct(rateSheet?.vac_plan_rate)
+        const gross = sub + vac
+
+        const customRes = calculateCustomBenefits(
+          {
+            cRate: base,
+            stHours: Number(e.st_hours || 0),
+            otHours: Number(e.ot_hours || 0),
+            dtHours: Number(e.dt_hours || 0),
+            hdtHours: Number(e.hdr_hours || 0),
+            numShowCalls: Number(e.num_show_calls || 0),
+          },
+          gross,
+          activeCustomBenefits
+        )
+
+        const rawCrew = Array.isArray(e.crew_members) ? e.crew_members[0] : e.crew_members
+        const w: WorkerPrintInfo | null = rawCrew
+          ? {
+              id: rawCrew.id,
+              first_name: rawCrew.first_name,
+              last_name: rawCrew.last_name,
+              sen_number: rawCrew.sen_number,
+              phone: rawCrew.phone,
+              last4_ssn: rawCrew.last4_ssn,
+              ssn: rawCrew.full_ssn || rawCrew.last4_ssn,
+            }
+          : null
+
+        return {
+          id: e.id,
+          employee_id: e.employee_id,
+          date_worked: e.date_worked,
+          start_time: e.start_time,
+          end_time: e.end_time,
+          position_id: e.position_id,
+          level_number: lvl,
+          base_rate: base,
+          st_hours: e.st_hours,
+          ot_hours: e.ot_hours,
+          dt_hours: e.dt_hours,
+          meals: e.meals,
+          mp_hours: e.mp_hours,
+          hdr_hours: e.hdr_hours,
+          num_show_calls: e.num_show_calls,
+          w,
+          posTitle: p?.position_title || 'Stagehand',
+          lvl,
+          base,
+          showRate,
+          sub,
+          vac,
+          gross,
+          flex: gross * pct(rateSheet?.flex_plan_rate),
+          ret: gross * pct(rateSheet?.ret_plan_rate),
+          training: gross * pct(rateSheet?.training_fund_rate),
+          dues: gross * pct(rateSheet?.dues_rate),
+          customTotal: customRes.total,
+          customItems: customRes.items,
+        }
+      })
+      .sort(
+        (a, b) =>
+          (a.w?.last_name || '').localeCompare(b.w?.last_name || '') ||
+          (a.w?.first_name || '').localeCompare(b.w?.first_name || '') ||
+          String(a.date_worked).localeCompare(String(b.date_worked))
+      )
+
+    // SSN formatting function with strict permissions
+    const fmtSsn = (w?: WorkerPrintInfo | null) =>
+      formatMaskedSsn(extractRawSsn(w), {
+        canViewFullSsn,
+        showFull: wantsFullSsn && canViewFullSsn,
+        maskDefault: org?.ssn_mask_default !== false,
+      })
+
+    const totals: PrintTotals = computedRows.reduce(
+      (acc, r) => ({
+        vac: acc.vac + r.vac,
+        sub: acc.sub + r.sub,
+        gross: acc.gross + r.gross,
+        flex: acc.flex + r.flex,
+        ret: acc.ret + r.ret,
+        training: (acc.training || 0) + (r.training || 0),
+        dues: acc.dues + r.dues,
+      }),
+      { vac: 0, sub: 0, gross: 0, flex: 0, ret: 0, training: 0, dues: 0 }
+    )
+
+    const pdfData: StewardPdfData = {
+      org,
+      show,
+      employer,
+      payrollCo,
+      venue,
+      rateSheet,
+      stewardName,
+      rows: computedRows,
+      totals,
+      fmtSsn,
+      singleEmpId,
+    }
+
+    // 11. Generate PDF
+    const pdfBytes = buildStewardPacketPdf(pdfData, reportType)
+
+    // 12. Create safe filename
+    const safeJobNum = show.job_number || show.project_name || showId
+    const safeFileName = sanitizePdfFileName(
+      `Steward_${reportType.toUpperCase()}_${safeJobNum}.pdf`
+    )
+
+    // 13. Optionally upload to private Supabase Storage (dispatch-docs)
+    try {
+      const storagePath = `steward-reports/${showId}/${Date.now()}_${safeFileName}`
+      await sb.storage.from(DISPATCH_DOC_BUCKET).upload(storagePath, pdfBytes, {
+        contentType: 'application/pdf',
+        upsert: true,
+      })
+    } catch {
+      // Storage upload failure should not block direct streaming to user
+    }
+
+    // 14. Return downloadable PDF stream
+    return new NextResponse(pdfBytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename="${safeFileName}"`,
+        'Cache-Control': 'private, max-age=60',
+      },
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return NextResponse.json({ error: `Failed to build PDF: ${msg}` }, { status: 500 })
+  }
+}

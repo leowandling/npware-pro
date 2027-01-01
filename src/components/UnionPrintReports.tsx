@@ -5,6 +5,12 @@ import {
   type OrgReportTemplateSource,
   type RateSheetReportTemplateSource,
 } from '@/lib/reportTemplates'
+import { ReportHeader } from '@/components/ReportHeader'
+export {
+  TechCoverSheetReport,
+  TechHoursSheetReport,
+  TechBenefitsInvoiceReport,
+} from '@/components/print/StewardReportTemplates'
 
 export interface OrgPrintInfo extends OrgReportTemplateSource {
   logo_url?: string | null
@@ -132,47 +138,14 @@ export interface UnionHeaderProps {
 }
 
 export function UnionHeader({ org, title, subtitle, employerMode = false, employer }: UnionHeaderProps) {
-  if (employerMode && employer) {
-    return (
-      <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-2 text-black">
-        <div className="w-16 text-center font-black text-xs border border-black p-1">{(employer.company_name || employer.legal_name || 'EMP').slice(0, 6)}</div>
-        <div className="text-center flex-1 px-2">
-          <div className="text-base font-extrabold uppercase">{employer.company_name || employer.legal_name} {employer.address || ''}</div>
-          <div className="text-[11px] font-bold">Office: {employer.phone || org?.office_phone || ''}</div>
-          <div className="text-xs font-extrabold mt-0.5">All Rates include Workers Compensation, Payroll Taxes and Benefits</div>
-        </div>
-        <div className="w-16 text-center font-black text-xs border border-black p-1">{(employer.company_name || employer.legal_name || 'EMP').slice(0, 6)}</div>
-      </div>
-    )
-  }
   return (
-    <div className="flex items-center justify-between pb-1.5 mb-1.5 text-black">
-      <div className="w-16 h-16 flex items-center justify-center shrink-0">
-        {org?.logo_url ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={org.logo_url} alt="Logo" className="max-h-16 max-w-16 object-contain" />
-        ) : <div className="h-14 w-14 rounded-full border-2 border-black flex items-center justify-center font-black text-sm">{org?.badge_monogram || org?.local_code || 'NP'}</div>}
-      </div>
-      <div className="text-center flex-1 px-2">
-        <div className="text-2xl font-serif font-bold tracking-wide">{org?.org_name || 'UNION LOCAL'}</div>
-        {org?.office_address && <div className="text-[11px] font-serif">{org.office_address}</div>}
-        {(org?.officer_name || org?.office_phone) && (
-          <div className="text-[11px] font-serif font-bold mt-0.5">
-            {org?.officer_name ? `${org?.officer_title || 'Business Agent'}: ${org.officer_name}` : ''}
-            {org?.officer_name && org?.office_phone ? '  •  ' : ''}
-            {org?.office_phone ? `Office: ${org.office_phone}` : ''}
-          </div>
-        )}
-        {title && <div className="text-sm font-serif font-extrabold uppercase mt-1">{title}</div>}
-        {subtitle && <div className="text-sm font-serif font-bold">{subtitle}</div>}
-      </div>
-      <div className="w-16 h-16 flex items-center justify-center shrink-0">
-        {org?.logo_url ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={org.logo_url} alt="Logo" className="max-h-16 max-w-16 object-contain" />
-        ) : <div className="h-14 w-14 rounded-full border-2 border-black flex items-center justify-center font-black text-sm">{org?.badge_monogram || org?.local_code || 'NP'}</div>}
-      </div>
-    </div>
+    <ReportHeader
+      org={org}
+      title={title}
+      subtitle={subtitle}
+      employerMode={employerMode}
+      employer={employer}
+    />
   )
 }
 
