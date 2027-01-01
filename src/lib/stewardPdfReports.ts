@@ -677,34 +677,25 @@ export function renderHoursSheet(
 
   const margin = 36
   const usableWidth = 540
+  const pageBottom = 716
   let currentPage = 1
-  const totalPagesEstimate = Math.max(1, grouped.length)
-
+  const drawPageChrome = (pageNum: number) => {
+    doc.setFont("Helvetica-Bold", 8); doc.setTextColor(80, 80, 80)
+    doc.text("TECH TIME REPORT", margin, 24)
+    doc.setFont("Courier", 8)
+    doc.text("Run Date: " + new Date().toLocaleDateString("en-US") + "    Page " + pageNum, margin + usableWidth, 24, { align: "right" })
+    return drawPdfHeader(doc, org, "TECH TIME REPORT", show?.project_name, 612, logoImg)
+  }
+  let y = drawPageChrome(currentPage)
   grouped.forEach((g, gIdx) => {
-    if (gIdx > 0) {
-      doc.addPage({ landscape: false })
-      currentPage++
-    }
+    const needH = 96 + Math.min(4, Math.max(1, ((g as { rows?: unknown[]; entries?: unknown[] }).rows?.length ?? (g as { entries?: unknown[] }).entries?.length ?? 1))) * 26
+    if (gIdx > 0 && y + needH > pageBottom) {
+      doc.addPage({ landscape: false }); currentPage++; y = drawPageChrome(currentPage)
+    } else if (gIdx > 0) { y += 18; doc.setDrawColor(200, 206, 214); doc.line(margin, y - 9, margin + usableWidth, y - 9) }
+    const ssnDigits = String(g.w?.last4_ssn || g.w?.ssn_last4 || g.w?.ssn || "").replace(/\D/g, "")
+    const maskedL4 = ssnDigits ? "***-**-" + ssnDigits.slice(-4) : "—"
+    const techName = g.w ? `${g.w.last_name}, ${g.w.first_name}` : "Technician"
 
-    // Top Bar
-    doc.setFont('Helvetica-Bold', 8)
-    doc.setTextColor(80, 80, 80)
-    doc.text('TECH TIME REPORT', margin, 24)
-    doc.setFont('Courier', 8)
-    doc.text(
-      `Run Date: ${new Date().toLocaleDateString('en-US')}    Page ${currentPage} of ${totalPagesEstimate}`,
-      margin + usableWidth,
-      24,
-      { align: 'right' }
-    )
-
-    let y = drawPdfHeader(doc, org, 'TECH TIME REPORT', show?.project_name, 612, logoImg)
-
-    const ssnDigits = String(
-      g.w?.last4_ssn || g.w?.ssn_last4 || g.w?.ssn || ''
-    ).replace(/\D/g, '')
-    const maskedL4 = ssnDigits ? `***-**-${ssnDigits.slice(-4)}` : '—'
-    const techName = g.w ? `${g.w.last_name}, ${g.w.first_name}` : 'Technician'
 
     // Employee Metadata Bar
     doc.setFillColor(242, 245, 248)
