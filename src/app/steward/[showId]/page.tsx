@@ -349,6 +349,8 @@ function StewardReconciliationInner() {
   const [loadedMasterCba, setLoadedMasterCba] = useState<MasterContractRecord | null>(null)
   const [pdfMenuOpen, setPdfMenuOpen] = useState(false)
   const [showFullSsnInPdf, setShowFullSsnInPdf] = useState(false)
+  const [pdfDateFrom, setPdfDateFrom] = useState('')
+  const [pdfDateTo, setPdfDateTo] = useState('')
   const pdfMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -361,6 +363,17 @@ function StewardReconciliationInner() {
     document.addEventListener('mousedown', onDocClick)
     return () => document.removeEventListener('mousedown', onDocClick)
   }, [pdfMenuOpen])
+
+  useEffect(() => {
+    const activePp = payrollPeriods.find((pp) => pp.active)
+    if (activePp?.start) {
+      setPdfDateFrom(activePp.start)
+      if (activePp.end) setPdfDateTo(activePp.end)
+    } else if (show?.start_date && !pdfDateFrom) {
+      setPdfDateFrom(show.start_date)
+      setPdfDateTo(show.end_date || show.start_date)
+    }
+  }, [payrollPeriods, show?.start_date, show?.end_date, pdfDateFrom])
 
   const cbaAccess = useCbaAccess(supabase)
   const userPerms = useUserPermissions(supabase)
@@ -1474,10 +1487,29 @@ function StewardReconciliationInner() {
             <button type="button" onClick={commitAllPayroll} disabled={saving} className={`rounded px-3 py-1.5 font-bold ${Object.keys(drafts).length ? 'bg-amber-400 text-slate-950 animate-pulse' : 'bg-cyan-500 text-slate-950'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Sign Off & Save (${Object.keys(drafts).length})` : (saveMsg || 'Sign Off & Save')}</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A–Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
+            {/* Compact Grouped PARA Controls (Dates & Rate Sheet) for PDF Packet & Reports */}
+            <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/80 px-2 py-1 text-xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA Dates:</span>
+              <input
+                type="date"
+                value={pdfDateFrom}
+                onChange={(e) => setPdfDateFrom(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]"
+                title="Filter PDF reports by Start Date (PARA)"
+              />
+              <span className="text-slate-500 font-bold">&ndash;</span>
+              <input
+                type="date"
+                value={pdfDateTo}
+                onChange={(e) => setPdfDateTo(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]"
+                title="Filter PDF reports by End Date (PARA)"
+              />
+            </div>
             <div className="relative inline-block" ref={pdfMenuRef}>
               <div className="inline-flex rounded shadow-sm">
                 <a
-                  href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                  href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-l bg-rose-600 px-3 py-1.5 font-bold text-white shadow transition hover:bg-rose-500"
@@ -1500,10 +1532,10 @@ function StewardReconciliationInner() {
               {pdfMenuOpen && (
                 <div className="absolute right-0 top-full mt-1.5 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-slate-200">
                   <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-700">
-                    Steward PDF Reports
+                    Steward PDF Reports (PARA Scoped)
                   </div>
                   <a
-                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setPdfMenuOpen(false)}
@@ -1513,7 +1545,7 @@ function StewardReconciliationInner() {
                     <Download className="h-3.5 w-3.5 opacity-60" />
                   </a>
                   <a
-                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=cover`}
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=cover${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setPdfMenuOpen(false)}
@@ -1523,7 +1555,7 @@ function StewardReconciliationInner() {
                     <Download className="h-3.5 w-3.5 opacity-60" />
                   </a>
                   <a
-                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=benefits${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=benefits${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setPdfMenuOpen(false)}
@@ -1533,13 +1565,24 @@ function StewardReconciliationInner() {
                     <Download className="h-3.5 w-3.5 opacity-60" />
                   </a>
                   <a
-                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=hours${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}`}
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=hours${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setPdfMenuOpen(false)}
                     className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 hover:text-white transition"
                   >
-                    <span>4. Tech Hours Sheet</span>
+                    <span>4. Tech Hours Sheet (Employee Time)</span>
+                    <Download className="h-3.5 w-3.5 opacity-60" />
+                  </a>
+                  <a
+                    href={`/api/reports/steward-packet/pdf?showId=${showId}&type=employer${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setPdfMenuOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-slate-700 hover:text-white transition"
+                    title="2-Report Employer Bundle: Cover Sheet + Employee Hours Report with Employer branding"
+                  >
+                    <span>5. Employer Report (Cover + Hours)</span>
                     <Download className="h-3.5 w-3.5 opacity-60" />
                   </a>
 

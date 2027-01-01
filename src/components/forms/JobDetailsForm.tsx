@@ -8,6 +8,7 @@ import {
   Calendar,
   ClipboardList,
   Clock,
+  Download,
   ExternalLink,
   FileText,
   HardHat,
@@ -16,10 +17,12 @@ import {
   Pencil,
   Phone,
   PhoneCall,
+  Plus,
   Save,
   Search,
   ShieldCheck,
   StickyNote,
+  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -29,7 +32,8 @@ import { ContractAssistantDrawer } from '@/components/ContractAssistantDrawer'
 import { HelpBubble } from '@/components/HelpBubble'
 import { VenueMapCard, type VenueMapRecord } from '@/components/VenueMapField'
 import { VenueEditModal } from '@/components/VenueEditModal'
-import { appToast } from '@/components/AppDialogHost'
+import { appConfirm, appToast } from '@/components/AppDialogHost'
+import { fetchStewardSkillCrew } from '@/lib/stewardCrew'
 import {
   getContractPdfHref,
   getRateSheetPdfHref,
@@ -114,12 +118,25 @@ export interface JobDetailsFormProps {
   highlightCall?: QuickPreviewCallLine | null
   canEdit?: boolean
   canViewRates?: boolean
+  initialEditing?: boolean
   onVenueUpdated?: (updatedVenue: VenueMapRecord) => void
   onSave?: (
     updatedShow: Partial<QuickPreviewShow> & { id: string },
     meta?: { venue?: VenueMapRecord | null }
   ) => void
   onCancel?: () => void
+}
+
+export interface ShelfShowDocument {
+  id: string
+  show_id: string
+  file_name: string
+  storage_path: string
+  display_in_calendar: boolean
+  display_in_dispatch?: boolean
+  created_by_name: string | null
+  created_at: string
+  is_legacy?: boolean
 }
 
 interface BinderMasterCba {
@@ -228,13 +245,14 @@ export function JobDetailsForm({
   highlightCall,
   canEdit = true,
   canViewRates = true,
+  initialEditing = false,
   onVenueUpdated,
   onSave,
   onCancel,
 }: JobDetailsFormProps) {
   const cbaAccess = useCbaAccess(sb)
-  const [activeTab, setActiveTab] = useState<'overview' | 'logistics'>('overview')
-  const [isEditing, setIsEditing] = useState(false)
+  const [activeTab, setActiveTab] = useState<'overview' | 'logistics' | 'documents'>('overview')
+  const [isEditing, setIsEditing] = useState(initialEditing)
   const [saving, setSaving] = useState(false)
   const [uploadingPdf, setUploadingPdf] = useState(false)
   const [saveErr, setSaveErr] = useState<string | null>(null)
@@ -244,6 +262,18 @@ export function JobDetailsForm({
   const [venueSearch, setVenueSearch] = useState('')
   const [savingVenue, setSavingVenue] = useState(false)
   const [cbaDrawerOpen, setCbaDrawerOpen] = useState(false)
+  const [showAllRateSheets, setShowAllRateSheets] = useState(false)
+
+  // Document upload state (reusing /jobs/new setup inside shelf)
+  const [documents, setDocuments] = useState<ShelfShowDocument[]>([])
+  const [loadingDocs, setLoadingDocs] = useState(false)
+  const [uploadingDocs, setUploadingDocs] = useState(false)
+  const [uploadErr, setUploadErr] = useState<string | null>(null)
+  const [stagedUploadFiles, setStagedUploadFiles] = useState<File[]>([])
+  const [isDraggingDocs, setIsDraggingDocs] = useState(false)
+  const [dispCalCheckbox, setDispCalCheckbox] = useState(false)
+  const [dispDispatchCheckbox, setDispDispatchCheckbox] = useState(false)
+  const docFileInputRef = useRef<HTMLInputElement | null>(null)
 
   const [liveShow, setLiveShow] = useState<QuickPreviewShow>(show)
   const [draft, setDraft] = useState<BinderDraft>(() => buildDraftFromShow(show))
@@ -436,6 +466,24 @@ export function JobDetailsForm({
       for (const cm of fetchedStewardCrew) {
         byId.set(String(cm.id), cm)
       }
+      try {
+        const scOptions = await fetchStewardSkillCrew(sb)
+        for (const sc of scOptions) {
+          if (!byId.has(String(sc.id))) {
+            byId.set(String(sc.id), {
+              id: String(sc.id),
+              first_name: sc.first_name,
+              last_name: sc.last_name,
+              full_name: `${sc.first_name} ${sc.last_name}`.trim(),
+              sen_number: null,
+              phone: null,
+              role: 'steward',
+              active: true,
+            } as StewardCandidate)
+            qualifiedIds.add(String(sc.id))
+          }
+        }
+      } catch {}
       setStewards(Array.from(byId.values()))
 
       if (venRes && targetVenueId) {
@@ -486,6 +534,165 @@ export function JobDetailsForm({
     setCbaDrawerOpen(false)
     onCancel?.()
   }, [onCancel])
+
+  const fetchDocuments = useCallback(async () => {
+    if (!targetShowId) return
+    setLoadingDocs(true)
+    try {
+      const { data: sess } = await sb.auth.getSession()
+      const token = sess?.session?.access_token
+      const res = await fetch(`/api/shows/${encodeURIComponent(targetShowId)}/documents`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      const json = await res.json().catch(() => ({}))
+      if (json.ok && Array.isArray(json.documents)) {
+        setDocuments(json.documents as ShelfShowDocument[])
+      }
+    } catch {}
+    setLoadingDocs(false)
+  }, [targetShowId])
+
+  useEffect(() => {
+    void fetchDocuments()
+  }, [fetchDocuments])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onDocsUpdated = () => {
+      void fetchDocuments()
+    }
+    window.addEventListener('npware:show-docs-updated', onDocsUpdated)
+    return () => window.removeEventListener('npware:show-docs-updated', onDocsUpdated)
+  }, [fetchDocuments])
+
+  async function handleUploadDocuments(filesToUpload?: File[]) {
+    const targetFiles = filesToUpload || stagedUploadFiles
+    if (targetFiles.length === 0 || !targetShowId) return
+    setUploadingDocs(true)
+    setUploadErr(null)
+    try {
+      const { data: sess } = await sb.auth.getSession()
+      const token = sess?.session?.access_token
+      const fd = new FormData()
+      targetFiles.forEach((f) => fd.append('files', f))
+      fd.append('display_in_calendar', String(dispCalCheckbox))
+      fd.append('display_in_dispatch', String(dispDispatchCheckbox))
+
+      const res = await fetch(`/api/shows/${encodeURIComponent(targetShowId)}/documents`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.ok) {
+        setUploadErr(json.error || 'Failed to upload document(s).')
+      } else {
+        setStagedUploadFiles([])
+        if (Array.isArray(json.documents) && json.documents.length > 0) {
+          const docIds = json.documents.map((d: { id: string }) => d.id).filter(Boolean)
+          if (docIds.length > 0 && (dispCalCheckbox || dispDispatchCheckbox)) {
+            await sb
+              .from('show_documents')
+              .update({
+                display_in_calendar: dispCalCheckbox,
+                display_in_dispatch: dispDispatchCheckbox,
+              })
+              .in('id', docIds)
+          }
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('npware:show-docs-updated'))
+        }
+        appToast(`${targetFiles.length} document(s) uploaded successfully.`)
+        await fetchDocuments()
+      }
+    } catch (e: unknown) {
+      setUploadErr(e instanceof Error ? e.message : 'Upload failed.')
+    } finally {
+      setUploadingDocs(false)
+    }
+  }
+
+  async function handleToggleDocCalendar(doc: ShelfShowDocument, nextVal: boolean) {
+    try {
+      const { data: sess } = await sb.auth.getSession()
+      const token = sess?.session?.access_token
+      const res = await fetch(`/api/shows/${encodeURIComponent(targetShowId)}/documents`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ docId: doc.id, display_in_calendar: nextVal }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.ok) {
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === doc.id ? { ...d, display_in_calendar: nextVal } : d))
+        )
+        appToast(`Calendar display set to ${nextVal ? 'Yes' : 'No'}.`)
+      }
+    } catch {
+      appToast('Failed to update calendar display.')
+    }
+  }
+
+  async function handleToggleDocDispatch(doc: ShelfShowDocument, nextVal: boolean) {
+    try {
+      const { data: sess } = await sb.auth.getSession()
+      const token = sess?.session?.access_token
+      const res = await fetch(`/api/shows/${encodeURIComponent(targetShowId)}/documents`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ docId: doc.id, display_in_dispatch: nextVal }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.ok) {
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === doc.id ? { ...d, display_in_dispatch: nextVal } : d))
+        )
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('npware:show-docs-updated'))
+        }
+        appToast(`Show in Dispatch set to ${nextVal ? 'Yes' : 'No'}.`)
+      }
+    } catch {
+      appToast('Failed to update dispatch display.')
+    }
+  }
+
+  async function handleDeleteDoc(doc: ShelfShowDocument) {
+    const ok = await appConfirm(
+      `Delete "${doc.file_name}" from this show?`,
+      'Delete Document',
+      'Delete'
+    )
+    if (!ok) return
+    try {
+      const { data: sess } = await sb.auth.getSession()
+      const token = sess?.session?.access_token
+      const res = await fetch(
+        `/api/shows/${encodeURIComponent(targetShowId)}/documents?docId=${encodeURIComponent(doc.id)}`,
+        {
+          method: 'DELETE',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }
+      )
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.ok) {
+        setDocuments((prev) => prev.filter((d) => d.id !== doc.id))
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('npware:show-docs-updated'))
+        }
+        appToast('Document removed.')
+      }
+    } catch {
+      appToast('Failed to delete document.')
+    }
+  }
 
   const activeVenueId = isEditing || venuePickerOpen ? draft.venue_id : targetVenueId
 
@@ -604,25 +811,28 @@ export function JobDetailsForm({
     return empMatches.length > 0 ? empMatches : nonTest
   }, [masterContracts, draft.employer_id, draft.master_contract_id])
 
-  const filteredRateSheets = useMemo(
-    () =>
-      rateSheets.filter((rs) => {
-        if (rs.id === draft.rate_sheet_id) return true
-        if (rs.is_active === false) return false
-        if (draft.employer_id && rs.employer_id && String(rs.employer_id) !== String(draft.employer_id)) {
-          return false
-        }
-        if (
-          draft.master_contract_id &&
-          rs.parent_contract_id &&
-          String(rs.parent_contract_id) !== String(draft.master_contract_id)
-        ) {
-          return false
-        }
-        return true
-      }),
-    [rateSheets, draft.rate_sheet_id, draft.employer_id, draft.master_contract_id]
-  )
+  const filteredRateSheets = useMemo(() => {
+    if (showAllRateSheets) return rateSheets
+    const filtered = rateSheets.filter((rs) => {
+      if (rs.id === draft.rate_sheet_id) return true
+      if (rs.is_active === false) return false
+      if (draft.employer_id && rs.employer_id && String(rs.employer_id) !== String(draft.employer_id)) {
+        return false
+      }
+      if (
+        draft.master_contract_id &&
+        rs.parent_contract_id &&
+        String(rs.parent_contract_id) !== String(draft.master_contract_id)
+      ) {
+        return false
+      }
+      return true
+    })
+    if (filtered.length === 0 && rateSheets.length > 0) {
+      return rateSheets.filter((rs) => rs.is_active !== false || rs.id === draft.rate_sheet_id)
+    }
+    return filtered
+  }, [rateSheets, draft.rate_sheet_id, draft.employer_id, draft.master_contract_id, showAllRateSheets])
 
   function handleEmployerChange(nextEmpId: string) {
     const todayIso = new Date().toISOString().slice(0, 10)
@@ -1036,6 +1246,235 @@ export function JobDetailsForm({
     appToast('Saved show binder details!')
   }
 
+  function renderDocumentsSection() {
+    return (
+      <div className="space-y-3">
+        {/* Drag & Drop Upload Zone (Reusing /jobs/new design) */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            setIsDraggingDocs(true)
+          }}
+          onDragLeave={() => setIsDraggingDocs(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setIsDraggingDocs(false)
+            const files = Array.from(e.dataTransfer.files || [])
+            if (files.length > 0) {
+              setStagedUploadFiles((prev) => [...prev, ...files])
+            }
+          }}
+          className={`space-y-2 rounded-lg border-2 border-dashed p-3 transition ${
+            isDraggingDocs
+              ? 'border-cyan-400 bg-cyan-950/40'
+              : 'border-slate-700 bg-slate-900/80 hover:border-slate-600'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-cyan-300 text-xs">
+              Drag &amp; Drop Documents (PDF, CSV, TXT, DOCX, Images) or Browse
+            </span>
+            {stagedUploadFiles.length > 0 && (
+              <span className="rounded bg-cyan-950 border border-cyan-500/40 px-2 py-0.5 text-[11px] font-bold text-cyan-200">
+                {stagedUploadFiles.length} file{stagedUploadFiles.length === 1 ? '' : 's'} ready
+              </span>
+            )}
+          </div>
+
+          {/* Staged files chips */}
+          {stagedUploadFiles.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {stagedUploadFiles.map((file, idx) => (
+                <span
+                  key={`${file.name}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-xs text-white"
+                >
+                  <FileText className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                  <span className="truncate max-w-[200px]">{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStagedUploadFiles((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-rose-400 hover:text-rose-300 text-[11px] font-bold ml-1"
+                    title="Remove staged file"
+                  >
+                    &times;
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Upload Controls & Visibility Checkboxes */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={docFileInputRef}
+                type="file"
+                multiple
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || [])
+                  e.target.value = ''
+                  if (files.length > 0) {
+                    setStagedUploadFiles((prev) => [...prev, ...files])
+                  }
+                }}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => docFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                <Upload className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Browse Files...</span>
+              </button>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={dispCalCheckbox}
+                  onChange={(e) => setDispCalCheckbox(e.target.checked)}
+                  className="accent-cyan-400"
+                />
+                <span>Show in Calendar</span>
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={dispDispatchCheckbox}
+                  onChange={(e) => setDispDispatchCheckbox(e.target.checked)}
+                  className="accent-cyan-400"
+                />
+                <span>Show in Dispatch</span>
+              </label>
+            </div>
+
+            {stagedUploadFiles.length > 0 && (
+              <button
+                type="button"
+                disabled={uploadingDocs}
+                onClick={() => void handleUploadDocuments()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-cyan-300 shadow disabled:opacity-50"
+              >
+                {uploadingDocs ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                <span>{uploadingDocs ? 'Uploading...' : `Upload (${stagedUploadFiles.length})`}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {uploadErr && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 p-2 text-xs text-rose-300">
+            {uploadErr}
+          </div>
+        )}
+
+        {/* Attached Documents List */}
+        <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-3 space-y-2.5">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="font-bold text-white text-xs flex items-center gap-1.5">
+              <FileText className="h-4 w-4 text-cyan-400" />
+              <span>Attached Show Documents ({documents.length})</span>
+            </span>
+            {loadingDocs && <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />}
+          </div>
+
+          {documents.length === 0 ? (
+            <div className="py-4 text-center text-slate-500 text-xs italic">
+              No documents attached yet. Drop files above or click Browse to upload call sheets, maps, or rider documents.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {documents.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 space-y-2 hover:border-slate-700 transition"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                    <div className="flex items-center gap-2 min-w-0 max-w-full">
+                      <FileText className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                      <span className="font-bold text-cyan-200 text-xs truncate max-w-[240px]" title={doc.file_name}>
+                        {doc.file_name}
+                      </span>
+                      {doc.is_legacy && (
+                        <span className="rounded bg-cyan-950 border border-cyan-500/40 px-1 py-0.2 font-mono text-[9px] font-bold text-cyan-300">
+                          Primary
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      {doc.created_at ? new Date(doc.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
+                      {doc.created_by_name ? ` • ${doc.created_by_name}` : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={doc.display_in_calendar === true}
+                          onChange={(e) => void handleToggleDocCalendar(doc, e.target.checked)}
+                          className="accent-cyan-400"
+                        />
+                        <span>Show in Calendar</span>
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={doc.display_in_dispatch === true}
+                          onChange={(e) => void handleToggleDocDispatch(doc, e.target.checked)}
+                          className="accent-cyan-400"
+                        />
+                        <span>Show in Dispatch</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={`/api/shows/${encodeURIComponent(targetShowId)}/documents/${encodeURIComponent(doc.id)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] font-semibold text-cyan-300 hover:bg-slate-700"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>View</span>
+                      </a>
+                      <a
+                        href={`/api/shows/${encodeURIComponent(targetShowId)}/documents/${encodeURIComponent(doc.id)}?download=1`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download={doc.file_name}
+                        className="inline-flex items-center gap-1 rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-700"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Download</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteDoc(doc)}
+                        className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-950/40 px-2 py-0.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-900/60"
+                        title="Delete document"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const hasLogisticsData = Boolean(
     liveShow.pdf_storage_path ||
       liveShow.onsite_contact_name ||
@@ -1224,6 +1663,25 @@ export function JobDetailsForm({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
               )}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'documents'}
+              onClick={() => setActiveTab('documents')}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-bold transition ${
+                activeTab === 'documents'
+                  ? 'border-cyan-400 text-cyan-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Files &amp; Documents</span>
+              {documents.length > 0 && (
+                <span className="rounded-full bg-cyan-950 border border-cyan-500/40 px-1.5 py-0.2 font-mono text-[10px] font-bold text-cyan-200">
+                  {documents.length}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* Scrollable Body */}
@@ -1392,6 +1850,12 @@ export function JobDetailsForm({
                           className="w-full rounded border border-emerald-500/50 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white [color-scheme:dark] focus:border-cyan-400 focus:outline-none"
                         >
                           <option value="">-- Unassigned --</option>
+                          {draft.owner_steward_id &&
+                            !filteredStewards.some((st) => String(st.id) === String(draft.owner_steward_id)) && (
+                              <option value={draft.owner_steward_id}>
+                                {resolvedStewardName || `Current Steward (${draft.owner_steward_id})`}
+                              </option>
+                            )}
                           {filteredStewards.length === 0 ? (
                             <option value="__no_match__" disabled>
                               No matching {showAllCrew ? 'crew members' : 'stewards'} for &ldquo;
@@ -1527,14 +1991,38 @@ export function JobDetailsForm({
 
                     {/* Rate Sheet + Convert to All-Hands Toggle */}
                     <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 space-y-2">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-300">
-                        <span>Rate Sheet</span>
-                        <HelpBubble
-                          title="Active Rate Sheet"
-                          align="right"
-                          text="Supplies hourly pay levels, show call rates, and fringe benefit percentages. Picking a Rate Sheet linked to a Parent CBA automatically pre-selects that Master CBA."
-                        />
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                          <span>Rate Sheet</span>
+                          <HelpBubble
+                            title="Active Rate Sheet"
+                            align="right"
+                            text="Supplies hourly pay levels, show call rates, and fringe benefit percentages. Picking a Rate Sheet linked to a Parent CBA automatically pre-selects that Master CBA."
+                          />
+                        </span>
+                        {isEditing ? (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={showAllRateSheets}
+                              onChange={(e) => setShowAllRateSheets(e.target.checked)}
+                              className="accent-amber-400"
+                            />
+                            <span>Show all</span>
+                          </label>
+                        ) : canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSaveErr(null)
+                              setIsEditing(true)
+                            }}
+                            className="text-[10px] font-bold text-amber-300 hover:text-amber-200 hover:underline"
+                          >
+                            Change
+                          </button>
+                        ) : null}
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="min-w-[170px] flex-1">
@@ -1546,6 +2034,12 @@ export function JobDetailsForm({
                               className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-amber-200 [color-scheme:dark] focus:border-amber-400 focus:outline-none"
                             >
                               <option value="">-- Select Rate Sheet --</option>
+                              {draft.rate_sheet_id &&
+                                !filteredRateSheets.some((rs) => String(rs.id) === String(draft.rate_sheet_id)) && (
+                                  <option value={draft.rate_sheet_id}>
+                                    {activeRateSheet?.contract_name || `Current Rate Sheet (${draft.rate_sheet_id})`}
+                                  </option>
+                                )}
                               {filteredRateSheets.map((rs) => (
                                 <option key={rs.id} value={rs.id}>
                                   {rs.contract_name}
@@ -1857,10 +2351,13 @@ export function JobDetailsForm({
                   />
                 </div>
               </>
+            ) : activeTab === 'documents' ? (
+              renderDocumentsSection()
             ) : (
               /* Tab 2: Site Logistics & Notes */
               <div className="space-y-3">
-                {/* Call Sheet PDF Card */}
+                {/* Documents & File Attachment Section */}
+                {renderDocumentsSection()}
                 <div className="rounded-lg border border-amber-500/40 bg-slate-900/90 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-1.5 font-bold text-amber-300">

@@ -1913,6 +1913,37 @@ export default function NewJobCallSheetPage() {
           <button type="button" onClick={clearDraft} className="rounded border border-rose-500/50 bg-rose-950/60 px-3 py-2 font-semibold text-rose-200 hover:bg-rose-900/70">Discard / Clear</button>
         </div>
 
+        {/* Fast Call Builder (Moved higher in the form for rapid shorthand entry) */}
+        {showFastBuilder && (
+          <div id="fast-call-builder" className="pt-1">
+            <QuickCallBuilder
+              id="fast-call-builder"
+              isInline
+              showId={savedShowId || undefined}
+              contractId={rateSheetId}
+              defaultDate={startDate}
+              defaultCallEndTime={defaultEnd}
+              skills={skills}
+              positions={positions}
+              levelRates={levelRates}
+              overrides={overrides}
+              onAddCalls={
+                !savedShowId
+                  ? (newCalls) => {
+                      setCalls((prev) => [...prev, ...newCalls])
+                    }
+                  : undefined
+              }
+              onCreated={() => {
+                if (savedShowId) {
+                  router.push(`/dispatch/${savedShowId}`)
+                }
+              }}
+              onClose={() => setShowFastBuilder(false)}
+            />
+          </div>
+        )}
+
         {/* Automatic Rate-Sheet Cross-Check Audit Banner (#2) */}
         {rateSheetId && calls.length > 0 && (
           <div className={`rounded-lg border p-3 space-y-2 ${crossCheck.isClean ? 'border-emerald-500/40 bg-emerald-950/25' : crossCheck.unmappedCount > 0 ? 'border-rose-500/60 bg-rose-950/30' : 'border-amber-500/60 bg-amber-950/30'}`}>
@@ -2041,35 +2072,6 @@ export default function NewJobCallSheetPage() {
             </div>
           </div>
 
-          {showFastBuilder && (
-            <div id="fast-call-builder">
-              <QuickCallBuilder
-                id="fast-call-builder"
-                isInline
-                showId={savedShowId || undefined}
-                contractId={rateSheetId}
-                defaultDate={startDate}
-                defaultCallEndTime={defaultEnd}
-                skills={skills}
-                positions={positions}
-                levelRates={levelRates}
-                overrides={overrides}
-                onAddCalls={
-                  !savedShowId
-                    ? (newCalls) => {
-                        setCalls((prev) => [...prev, ...newCalls])
-                      }
-                    : undefined
-                }
-                onCreated={() => {
-                  if (savedShowId) {
-                    router.push(`/dispatch/${savedShowId}`)
-                  }
-                }}
-                onClose={() => setShowFastBuilder(false)}
-              />
-            </div>
-          )}
           {calls.map((c, idx) => {
             const rowSilo = String(c.silo || 'Main Call').trim() || 'Main Call'
             if (excelSheets.length > 1 && !acceptedSheets.includes(rowSilo)) return null

@@ -59,12 +59,17 @@ export async function GET(req: NextRequest) {
   }
 
   const typeParam = (url.searchParams.get('type')?.trim().toLowerCase() || 'packet') as StewardReportType
-  const validTypes: StewardReportType[] = ['packet', 'cover', 'hours', 'benefits']
+  const validTypes: StewardReportType[] = ['packet', 'cover', 'hours', 'benefits', 'employer']
   const reportType = validTypes.includes(typeParam) ? typeParam : 'packet'
 
   const wantsFullSsn = url.searchParams.get('reveal_ssn') === 'true'
   const singleEmpId = url.searchParams.get('single_emp_id')?.trim() || null
   const payrollPeriodId = url.searchParams.get('payroll_id')?.trim() || null
+
+  // Date range & Rate Sheet PARA filters
+  const startDate = (url.searchParams.get('startDate') || url.searchParams.get('dateFrom'))?.trim() || null
+  const endDate = (url.searchParams.get('endDate') || url.searchParams.get('dateTo'))?.trim() || null
+  const rateId = (url.searchParams.get('rateId') || url.searchParams.get('rateKey'))?.trim() || null
 
   try {
     const sb = createServerSupabase(req)
@@ -106,57 +111,49 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    // 3. Fetch Organization Settings
+    // 3. Fetch Organization Settings & Logo Buffer
     const { data: orgData } = await sb.from('org_settings').select('*').limit(1).maybeSingle()
     const org = orgData || null
 
-    // 4. Fetch Venue
+    let logoBuffer: Buffer | null = null
+    if (org?.logo_url) {
+      try {
+        const rawLogo = String(org.logo_url).trim()
+        if (rawLogo.startsWith('data:image/')) {
+          const b64Part = rawLogo.split(',')[1]
+          if (b64Part) {
+            logoBuffer = Buffer.from(b64Part, 'base64')
+          }
+        } else if (rawLogo.startsWith('http://') || rawLogo.startsWith('https://')) {
+          const res = await fetch(rawLogo)
+          if (res.ok) {
+            const arr = await res.arrayBuffer()
+            logoBuffer = Buffer.from(arr)
+          }
+        }
+      } catch {
+        logoBuffer = null
+      }
+    }
+
+    // 4. Fetch Venue (exact column names: id, venue_name, address, phone)
     let venue: StewardPdfData['venue'] = null
     if (show.venue_id) {
       const { data: vData } = await sb
         .from('venues')
-        .select('id, venue_name, name, address, city, state')
+        .select('id, venue_name, address, phone')
         .eq('id', show.venue_id)
         .maybeSingle()
-      venue = vData || null
-    }
-
-    // 5. Fetch Employer & Payroll Company
-    let employer: StewardPdfData['employer'] = null
-    if (show.employer_id) {
-      const { data: empData } = await sb
-        .from('employers')
-        .select('id, legal_name, company_name, address, city, state, zip_code, phone')
-        .eq('id', show.employer_id)
-        .maybeSingle()
-      employer = empData || null
-    }
-
-    let payrollCo: StewardPdfData['payrollCo'] = employer
-    if (show.payroll_company_id && show.payroll_company_id !== show.employer_id) {
-      const { data: payData } = await sb
-        .from('employers')
-        .select('id, legal_name, company_name, address, city, state, zip_code, phone')
-        .eq('id', show.payroll_company_id)
-        .maybeSingle()
-      if (payData) payrollCo = payData
-    }
-
-    // 6. Fetch Steward Name
-    let stewardName: string | null = null
-    if (show.owner_steward_id) {
-      const { data: stwMember } = await sb
-        .from('crew_members')
-        .select('first_name, last_name')
-        .eq('id', show.owner_steward_id)
-        .maybeSingle()
-      if (stwMember) {
-        stewardName = `${stwMember.first_name} ${stwMember.last_name}`.trim()
+      if (vData) {
+        venue = {
+          venue_name: vData.venue_name,
+          name: vData.venue_name,
+        }
       }
     }
 
-    // 7. Fetch Rate Sheet & Level Rates
-    const effectiveContractId = show.rate_sheet_id || show.contract_id
+    // 5. Fetch Rate Sheet & Level Rates (scoped by rateId parameter if provided)
+    const effectiveContractId = rateId || show.rate_sheet_id || show.contract_id
     let rateSheet: StewardPdfData['rateSheet'] = null
     let levelRates: ContractLevelRateRow[] = []
     let posOverrides: RateOverrideRow[] = []
@@ -180,6 +177,85 @@ export async function GET(req: NextRequest) {
       posOverrides = (ovRes.data || []) as RateOverrideRow[]
     }
 
+    // 6. Fetch Employer & Payroll Company (exact column names: id, legal_name, city, state, zip_code, business_phone, mobile_phone)
+    let employer: StewardPdfData['employer'] = null
+    let employerLogoBuffer: Buffer | null = null
+    const effectiveEmployerId =
+      show.employer_id ||
+      (rateSheet as unknown as { employer_id?: string | null })?.employer_id ||
+      null
+
+    if (effectiveEmployerId) {
+      const { data: empData } = await sb
+        .from('employers')
+        .select('id, legal_name, city, state, zip_code, business_phone, mobile_phone, format_memory_json')
+        .eq('id', effectiveEmployerId)
+        .maybeSingle()
+      if (empData) {
+        employer = {
+          legal_name: empData.legal_name,
+          company_name: empData.legal_name,
+          address: [empData.city, empData.state, empData.zip_code].filter(Boolean).join(', '),
+          phone: empData.business_phone || empData.mobile_phone || '',
+        }
+
+        // Fetch employer logo if set (column or format_memory_json)
+        const empLogoUrl =
+          (empData as unknown as { logo_url?: string | null }).logo_url ||
+          ((empData.format_memory_json as Record<string, unknown> | null)?.logo_url as string | null)
+
+        if (empLogoUrl) {
+          try {
+            const rawLogo = String(empLogoUrl).trim()
+            if (rawLogo.startsWith('data:image/')) {
+              const b64Part = rawLogo.split(',')[1]
+              if (b64Part) {
+                employerLogoBuffer = Buffer.from(b64Part, 'base64')
+              }
+            } else if (rawLogo.startsWith('http://') || rawLogo.startsWith('https://')) {
+              const res = await fetch(rawLogo)
+              if (res.ok) {
+                const arr = await res.arrayBuffer()
+                employerLogoBuffer = Buffer.from(arr)
+              }
+            }
+          } catch {
+            employerLogoBuffer = null
+          }
+        }
+      }
+    }
+
+    let payrollCo: StewardPdfData['payrollCo'] = employer
+    if (show.payroll_company_id && show.payroll_company_id !== effectiveEmployerId) {
+      const { data: payData } = await sb
+        .from('employers')
+        .select('id, legal_name, city, state, zip_code, business_phone, mobile_phone')
+        .eq('id', show.payroll_company_id)
+        .maybeSingle()
+      if (payData) {
+        payrollCo = {
+          legal_name: payData.legal_name,
+          company_name: payData.legal_name,
+          address: [payData.city, payData.state, payData.zip_code].filter(Boolean).join(', '),
+          phone: payData.business_phone || payData.mobile_phone || '',
+        }
+      }
+    }
+
+    // 7. Fetch Steward Name
+    let stewardName: string | null = null
+    if (show.owner_steward_id) {
+      const { data: stwMember } = await sb
+        .from('crew_members')
+        .select('first_name, last_name')
+        .eq('id', show.owner_steward_id)
+        .maybeSingle()
+      if (stwMember) {
+        stewardName = `${stwMember.first_name} ${stwMember.last_name}`.trim()
+      }
+    }
+
     // 8. Fetch Positions
     const { data: posData } = await sb.from('positions').select('id, position_title, level_number')
     const posMap = new Map((posData || []).map((p) => [Number(p.id), p]))
@@ -188,7 +264,7 @@ export async function GET(req: NextRequest) {
     const { data: entries, error: entErr } = await sb
       .from('steward_time_entries')
       .select(
-        'id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, sen_number, phone, last4_ssn, full_ssn)'
+        'id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, sen_number, phone, last4_ssn)'
       )
       .eq('show_id', showId)
 
@@ -226,8 +302,11 @@ export async function GET(req: NextRequest) {
     // 10. Assemble and compute payroll for each row
     const computedRows: PayrollReportRow[] = (entries || [])
       .filter((e) => {
-        if (periodStart && String(e.date_worked) < periodStart) return false
-        if (periodEnd && String(e.date_worked) > periodEnd) return false
+        const d = String(e.date_worked || '')
+        if (startDate && d && d < startDate) return false
+        if (endDate && d && d > endDate) return false
+        if (periodStart && d && d < periodStart) return false
+        if (periodEnd && d && d > periodEnd) return false
         if (singleEmpId && String(e.employee_id) !== String(singleEmpId)) return false
         return true
       })
@@ -288,7 +367,7 @@ export async function GET(req: NextRequest) {
               sen_number: rawCrew.sen_number,
               phone: rawCrew.phone,
               last4_ssn: rawCrew.last4_ssn,
-              ssn: rawCrew.full_ssn || rawCrew.last4_ssn,
+              ssn: rawCrew.last4_ssn,
             }
           : null
 
@@ -364,6 +443,10 @@ export async function GET(req: NextRequest) {
       totals,
       fmtSsn,
       singleEmpId,
+      logoBuffer,
+      employerLogoBuffer,
+      startDate,
+      endDate,
     }
 
     // 11. Generate PDF
@@ -387,7 +470,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 14. Return downloadable PDF stream
-    return new NextResponse(pdfBytes, {
+    return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',

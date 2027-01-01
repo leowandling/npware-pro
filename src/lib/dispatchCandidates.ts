@@ -683,7 +683,8 @@ export function buildConsolidatedCallGroups(
   assignments: CallAssignmentRecord[],
   resolvePositionLabel: (c: LaborCallRecord) => string,
   sortMode: 'DATE' | 'POSITION',
-  defaultCallEndTime = '23:59'
+  defaultCallEndTime = '23:59',
+  assignmentsByCallId?: Map<string, CallAssignmentRecord[]>
 ): ConsolidatedCallGroup[] {
   const groups = new Map<string, LaborCallRecord[]>()
 
@@ -704,15 +705,36 @@ export function buildConsolidatedCallGroups(
     groups.set(groupKey, arr)
   }
 
+  const asgMap =
+    assignmentsByCallId ||
+    (() => {
+      const m = new Map<string, CallAssignmentRecord[]>()
+      for (const a of assignments) {
+        if (!isActiveAssignmentStatus(a.status)) continue
+        const k = String(a.call_id)
+        const b = m.get(k)
+        if (b) b.push(a)
+        else m.set(k, [a])
+      }
+      return m
+    })()
+
   const out: ConsolidatedCallGroup[] = []
   for (const [groupKey, list] of groups.entries()) {
     const primary = list[0]
     const callIds = list.map((x) => String(x.id))
-    const idSet = new Set(callIds)
     const totalHeadcount = list.reduce((sum, x) => sum + Math.max(1, Number(x.headcount_needed) || 1), 0)
-    const activeAsg = assignments.filter(
-      (a) => idSet.has(String(a.call_id)) && isActiveAssignmentStatus(a.status)
-    )
+    const activeAsg: CallAssignmentRecord[] = []
+    for (const cid of callIds) {
+      const listForCall = asgMap.get(cid)
+      if (listForCall) {
+        for (const a of listForCall) {
+          if (isActiveAssignmentStatus(a.status)) {
+            activeAsg.push(a)
+          }
+        }
+      }
+    }
     const confirmedCount = activeAsg.filter((a) =>
       ['CONFIRMED', 'ACCEPTED'].includes(String(a.status || '').toUpperCase())
     ).length

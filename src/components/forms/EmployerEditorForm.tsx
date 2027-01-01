@@ -18,6 +18,8 @@ export interface EmployerEditorRecord {
   email?: string | null
   payroll_portal_name?: string | null
   abi_company_code?: string | null
+  logo_url?: string | null
+  format_memory_json?: Record<string, unknown> | null
   notes?: string | null
 }
 
@@ -51,6 +53,7 @@ export function EmployerEditorForm({
     email: String(initialEmployer?.email || ''),
     payroll_portal_name: String(initialEmployer?.payroll_portal_name || ''),
     abi_company_code: String(initialEmployer?.abi_company_code || ''),
+    logo_url: String(initialEmployer?.logo_url || (initialEmployer?.format_memory_json as Record<string, unknown> | undefined)?.logo_url || ''),
     notes: String(initialEmployer?.notes || ''),
   })
   const [saving, setSaving] = useState(false)
@@ -62,7 +65,10 @@ export function EmployerEditorForm({
     setSaving(true)
     setErrMsg(null)
 
-    const payload = {
+    const existingFmt = (initialEmployer?.format_memory_json as Record<string, unknown>) || {}
+    const fmtPayload = { ...existingFmt, logo_url: f.logo_url.trim() || null }
+
+    const payload: Record<string, unknown> = {
       legal_name: f.legal_name.trim(),
       contact_first_name: f.contact_first_name.trim() || null,
       contact_last_name: f.contact_last_name.trim() || null,
@@ -70,12 +76,42 @@ export function EmployerEditorForm({
       email: f.email.trim() || null,
       payroll_portal_name: f.payroll_portal_name.trim() || null,
       abi_company_code: f.abi_company_code.trim() || null,
+      format_memory_json: fmtPayload,
       notes: f.notes.trim() || null,
     }
 
-    const res = isEdit
-      ? await sb.from('employers').update(payload).eq('id', targetId).select().single()
-      : await sb.from('employers').insert(payload).select().single()
+    let res
+    if (isEdit) {
+      res = await sb
+        .from('employers')
+        .update({ ...payload, logo_url: f.logo_url.trim() || null })
+        .eq('id', targetId)
+        .select()
+        .single()
+      if (res.error) {
+        // Fallback without logo_url column
+        res = await sb
+          .from('employers')
+          .update(payload)
+          .eq('id', targetId)
+          .select()
+          .single()
+      }
+    } else {
+      res = await sb
+        .from('employers')
+        .insert({ ...payload, logo_url: f.logo_url.trim() || null })
+        .select()
+        .single()
+      if (res.error) {
+        // Fallback without logo_url column
+        res = await sb
+          .from('employers')
+          .insert(payload)
+          .select()
+          .single()
+      }
+    }
 
     setSaving(false)
     if (res.error) {
@@ -93,6 +129,7 @@ export function EmployerEditorForm({
         email: '',
         payroll_portal_name: '',
         abi_company_code: '',
+        logo_url: '',
         notes: '',
       })
     }
@@ -185,6 +222,34 @@ export function EmployerEditorForm({
             className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
           />
         </label>
+
+        <div className="flex flex-col gap-1 sm:col-span-2">
+          <span className="text-[11px] font-semibold text-slate-300">Employer Logo URL / Image</span>
+          <div className="flex items-center gap-2">
+            {f.logo_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={f.logo_url}
+                alt="Logo"
+                className="h-9 w-9 object-contain rounded border border-slate-700 bg-white/10 shrink-0"
+              />
+            ) : (
+              <div
+                className="h-9 w-9 rounded-full border border-cyan-400 bg-slate-900 flex items-center justify-center font-bold text-xs text-cyan-300 shrink-0"
+                title="NP Logo / Monogram Fallback"
+              >
+                NP
+              </div>
+            )}
+            <input
+              disabled={!canEdit}
+              value={f.logo_url}
+              onChange={(e) => setF({ ...f, logo_url: e.target.value })}
+              placeholder="Paste Logo URL or base64 data:image/..."
+              className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
+            />
+          </div>
+        </div>
 
         <label className="flex flex-col gap-1 sm:col-span-2">
           <span className="text-[11px] font-semibold text-slate-300">Dispatch / Billing Notes</span>

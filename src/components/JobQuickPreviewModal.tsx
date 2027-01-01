@@ -20,6 +20,7 @@ export interface JobQuickPreviewModalProps {
   highlightCall?: QuickPreviewCallLine | null
   canEdit?: boolean
   canViewRates?: boolean
+  initialEditing?: boolean
   onVenueUpdated?: (updatedVenue: VenueMapRecord) => void
   onShowUpdated?: (
     updatedShow: Partial<QuickPreviewShow> & { id: string },
@@ -42,6 +43,7 @@ export function JobQuickPreviewModal({
   highlightCall,
   canEdit = true,
   canViewRates = true,
+  initialEditing,
   onVenueUpdated,
   onShowUpdated,
   onClose,
@@ -69,6 +71,7 @@ export function JobQuickPreviewModal({
           highlightCall={highlightCall}
           canEdit={canEdit}
           canViewRates={canViewRates}
+          initialEditing={initialEditing ?? canEdit}
           onVenueUpdated={onVenueUpdated}
           onSave={onShowUpdated}
           onCancel={onClose}

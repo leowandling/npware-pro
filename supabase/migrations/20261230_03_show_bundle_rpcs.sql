@@ -70,6 +70,81 @@ AS $$
   );
 $$;
 
+CREATE OR REPLACE FUNCTION public.get_dispatch_show_bundle(p_show_id uuid)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  SELECT jsonb_build_object(
+    'show', (
+      SELECT jsonb_build_object(
+        'id', s.id, 'project_name', s.project_name, 'event_series', s.event_series,
+        'job_number', s.job_number, 'status', s.status, 'pipeline_stage', s.pipeline_stage,
+        'start_date', s.start_date, 'end_date', s.end_date, 'created_by', s.created_by,
+        'created_at', s.created_at, 'employer_id', s.employer_id, 'venue_id', s.venue_id,
+        'master_contract_id', s.master_contract_id, 'rate_sheet_id', s.rate_sheet_id,
+        'contract_id', s.contract_id, 'pdf_storage_path', s.pdf_storage_path,
+        'pdf_file_name', s.pdf_file_name, 'owner_steward_id', s.owner_steward_id,
+        'venues', (
+          SELECT jsonb_build_object(
+            'id', v.id, 'venue_name', v.venue_name, 'address', v.address, 'phone', v.phone,
+            'dock_instructions', v.dock_instructions, 'parking_instructions', v.parking_instructions,
+            'calendar_color', v.calendar_color, 'latitude', v.latitude, 'longitude', v.longitude,
+            'map_url', v.map_url
+          ) FROM public.venues v WHERE v.id = s.venue_id
+        ),
+        'employers', (
+          SELECT jsonb_build_object('id', e.id, 'legal_name', e.legal_name)
+          FROM public.employers e WHERE e.id = s.employer_id
+        ),
+        'rate_sheet', CASE WHEN s.rate_sheet_id IS NULL THEN NULL ELSE jsonb_build_object(
+          'id', rs.id, 'contract_name', rs.contract_name, 'parent_contract_id', rs.parent_contract_id,
+          'rules_json', rs.rules_json, 'notes', rs.notes,
+          'contract_level_rates', COALESCE((SELECT jsonb_agg(jsonb_build_object('contract_id', r.contract_id, 'level_number', r.level_number, 'base_pay_rate', r.base_pay_rate, 'show_call_rate', r.show_call_rate)) FROM public.contract_level_rates r WHERE r.contract_id = s.rate_sheet_id), '[]'::jsonb),
+          'rate_sheet_position_overrides', COALESCE((SELECT jsonb_agg(jsonb_build_object('rate_sheet_id', o.rate_sheet_id, 'position_id', o.position_id, 'override_level', o.override_level, 'override_hourly_rate', o.override_hourly_rate)) FROM public.rate_sheet_position_overrides o WHERE o.rate_sheet_id = s.rate_sheet_id), '[]'::jsonb)
+        ) END,
+        'contract', CASE WHEN s.contract_id IS NULL THEN NULL ELSE jsonb_build_object(
+          'id', ct.id, 'contract_name', ct.contract_name, 'parent_contract_id', ct.parent_contract_id,
+          'rules_json', ct.rules_json, 'notes', ct.notes,
+          'contract_level_rates', COALESCE((SELECT jsonb_agg(jsonb_build_object('contract_id', r.contract_id, 'level_number', r.level_number, 'base_pay_rate', r.base_pay_rate, 'show_call_rate', r.show_call_rate)) FROM public.contract_level_rates r WHERE r.contract_id = s.contract_id), '[]'::jsonb),
+          'rate_sheet_position_overrides', COALESCE((SELECT jsonb_agg(jsonb_build_object('rate_sheet_id', o.rate_sheet_id, 'position_id', o.position_id, 'override_level', o.override_level, 'override_hourly_rate', o.override_hourly_rate)) FROM public.rate_sheet_position_overrides o WHERE o.rate_sheet_id = s.contract_id), '[]'::jsonb)
+        ) END
+      ) FROM public.shows s
+        LEFT JOIN public.contracts rs ON rs.id = s.rate_sheet_id
+        LEFT JOIN public.contracts ct ON ct.id = s.contract_id
+      WHERE s.id = p_show_id
+    ),
+    'labor_calls', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', lc.id, 'show_id', lc.show_id, 'position_id', lc.position_id,
+        'required_skill_id', lc.required_skill_id, 'call_phase', lc.call_phase,
+        'call_start', lc.call_start, 'call_end', lc.call_end, 'headcount_needed', lc.headcount_needed,
+        'resolved_level', lc.resolved_level, 'base_pay_rate', lc.base_pay_rate,
+        'call_instructions', lc.call_instructions, 'archived_position_title', lc.archived_position_title,
+        'cancelled_at', lc.cancelled_at,
+        'call_assignments', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'id', ca.id, 'call_id', ca.call_id, 'employee_id', ca.employee_id, 'status', ca.status,
+          'response_code', ca.response_code, 'notes', ca.notes,
+          'needs_reconfirmation', ca.needs_reconfirmation,
+          'reconfirmation_sent_at', ca.reconfirmation_sent_at,
+          'offered_at', ca.offered_at, 'responded_at', ca.responded_at,
+          'crew_members', (
+            SELECT jsonb_build_object(
+              'id', cm.id, 'first_name', cm.first_name, 'last_name', cm.last_name,
+              'full_name', cm.full_name, 'sen_number', cm.sen_number,
+              'is_overhire', cm.is_overhire, 'roster_classification', cm.roster_classification,
+              'home_local_code', cm.home_local_code, 'phone', cm.phone, 'email', cm.email,
+              'notify_enabled', cm.notify_enabled, 'auth_user_id', cm.auth_user_id
+            ) FROM public.crew_members cm WHERE cm.id = ca.employee_id
+          )
+        )) FROM public.call_assignments ca WHERE ca.call_id = lc.id), '[]'::jsonb)
+      ) ORDER BY lc.call_start) FROM public.labor_calls lc WHERE lc.show_id = p_show_id AND lc.cancelled_at IS NULL
+    ), '[]'::jsonb)
+  );
+$$;
+
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_dispatch_show_bundle(uuid) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_steward_show_bundle(uuid) TO anon, authenticated;

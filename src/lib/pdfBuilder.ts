@@ -1,8 +1,14 @@
 /**
  * Pure TypeScript PDF Document Builder.
  * Generates standard PDF 1.4 binary documents without any external npm dependencies.
- * Fully compatible with all PDF readers (Chrome, Adobe Acrobat, Edge, Apple Preview).
+ * Supports:
+ * - Standard 14 Type 1 vector fonts
+ * - Multi-page portrait and landscape canvases
+ * - Tables, text wrapping, vectors (rect, line, circle)
+ * - PDF XObject /Image embedding for PNG (with alpha SMask) and JPEG
  */
+
+import zlib from 'zlib'
 
 export type StandardPdfFont =
   | 'Helvetica'
@@ -42,6 +48,23 @@ export interface TableOptions {
   margin?: number
 }
 
+export interface PdfImageRef {
+  name: string // e.g. '/Im1'
+  width: number
+  height: number
+  aspectRatio: number
+}
+
+interface InternalImageRecord {
+  id: string
+  width: number
+  height: number
+  format: 'jpeg' | 'flate'
+  colorSpace: '/DeviceRGB' | '/DeviceGray'
+  data: Buffer
+  smaskData?: Buffer
+}
+
 const FONT_MAP: Record<StandardPdfFont, string> = {
   Helvetica: '/F1',
   'Helvetica-Bold': '/F2',
@@ -53,7 +76,6 @@ const FONT_MAP: Record<StandardPdfFont, string> = {
 }
 
 function escapePdfString(str: string): string {
-  // Normalize typography characters to standard ASCII / WinAnsi
   const normalized = String(str ?? '')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
@@ -64,7 +86,6 @@ function escapePdfString(str: string): string {
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
 
-  // Escape parentheses and backslashes for PDF string literal
   let out = ''
   for (let i = 0; i < normalized.length; i++) {
     const ch = normalized[i]
@@ -75,12 +96,21 @@ function escapePdfString(str: string): string {
       if (code < 128) {
         out += ch
       } else {
-        // Fallback for non-ASCII
         out += '?'
       }
     }
   }
   return out
+}
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c
+  const pa = Math.abs(p - a)
+  const pb = Math.abs(p - b)
+  const pc = Math.abs(p - c)
+  if (pa <= pb && pa <= pc) return a
+  if (pb <= pc) return b
+  return c
 }
 
 export class PdfDocument {
@@ -89,6 +119,7 @@ export class PdfDocument {
     height: number
     commands: string[]
   }[] = []
+  private images: InternalImageRecord[] = []
   private currentPageIndex = -1
   private currentFont: StandardPdfFont = 'Helvetica'
   private currentFontSize = 10
@@ -102,7 +133,7 @@ export class PdfDocument {
 
   public addPage(options: PageOptions = {}): this {
     const isLandscape = Boolean(options.landscape)
-    const width = isLandscape ? 792 : 612 // Letter size in points (72 pt/in)
+    const width = isLandscape ? 792 : 612
     const height = isLandscape ? 612 : 792
 
     this.pages.push({
@@ -152,7 +183,6 @@ export class PdfDocument {
   }
 
   public setTextColor(r: number, g = r, b = r): this {
-    // Normalizes 0-255 or 0-1
     const nr = r > 1 ? r / 255 : r
     const ng = g > 1 ? g / 255 : g
     const nb = b > 1 ? b / 255 : b
@@ -183,15 +213,11 @@ export class PdfDocument {
     return this
   }
 
-  /**
-   * Approximate character width calculation in points.
-   */
   public getStringWidth(str: string, font = this.currentFont, size = this.currentFontSize): number {
     const clean = String(str ?? '')
     if (font.startsWith('Courier')) {
       return clean.length * size * 0.6
     }
-    // Helvetica / Times proportional estimate
     const isBold = font.includes('Bold')
     let w = 0
     for (let i = 0; i < clean.length; i++) {
@@ -199,13 +225,13 @@ export class PdfDocument {
       if (/[ijl\s.,:;!'|()]/.test(c)) {
         w += size * 0.28
       } else if (/[mwWMQ@#%&]/.test(c)) {
-        w += size * (isBold ? 0.8 : 0.72)
+        w += size * (isBold ? 0.82 : 0.75)
       } else if (/[0-9]/.test(c)) {
         w += size * 0.55
       } else if (/[A-Z]/.test(c)) {
-        w += size * (isBold ? 0.65 : 0.6)
+        w += size * (isBold ? 0.68 : 0.62)
       } else {
-        w += size * (isBold ? 0.54 : 0.48)
+        w += size * (isBold ? 0.55 : 0.5)
       }
     }
     return Math.round(w * 10) / 10
@@ -272,7 +298,6 @@ export class PdfDocument {
     r: number,
     style: 'S' | 'F' | 'DF' = 'S'
   ): this {
-    // Approximate circle with 4 cubic Bézier curves (k ~ 0.55228475)
     const k = r * 0.55228475
     const py = this.toPdfY(cy)
     const x0 = cx - r
@@ -295,6 +320,206 @@ export class PdfDocument {
         `${x1.toFixed(2)} ${y0.toFixed(2)} ${x0.toFixed(2)} ${y1.toFixed(2)} ${x0.toFixed(2)} ${py.toFixed(2)} c ` +
         `${x0.toFixed(2)} ${y2.toFixed(2)} ${x1.toFixed(2)} ${y3.toFixed(2)} ${cx.toFixed(2)} ${y3.toFixed(2)} c ${op}`
     )
+    return this
+  }
+
+  /**
+   * Registers a PNG or JPEG image and returns a reference that can be drawn with drawImage().
+   */
+  public addImage(rawBuffer: Buffer | Uint8Array): PdfImageRef | null {
+    try {
+      const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer)
+      if (buf.length < 8) return null
+
+      // Check JPEG: 0xFF, 0xD8
+      if (buf[0] === 0xff && buf[1] === 0xd8) {
+        let offset = 2
+        let width = 0
+        let height = 0
+        while (offset < buf.length) {
+          if (buf[offset] !== 0xff) {
+            offset++
+            continue
+          }
+          const marker = buf[offset + 1]
+          if (
+            (marker >= 0xc0 && marker <= 0xc3) ||
+            (marker >= 0xc5 && marker <= 0xc7) ||
+            (marker >= 0xc9 && marker <= 0xcb) ||
+            (marker >= 0xcd && marker <= 0xcf)
+          ) {
+            height = (buf[offset + 5] << 8) | buf[offset + 6]
+            width = (buf[offset + 7] << 8) | buf[offset + 8]
+            break
+          }
+          const len = (buf[offset + 2] << 8) | buf[offset + 3]
+          offset += 2 + len
+        }
+
+        if (width > 0 && height > 0) {
+          const id = `Im${this.images.length + 1}`
+          this.images.push({
+            id,
+            width,
+            height,
+            format: 'jpeg',
+            colorSpace: '/DeviceRGB',
+            data: buf,
+          })
+          return {
+            name: `/${id}`,
+            width,
+            height,
+            aspectRatio: width / height,
+          }
+        }
+      }
+
+      // Check PNG: 137 80 78 71 13 10 26 10
+      if (
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      ) {
+        let width = 0
+        let height = 0
+        let bitDepth = 8
+        let colorType = 6
+        const idatChunks: Buffer[] = []
+        let palette: Buffer | null = null
+
+        let pos = 8
+        while (pos < buf.length) {
+          const chunkLen = buf.readUInt32BE(pos)
+          const chunkType = buf.toString('ascii', pos + 4, pos + 8)
+          const chunkData = buf.subarray(pos + 8, pos + 8 + chunkLen)
+
+          if (chunkType === 'IHDR') {
+            width = chunkData.readUInt32BE(0)
+            height = chunkData.readUInt32BE(4)
+            bitDepth = chunkData[8]
+            colorType = chunkData[9]
+          } else if (chunkType === 'PLTE') {
+            palette = Buffer.from(chunkData)
+          } else if (chunkType === 'IDAT') {
+            idatChunks.push(Buffer.from(chunkData))
+          } else if (chunkType === 'IEND') {
+            break
+          }
+          pos += 12 + chunkLen
+        }
+
+        if (width > 0 && height > 0 && idatChunks.length > 0) {
+          const uncompressed = zlib.inflateSync(Buffer.concat(idatChunks))
+
+          let bpp = 4 // bytes per pixel
+          if (colorType === 2) bpp = 3 // RGB
+          else if (colorType === 6) bpp = 4 // RGBA
+          else if (colorType === 3) bpp = 1 // Palette
+          else if (colorType === 0) bpp = 1 // Grayscale
+
+          const scanlineLen = width * bpp
+          const rgbBuf = Buffer.alloc(width * height * 3)
+          let alphaBuf: Buffer | null = colorType === 6 ? Buffer.alloc(width * height) : null
+
+          let rawPos = 0
+          let prevScanline: Buffer | null = null
+
+          for (let y = 0; y < height; y++) {
+            const filterType = uncompressed[rawPos++]
+            const scanline = Buffer.alloc(scanlineLen)
+
+            for (let i = 0; i < scanlineLen; i++) {
+              const rawByte = uncompressed[rawPos++]
+              const a = i >= bpp ? scanline[i - bpp] : 0
+              const b = prevScanline ? prevScanline[i] : 0
+              const c = prevScanline && i >= bpp ? prevScanline[i - bpp] : 0
+
+              let val = rawByte
+              if (filterType === 1) val = (rawByte + a) & 0xff
+              else if (filterType === 2) val = (rawByte + b) & 0xff
+              else if (filterType === 3) val = (rawByte + Math.floor((a + b) / 2)) & 0xff
+              else if (filterType === 4) val = (rawByte + paethPredictor(a, b, c)) & 0xff
+
+              scanline[i] = val
+            }
+
+            // Unpack scanline into RGB and Alpha buffers
+            for (let x = 0; x < width; x++) {
+              const pixelIndex = y * width + x
+              if (colorType === 6) {
+                // RGBA
+                rgbBuf[pixelIndex * 3] = scanline[x * 4]
+                rgbBuf[pixelIndex * 3 + 1] = scanline[x * 4 + 1]
+                rgbBuf[pixelIndex * 3 + 2] = scanline[x * 4 + 2]
+                if (alphaBuf) alphaBuf[pixelIndex] = scanline[x * 4 + 3]
+              } else if (colorType === 2) {
+                // RGB
+                rgbBuf[pixelIndex * 3] = scanline[x * 3]
+                rgbBuf[pixelIndex * 3 + 1] = scanline[x * 3 + 1]
+                rgbBuf[pixelIndex * 3 + 2] = scanline[x * 3 + 2]
+              } else if (colorType === 3 && palette) {
+                // Palette
+                const palIdx = scanline[x]
+                rgbBuf[pixelIndex * 3] = palette[palIdx * 3] || 0
+                rgbBuf[pixelIndex * 3 + 1] = palette[palIdx * 3 + 1] || 0
+                rgbBuf[pixelIndex * 3 + 2] = palette[palIdx * 3 + 2] || 0
+              } else {
+                // Grayscale
+                const g = scanline[x]
+                rgbBuf[pixelIndex * 3] = g
+                rgbBuf[pixelIndex * 3 + 1] = g
+                rgbBuf[pixelIndex * 3 + 2] = g
+              }
+            }
+
+            prevScanline = scanline
+          }
+
+          const compressedRgb = zlib.deflateSync(rgbBuf)
+          const compressedAlpha = alphaBuf ? zlib.deflateSync(alphaBuf) : undefined
+
+          const id = `Im${this.images.length + 1}`
+          this.images.push({
+            id,
+            width,
+            height,
+            format: 'flate',
+            colorSpace: '/DeviceRGB',
+            data: compressedRgb,
+            smaskData: compressedAlpha,
+          })
+
+          return {
+            name: `/${id}`,
+            width,
+            height,
+            aspectRatio: width / height,
+          }
+        }
+      }
+    } catch {
+      // Return null on corrupted image buffer to trigger fallback
+      return null
+    }
+
+    return null
+  }
+
+  /**
+   * Draws a registered image reference onto the current page.
+   */
+  public drawImage(img: PdfImageRef, x: number, y: number, w: number, h: number): this {
+    const py = this.toPdfY(y + h)
+    this.cmd('q')
+    this.cmd(`${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${py.toFixed(2)} cm`)
+    this.cmd(`${img.name} Do`)
+    this.cmd('Q')
     return this
   }
 
@@ -344,10 +569,6 @@ export class PdfDocument {
     return curY
   }
 
-  /**
-   * High-level table renderer.
-   * Draws a bordered table with headers, rows, alternating backgrounds, and returns ending Y.
-   */
   public table(options: TableOptions): number {
     const {
       startY,
@@ -434,7 +655,6 @@ export class PdfDocument {
       curY += rowHeight
     })
 
-    // Outer table border
     if (drawBorder) {
       this.setDrawColor(0, 0, 0)
       this.setLineWidth(0.6)
@@ -448,38 +668,22 @@ export class PdfDocument {
    * Compiles the entire document into standard PDF 1.4 binary bytes.
    */
   public render(): Uint8Array {
-    const objects: string[] = []
+    const chunks: Buffer[] = []
     const offsets: number[] = []
+    let currentLength = 0
 
-    let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'
-
-    const addObject = (body: string): number => {
-      offsets.push(out.length)
-      const objNum = objects.length + 1
-      const str = `${objNum} 0 obj\n${body}\nendobj\n`
-      objects.push(str)
-      out += str
-      return objNum
+    const append = (buf: Buffer | string) => {
+      const b = typeof buf === 'string' ? Buffer.from(buf, 'utf-8') : buf
+      chunks.push(b)
+      currentLength += b.length
     }
 
-    // 1: Catalog
-    // 2: Pages tree
-    // 3: Font F1 (Helvetica)
-    // 4: Font F2 (Helvetica-Bold)
-    // 5: Font F3 (Helvetica-Oblique)
-    // 6: Font F4 (Courier)
-    // 7: Font F5 (Courier-Bold)
-    // 8: Font F6 (Times-Roman)
-    // 9: Font F7 (Times-Bold)
-    // 10: Shared Resources
-    // 11+: Page and Content Stream objects
+    append('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')
 
-    // Reserve slots
     const catalogObjIndex = 1
     const pagesObjIndex = 2
     const fontObjIndices: Record<string, number> = {}
 
-    // Fonts
     const fonts: { name: StandardPdfFont; base: string }[] = [
       { name: 'Helvetica', base: 'Helvetica' },
       { name: 'Helvetica-Bold', base: 'Helvetica-Bold' },
@@ -490,73 +694,122 @@ export class PdfDocument {
       { name: 'Times-Bold', base: 'Times-Bold' },
     ]
 
-    // Precalculate indices
-    // 1: Catalog
-    // 2: Pages
-    // 3..9: Fonts
-    // 10: Resources
     let nextIdx = 3
     for (const f of fonts) {
       fontObjIndices[f.name] = nextIdx++
     }
     const resourcesObjIndex = nextIdx++
 
-    // Build Catalog
-    addObject(`<< /Type /Catalog /Pages ${pagesObjIndex} 0 R >>`)
+    // Allocate object numbers for images
+    const imageObjMap: Record<string, { mainIdx: number; smaskIdx?: number }> = {}
+    for (const img of this.images) {
+      let smaskIdx: number | undefined
+      if (img.smaskData) {
+        smaskIdx = nextIdx++
+      }
+      const mainIdx = nextIdx++
+      imageObjMap[img.id] = { mainIdx, smaskIdx }
+    }
 
-    // Build Pages Placeholder (will update with kids array)
-    const pageKidsRefs: string[] = []
+    // Page object indices
     const pageObjStartIdx = nextIdx
+
+    // 1: Catalog
+    offsets.push(currentLength)
+    append(`1 0 obj\n<< /Type /Catalog /Pages ${pagesObjIndex} 0 R >>\nendobj\n`)
+
+    // 2: Pages
+    const pageKidsRefs: string[] = []
     for (let i = 0; i < this.pages.length; i++) {
       pageKidsRefs.push(`${pageObjStartIdx + i * 2} 0 R`)
     }
-    addObject(`<< /Type /Pages /Kids [${pageKidsRefs.join(' ')}] /Count ${this.pages.length} >>`)
+    offsets.push(currentLength)
+    append(`2 0 obj\n<< /Type /Pages /Kids [${pageKidsRefs.join(' ')}] /Count ${this.pages.length} >>\nendobj\n`)
 
-    // Add font objects
+    // Fonts
     for (const f of fonts) {
-      addObject(
-        `<< /Type /Font /Subtype /Type1 /BaseFont /${f.base} /Encoding /WinAnsiEncoding >>`
+      offsets.push(currentLength)
+      append(
+        `${fontObjIndices[f.name]} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${f.base} /Encoding /WinAnsiEncoding >>\nendobj\n`
       )
     }
 
-    // Add shared resources dict
+    // Shared Resources
     let fontDictStr = ''
     for (const f of fonts) {
-      const alias = FONT_MAP[f.name].slice(1) // F1, F2...
+      const alias = FONT_MAP[f.name].slice(1)
       fontDictStr += `/${alias} ${fontObjIndices[f.name]} 0 R `
     }
-    addObject(`<< /Font << ${fontDictStr}>> >>`)
 
-    // Add Page and Content objects
+    let xobjDictStr = ''
+    for (const img of this.images) {
+      const idxs = imageObjMap[img.id]
+      if (idxs) {
+        xobjDictStr += `/${img.id} ${idxs.mainIdx} 0 R `
+      }
+    }
+
+    offsets.push(currentLength)
+    append(
+      `${resourcesObjIndex} 0 obj\n<< /Font << ${fontDictStr}>> ${xobjDictStr ? `/XObject << ${xobjDictStr}>>` : ''} >>\nendobj\n`
+    )
+
+    // Write Image XObjects
+    for (const img of this.images) {
+      const idxs = imageObjMap[img.id]
+
+      if (idxs.smaskIdx && img.smaskData) {
+        // SMask object
+        offsets.push(currentLength)
+        append(
+          `${idxs.smaskIdx} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${img.smaskData.length} >>\nstream\n`
+        )
+        append(img.smaskData)
+        append('\nendstream\nendobj\n')
+      }
+
+      // Main Image object
+      offsets.push(currentLength)
+      const filter = img.format === 'jpeg' ? '/DCTDecode' : '/FlateDecode'
+      const smaskRef = idxs.smaskIdx ? `/SMask ${idxs.smaskIdx} 0 R ` : ''
+      append(
+        `${idxs.mainIdx} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${img.colorSpace} /BitsPerComponent 8 /Filter ${filter} ${smaskRef}/Length ${img.data.length} >>\nstream\n`
+      )
+      append(img.data)
+      append('\nendstream\nendobj\n')
+    }
+
+    // Page and Content stream objects
     this.pages.forEach((page, i) => {
-      const contentObjNum = pageObjStartIdx + i * 2 + 1
+      const pageObjNum = pageObjStartIdx + i * 2
+      const contentObjNum = pageObjNum + 1
 
-      // Page object
-      addObject(
-        `<< /Type /Page /Parent ${pagesObjIndex} 0 R /MediaBox [0 0 ${page.width} ${page.height}] /Resources ${resourcesObjIndex} 0 R /Contents ${contentObjNum} 0 R >>`
+      offsets.push(currentLength)
+      append(
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent ${pagesObjIndex} 0 R /MediaBox [0 0 ${page.width} ${page.height}] /Resources ${resourcesObjIndex} 0 R /Contents ${contentObjNum} 0 R >>\nendobj\n`
       )
 
-      // Content stream
       const streamContent = page.commands.join('\n') + '\n'
-      const streamLen = Buffer.byteLength(streamContent, 'utf-8')
-      addObject(
-        `<< /Length ${streamLen} >>\nstream\n${streamContent}endstream`
-      )
+      const streamBuf = Buffer.from(streamContent, 'utf-8')
+      offsets.push(currentLength)
+      append(`${contentObjNum} 0 obj\n<< /Length ${streamBuf.length} >>\nstream\n`)
+      append(streamBuf)
+      append('endstream\nendobj\n')
     })
 
     // XREF Table
-    const startXref = out.length
-    out += `xref\n0 ${objects.length + 1}\n`
-    out += '0000000000 65535 f \n'
+    const startXref = currentLength
+    const totalObjects = offsets.length
+    append(`xref\n0 ${totalObjects + 1}\n`)
+    append('0000000000 65535 f \n')
     for (const off of offsets) {
-      const padded = String(off).padStart(10, '0')
-      out += `${padded} 00000 n \n`
+      append(`${String(off).padStart(10, '0')} 00000 n \n`)
     }
 
     // Trailer
-    out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjIndex} 0 R >>\n`
-    out += `startxref\n${startXref}\n%%EOF\n`
+    append(`trailer\n<< /Size ${totalObjects + 1} /Root ${catalogObjIndex} 0 R >>\n`)
+    append(`startxref\n${startXref}\n%%EOF\n`)
 
-    return new Uint8Array(Buffer.from(out, 'utf-8'))
+    return new Uint8Array(Buffer.concat(chunks))
   }
 }

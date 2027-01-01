@@ -401,16 +401,27 @@ export function TechHoursSheetReport({
           g.w?.last4_ssn || g.w?.ssn_last4 || g.w?.ssn || ''
         ).replace(/\D/g, '')
         const maskedL4 = ssnDigits ? `***-**-${ssnDigits.slice(-4)}` : '—'
+        const memberLabel = ((org as unknown as { member_label?: string })?.member_label || 'Employee').toUpperCase()
+
+        // Group shifts by day
+        const dayMap = new Map<string, PayrollReportRow[]>()
+        g.shifts.forEach((s) => {
+          const d = String(s.date_worked || 'Undated')
+          const arr = dayMap.get(d) || []
+          arr.push(s)
+          dayMap.set(d, arr)
+        })
+        const sortedDays = Array.from(dayMap.keys()).sort()
 
         return (
           <section
             key={g.workerId || gIdx}
-            className="border-2 border-black p-3 space-y-2 break-inside-avoid"
+            className="border-2 border-black p-3 space-y-3 break-inside-avoid"
           >
-            {/* Worker Metadata Header Bar */}
+            {/* Employee Metadata Header Bar */}
             <div className="bg-neutral-100 p-2 border border-black grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               <div>
-                <span className="text-[10px] text-neutral-600 block">WORKER:</span>
+                <span className="text-[10px] text-neutral-600 block">{memberLabel}:</span>
                 <span className="font-bold text-sm">
                   {g.w ? `${g.w.last_name}, ${g.w.first_name}` : 'Technician'}
                 </span>
@@ -451,7 +462,7 @@ export function TechHoursSheetReport({
               </div>
             </div>
 
-            {/* Shift Blocks Table */}
+            {/* Daily Shift Blocks Table */}
             <table className="w-full border-collapse border border-black font-mono text-[11px]">
               <thead>
                 <tr className="bg-neutral-200 text-left font-sans text-[10px] uppercase">
@@ -479,41 +490,67 @@ export function TechHoursSheetReport({
                 </tr>
               </thead>
               <tbody className="divide-y divide-black">
-                {g.shifts.map((s, sIdx) => {
-                  const startEnd = `${s.start_time || '—'} - ${s.end_time || '—'}`
-                  const mealsVal =
-                    s.meals != null && String(s.meals) !== '' ? String(s.meals) : '-'
-                  const mpNote =
-                    Number(s.mp_hours || 0) > 0 ? ` (MP: ${s.mp_hours})` : ''
+                {sortedDays.map((dayKey) => {
+                  const dayShifts = dayMap.get(dayKey) || []
+                  let dayStH = 0
+                  let dayOtH = 0
+                  let dayDtH = 0
+                  let daySub = 0
 
                   return (
-                    <tr key={sIdx}>
-                      <td className="border border-black px-1.5 py-0.5 font-bold">
-                        {s.date_worked}
-                      </td>
-                      <td className="border border-black px-1.5 py-0.5 text-[10px]">
-                        {startEnd}
-                      </td>
-                      <td className="border border-black px-1 py-0.5 text-center">
-                        {mealsVal}
-                      </td>
-                      <td className="border border-black px-1.5 py-0.5 font-sans font-medium">
-                        {s.posTitle}
-                        {mpNote}
-                      </td>
-                      <td className="border border-black px-1.5 py-0.5 text-right font-bold">
-                        ${s.base.toFixed(2)}
-                      </td>
-                      <td className="border border-black px-1 py-0.5 text-center">
-                        {s.st_hours || 0}
-                      </td>
-                      <td className="border border-black px-1 py-0.5 text-center">
-                        {s.ot_hours || 0}
-                      </td>
-                      <td className="border border-black px-1 py-0.5 text-center">
-                        {s.dt_hours || 0}
-                      </td>
-                    </tr>
+                    <React.Fragment key={dayKey}>
+                      {dayShifts.map((s, sIdx) => {
+                        const startEnd = `${(s as unknown as Record<string, unknown>).start_time || '—'} - ${(s as unknown as Record<string, unknown>).end_time || '—'}`
+                        const mealsVal =
+                          (s as unknown as Record<string, unknown>).meals != null && String((s as unknown as Record<string, unknown>).meals) !== '' ? String((s as unknown as Record<string, unknown>).meals) : '-'
+                        const mpNote =
+                          Number(s.mp_hours || 0) > 0 ? ` (MP: ${s.mp_hours})` : ''
+                        dayStH += Number(s.st_hours || 0)
+                        dayOtH += Number(s.ot_hours || 0)
+                        dayDtH += Number(s.dt_hours || 0)
+                        daySub += Number(s.sub || 0)
+
+                        return (
+                          <tr key={sIdx}>
+                            <td className="border border-black px-1.5 py-0.5 font-bold">
+                              {s.date_worked}
+                            </td>
+                            <td className="border border-black px-1.5 py-0.5 text-[10px]">
+                              {startEnd}
+                            </td>
+                            <td className="border border-black px-1 py-0.5 text-center">
+                              {mealsVal}
+                            </td>
+                            <td className="border border-black px-1.5 py-0.5 font-sans font-medium">
+                              {s.posTitle}
+                              {mpNote}
+                            </td>
+                            <td className="border border-black px-1.5 py-0.5 text-right font-bold">
+                              ${s.base.toFixed(2)}
+                            </td>
+                            <td className="border border-black px-1 py-0.5 text-center">
+                              {s.st_hours || 0}
+                            </td>
+                            <td className="border border-black px-1 py-0.5 text-center">
+                              {s.ot_hours || 0}
+                            </td>
+                            <td className="border border-black px-1 py-0.5 text-center">
+                              {s.dt_hours || 0}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                      {/* Daily Subtotal Row */}
+                      <tr className="bg-neutral-100 font-sans text-[10px] font-bold border-b border-black">
+                        <td colSpan={5} className="border border-black px-2 py-0.5 text-neutral-800">
+                          Daily Subtotal ({dayKey}): &nbsp;
+                          <span className="font-mono font-normal">ST: {dayStH}h &middot; OT: {dayOtH}h &middot; DT: {dayDtH}h</span>
+                        </td>
+                        <td colSpan={3} className="border border-black px-2 py-0.5 text-right font-mono font-bold">
+                          Day Pay: {formatMoney(daySub)}
+                        </td>
+                      </tr>
+                    </React.Fragment>
                   )
                 })}
               </tbody>

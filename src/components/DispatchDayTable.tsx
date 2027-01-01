@@ -74,6 +74,7 @@ export interface DispatchDayTableProps {
   onConfirmRow: (row: DispatchDisplayRow) => void
   onCloneRow: (row: DispatchDisplayRow) => void
   onDeleteRow: (row: DispatchDisplayRow) => void
+  empNameMinCh?: number
 }
 interface DispatchCallRowProps {
   c: DispatchDisplayRow
@@ -99,6 +100,7 @@ interface DispatchCallRowProps {
   onConfirmRow: (row: DispatchDisplayRow) => void
   onCloneRow: (row: DispatchDisplayRow) => void
   onDeleteRow: (row: DispatchDisplayRow) => void
+  empNameMinCh?: number
   measureRef?: (el: HTMLTableRowElement | null) => void
   dataIndex?: number
 }
@@ -191,7 +193,7 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
               return (
                 <span key={String(a.id)} className={`inline-flex flex-nowrap items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 ${needsReconf ? 'border-amber-500/80 bg-amber-950/50' : reconfSent ? 'border-cyan-500/60 bg-cyan-950/40' : isConfirmed ? 'border-emerald-600/60 bg-emerald-950/30' : 'border-slate-700 bg-slate-900'}`}>
                   <span title="Union Seniority Rank (#Sen)" className="cursor-help font-mono text-[10px] text-amber-400">#{w?.sen_number ?? '-'}</span>
-                  <button type="button" onClick={() => props.onSelectEmployee(String(a.employee_id))} title="View / Edit Employee" className="font-semibold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline">{w ? `${w.last_name}, ${w.first_name}` : 'Tech'}</button>
+                  <button type="button" onClick={() => props.onSelectEmployee(String(a.employee_id))} title="View / Edit Employee" style={{ minWidth: `${props.empNameMinCh ?? 14}ch` }} className="truncate text-left font-semibold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline">{w ? `${w.last_name}, ${w.first_name}` : 'Tech'}</button>
                   {isConfirmed ? (
                     (() => { const ca = parseConfirmationAudit(a); return (<button type="button" onClick={() => props.onSetAsgStatus(a, 'offered')} title={ca.tooltip} className="inline-flex items-center gap-0.5 rounded bg-emerald-500 hover:bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-bold transition shadow-sm"><CheckCircle2 className="h-2.5 w-2.5" /><span>{ca.initials ? `Conf · ${ca.initials}` : 'Conf'}</span></button>) })()
                   ) : (
@@ -207,8 +209,8 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
                       <button type="button" onClick={() => props.onSetAsgStatus(a, 'declined')} title="Decline Call" className="rounded bg-rose-900/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">Decline</button>
                     </>
                   )}
-                  <button type="button" onClick={() => props.onOpenBatchNotify(a)} title="Send Message / Work Call Notice" className="ml-0.5 inline-flex items-center rounded border border-cyan-500/60 bg-cyan-950/50 px-1 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-900/70 transition"><MessageSquare className="h-2.5 w-2.5" /></button>
-                  <button type="button" onClick={() => props.onRemoveAssignment(a)} title="Clear employee from this call" className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-rose-500/60 bg-slate-950 px-1 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"><span>Clear</span></button>
+                  <button type="button" onClick={() => props.onRemoveAssignment(a)} title="Clear employee from this call" className="ml-0.5 inline-flex items-center gap-0.5 rounded border border-rose-500/60 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950 transition"><span>Clear</span></button>
+                  <button type="button" onClick={() => props.onOpenBatchNotify(a)} title="Send Message / Work Call Notice" className="ml-0.5 inline-flex items-center rounded border border-cyan-500/60 bg-cyan-950/50 px-1.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-900/70 transition"><MessageSquare className="h-4 w-4" /></button>
                 </span>
               )
             })}
@@ -240,6 +242,7 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
 export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDayTableProps) {
   const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
 
+  let maxEmpLen = 0; for (const r of dayRows) { const rowObj = r as { _activeAssignments?: CallAssignmentRecord[]; _slotAsg?: CallAssignmentRecord[] }; const asgs = Array.isArray(rowObj._activeAssignments) ? rowObj._activeAssignments : (Array.isArray(rowObj._slotAsg) ? rowObj._slotAsg : []); for (const a of asgs) { const cw = props.crewMap.get(String(a.employee_id)); const nm = cw ? `${cw.last_name}, ` : 'Tech'; if (nm.length > maxEmpLen) maxEmpLen = nm.length } }; const dayEmpNameMinCh = Math.max(14, maxEmpLen + 5)
   const dayOpenRows = dayRows.filter((r) => {
     const active = isConsolidatedDispatchRow(r) ? r._activeAssignments.length : r._slotAsg.length
     return active < Number(r.headcount_needed || 1)
@@ -313,9 +316,17 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
-            {dayRows.map((c) => (
-              <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
-            ))}
+            {dayRows.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="py-6 text-center text-xs text-slate-500">
+                  No calls scheduled for this day
+                </td>
+              </tr>
+            ) : (
+              dayRows.map((c) => (
+                <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+              ))
+            )}
           </tbody>
         </table>
       </div>

@@ -47,6 +47,30 @@ describe('PdfDocument pure TypeScript builder', () => {
     const bytes = doc.render()
     expect(bytes.length).toBeGreaterThan(0)
   })
+
+  it('embeds a JPEG image XObject cleanly', () => {
+    const doc = new PdfDocument()
+    // Minimal valid 1x1 JPEG buffer
+    const mockJpeg = Buffer.from([
+      0xff, 0xd8, // SOI
+      0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, // SOF0: 1x1, 3 channels
+      0xff, 0xd9, // EOI
+    ])
+
+    const imgRef = doc.addImage(mockJpeg)
+    expect(imgRef).not.toBeNull()
+    if (imgRef) {
+      expect(imgRef.width).toBe(1)
+      expect(imgRef.height).toBe(1)
+      doc.drawImage(imgRef, 50, 50, 40, 40)
+    }
+
+    const bytes = doc.render()
+    const str = Buffer.from(bytes).toString('utf-8')
+    expect(str.includes('/Type /XObject')).toBe(true)
+    expect(str.includes('/Subtype /Image')).toBe(true)
+    expect(str.includes('/Filter /DCTDecode')).toBe(true)
+  })
 })
 
 describe('Steward 3-Report PDF Generator', () => {
@@ -59,6 +83,7 @@ describe('Steward 3-Report PDF Generator', () => {
       office_phone: '(555) 123-4567',
       officer_title: 'Business Agent',
       officer_name: 'Alex Vance',
+      member_label: 'Employee',
       ssn_mask_default: true,
       cover_sheet_certification_text:
         'I hereby certify that the hours and rates are true and accurate per {{org_name}}.',
@@ -99,12 +124,9 @@ describe('Steward 3-Report PDF Generator', () => {
         id: 'entry-1',
         employee_id: 'emp-1',
         date_worked: '2026-07-04',
-        start_time: '08:00',
-        end_time: '17:00',
         st_hours: 8,
         ot_hours: 1,
         dt_hours: 0,
-        meals: 1,
         base: 40.0,
         posTitle: 'Head Audio',
         sub: 380.0,
@@ -135,7 +157,7 @@ describe('Steward 3-Report PDF Generator', () => {
     fmtSsn: (w) => (w?.last4_ssn ? `***-**-${w.last4_ssn}` : '—'),
   }
 
-  it('generates the Tech Cover Sheet PDF', () => {
+  it('generates the Tech Cover Sheet PDF with full Grand Total label', () => {
     const bytes = buildStewardPacketPdf(mockData, 'cover')
     expect(bytes).toBeInstanceOf(Uint8Array)
     const str = Buffer.from(bytes).toString('utf-8')
@@ -143,26 +165,28 @@ describe('Steward 3-Report PDF Generator', () => {
     expect(str.includes('EMPLOYER COVER SHEET')).toBe(true)
     expect(str.includes('IATSE LOCAL 999')).toBe(true)
     expect(str.includes('SUBTOTAL WAGES:')).toBe(true)
-    expect(str.includes('GRAND TOTAL:')).toBe(true)
+    expect(str).toContain('GRAND TOTAL:')
   })
 
-  it('generates the Tech Benefits Invoice PDF in landscape', () => {
+  it('generates the Tech Benefits Invoice PDF in landscape with clean summary', () => {
     const bytes = buildStewardPacketPdf(mockData, 'benefits')
     expect(bytes).toBeInstanceOf(Uint8Array)
     const str = Buffer.from(bytes).toString('utf-8')
     expect(str.startsWith('%PDF-1.4')).toBe(true)
     expect(str.includes('EMPLOYER CONTRIBUTION WORK SHEET')).toBe(true)
-    // Landscape media box check: 792 612
     expect(str.includes('/MediaBox [0 0 792 612]')).toBe(true)
+    expect(str.includes('Calc.SubT GT:')).toBe(true)
+    expect(str.includes('Vacation GT:')).toBe(true)
   })
 
-  it('generates the Tech Hours Sheet PDF with technician grouping', () => {
+  it('generates the Tech Hours Sheet PDF with EMPLOYEE label and daily breakdown', () => {
     const bytes = buildStewardPacketPdf(mockData, 'hours')
     expect(bytes).toBeInstanceOf(Uint8Array)
     const str = Buffer.from(bytes).toString('utf-8')
     expect(str.startsWith('%PDF-1.4')).toBe(true)
     expect(str.includes('TECH TIME REPORT')).toBe(true)
-    expect(str.includes('WORKER: Smith, Jordan')).toBe(true)
+    expect(str.includes('EMPLOYEE: Smith, Jordan')).toBe(true)
+    expect(str).toContain('Daily Subtotal')
     expect(str.includes('STEWARD: Sam Steward')).toBe(true)
   })
 
@@ -174,8 +198,17 @@ describe('Steward 3-Report PDF Generator', () => {
     expect(str.includes('EMPLOYER COVER SHEET')).toBe(true)
     expect(str.includes('EMPLOYER CONTRIBUTION WORK SHEET')).toBe(true)
     expect(str.includes('TECH TIME REPORT')).toBe(true)
-    // Multiple pages in Pages object
     expect(str).toMatch(/\/Count [3-9]/)
+  })
+
+  it('generates the Employer Report bundle with ONLY Cover and Hours sheets', () => {
+    const bytes = buildStewardPacketPdf(mockData, 'employer')
+    expect(bytes).toBeInstanceOf(Uint8Array)
+    const str = Buffer.from(bytes).toString('utf-8')
+    expect(str.startsWith('%PDF-1.4')).toBe(true)
+    expect(str.includes('EMPLOYER COVER SHEET')).toBe(true)
+    expect(str.includes('TECH TIME REPORT')).toBe(true)
+    expect(str.includes('EMPLOYER CONTRIBUTION WORK SHEET')).toBe(false)
   })
 
   it('masks SSN by default in compliance with privacy guardrails', () => {

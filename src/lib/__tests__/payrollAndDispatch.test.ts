@@ -218,7 +218,8 @@ describe('Dispatch Candidate Helpers (src/lib/dispatchCandidates.ts)', () => {
       defaultCallEndTime: '23:59',
     })
     expect(booked.kind).toBe('BOOKED')
-    expect(booked.label).toBe('Booked: Arena Rock Tour')
+    expect(booked.label).toBe('[C] 2608001 - Arena Rock Tour')
+    expect(booked.showName).toBe('Arena Rock Tour')
 
     // Non-overlapping explicit end-time call -> Available
     const nonOverlap = resolveCandidateStatus({

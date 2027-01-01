@@ -33,6 +33,7 @@ import {
   Trash2,
   Users,
   X,
+  Plus,
 } from 'lucide-react'
 import {
   getShowPdfHref,
@@ -42,6 +43,8 @@ import {
 import { fetchSkillsForSkillIds } from '@/lib/fetchSkills'
 import { fetchAllCrew, fetchCrewByIds } from '@/lib/fetchCrew'
 const ContractAssistantDrawer = dynamic(() => import('@/components/ContractAssistantDrawer').then((m) => m.ContractAssistantDrawer), { ssr: false })
+const JobQuickPreviewModal = dynamic(() => import('@/components/JobQuickPreviewModal').then((m) => m.JobQuickPreviewModal), { ssr: false })
+import type { QuickPreviewShow } from '@/components/JobQuickPreviewModal'
 import { useCbaAccess } from '@/lib/useCbaAccess'
 import { HelpBubble } from '@/components/HelpBubble'
 import { useUserPermissions } from '@/lib/useUserRole'
@@ -265,6 +268,7 @@ function ShowDispatchInner() {
   const [actionLog, setActionLog] = useState<DispatchActionLogEntry[]>([])
 
   const [addingCall, setAddingCall] = useState(false)
+  const [configureJobOpen, setConfigureJobOpen] = useState(false)
   const [modalCallKey, setModalCallKey] = useState<string | null>(null)
   const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>(() => {
     if (typeof window === 'undefined') return 'DATE'
@@ -276,7 +280,25 @@ function ShowDispatchInner() {
   })
   const [jumpDay, setJumpDay] = useState(() => {
     if (typeof window === 'undefined') return ''
-    return new URLSearchParams(window.location.search).get('day') || ''
+    const param = new URLSearchParams(window.location.search).get('day')
+    if (param !== null) return param
+    try {
+      const snap = sessionStorage.getItem(`np_dispatch_snap_${showId}`)
+      if (snap) {
+        const s = JSON.parse(snap)
+        if (s?.calls?.length) {
+          const days = Array.from(
+            new Set(s.calls.map((c: { call_start?: string }) => toLocalDateKey(c.call_start)).filter(Boolean))
+          ).sort() as string[]
+          if (days.length) {
+            const now = new Date()
+            const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+            return days.includes(todayKey) ? todayKey : days[0]
+          }
+        }
+      }
+    } catch {}
+    return ''
   })
   const [isDayPending, startDayTransition] = useTransition()
   const [didAutoSelectDay, setDidAutoSelectDay] = useState(() => {
@@ -330,7 +352,7 @@ function ShowDispatchInner() {
   const [notifyChannel, setNotifyChannel] = useState<'auto' | 'push' | 'sms' | 'email'>('auto')
   const [notifyLogOpen, setNotifyLogOpen] = useState(false)
   const [phoneSheetOpen, setPhoneSheetOpen] = useState(false)
-  const drawerOpenForHistory = Boolean(modalCallKey || phoneSheetOpen)
+  const drawerOpenForHistory = Boolean(modalCallKey || phoneSheetOpen || configureJobOpen)
   const pushedDrawerHistoryRef = useRef(false)
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -341,15 +363,16 @@ function ShowDispatchInner() {
       pushedDrawerHistoryRef.current = false
     }
     const onPopState = () => {
-      if (modalCallKey || phoneSheetOpen) {
+      if (modalCallKey || phoneSheetOpen || configureJobOpen) {
         pushedDrawerHistoryRef.current = false
         setModalCallKey(null)
         setPhoneSheetOpen(false)
+        setConfigureJobOpen(false)
       }
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [drawerOpenForHistory, modalCallKey, phoneSheetOpen])
+  }, [drawerOpenForHistory, modalCallKey, phoneSheetOpen, configureJobOpen])
   const [advCloneOpen, setAdvCloneOpen] = useState(false)
   const [advCloneDefaultDay, setAdvCloneDefaultDay] = useState('')
   const [showVenueMap, setShowVenueMap] = useState(false)
@@ -443,6 +466,10 @@ function ShowDispatchInner() {
   )
 
   const load = useCallback(async () => {
+    const t0 = performance.now()
+    console.info(`[Dispatch Load] Starting show=${showId} bundle fetch...`)
+
+    const rpcT0 = performance.now()
     const [bundleRes, skData, posData, orgData] = await Promise.all([
       supabase.rpc('get_dispatch_show_bundle', { p_show_id: showId }),
       getSessionCached<SkillRecord[]>('np_dispatch_skills_v1', async () => {
@@ -465,18 +492,35 @@ function ShowDispatchInner() {
         return (data || null) as OrgSettingsRecord | null
       }),
     ])
+    const rpcElapsed = performance.now() - rpcT0
 
     type DispatchBundle = { show?: unknown; labor_calls?: unknown[] } | null
     const bundle = (!bundleRes.error ? (bundleRes.data as DispatchBundle) : null)
     let sh: { data: unknown; error: { message: string } | null } = { data: bundle?.show ?? null, error: null }
     let lc: { data: unknown[] | null; error: { message: string } | null } = { data: bundle?.labor_calls ?? [], error: null }
+    let usedFallback = false
+    let fbElapsed = 0
+
     if (bundleRes.error || !bundle?.show) {
+      usedFallback = true
+      console.warn(
+        `[Dispatch Load] get_dispatch_show_bundle RPC failed/missing (${rpcElapsed.toFixed(1)}ms): ${bundleRes.error?.message || 'Empty show in bundle'}. Falling back to direct PostgREST queries...`
+      )
+      const fbT0 = performance.now()
       const [shFb, lcFb] = await Promise.all([
         supabase.from('shows').select('id, project_name, job_number, status, pipeline_stage, start_date, end_date, created_by, created_at, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, pdf_storage_path, pdf_file_name, owner_steward_id, venues(id, venue_name, address, phone, dock_instructions, parking_instructions, calendar_color, latitude, longitude, map_url), employers!shows_employer_id_fkey(id, legal_name)').eq('id', showId).single(),
         supabase.from('labor_calls').select('id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at, call_assignments(id, call_id, employee_id, status, response_code, notes, needs_reconfirmation, reconfirmation_sent_at, offered_at, responded_at, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, notify_enabled, auth_user_id))').eq('show_id', showId).is('cancelled_at', null).order('call_start'),
       ])
+      fbElapsed = performance.now() - fbT0
       sh = shFb
       lc = lcFb
+      console.info(
+        `[Dispatch Load] PostgREST fallback completed in ${fbElapsed.toFixed(1)}ms (show: ${shFb.data ? 'OK' : 'ERR'}, calls: ${Array.isArray(lcFb.data) ? lcFb.data.length : 0})`
+      )
+    } else {
+      console.info(
+        `[Dispatch Load] get_dispatch_show_bundle RPC SUCCESS in ${rpcElapsed.toFixed(1)}ms (calls: ${bundle.labor_calls?.length || 0})`
+      )
     }
 
     if (sh.error) setErrBanner(`Show load error: ${sh.error.message}`)
@@ -594,6 +638,9 @@ function ShowDispatchInner() {
       setDispatcherActor({ id: u.id, name: rawName, initials })
     })
     try { sessionStorage.setItem(`np_dispatch_snap_${showId}`, JSON.stringify({ show: rawShow, employer: empObj, venue: venObj, calls: rawCalls, assignments: flatAsg, crew: crewArr })) } catch {}
+    console.info(
+      `[Dispatch Load] load() complete in ${(performance.now() - t0).toFixed(1)}ms total (RPC: ${rpcElapsed.toFixed(1)}ms, Fallback: ${usedFallback ? fbElapsed.toFixed(1) + 'ms' : 'N/A'}, calls: ${rawCalls.length}, assignments: ${flatAsg.length})`
+    )
   }, [showId])
 
   // Lazy conflict/list context loader (runs ONCE per show when first drawer or Autofill opens)
@@ -602,6 +649,7 @@ function ShowDispatchInner() {
     if (contextPromiseRef.current) return contextPromiseRef.current
 
     const promise = (async () => {
+      const ccT0 = performance.now()
       const allDateStrs = [
         show?.start_date,
         show?.end_date,
@@ -716,6 +764,7 @@ function ShowDispatchInner() {
       contextDataRef.current = payload
       contextLoadedRef.current = true
       contextPromiseRef.current = null
+      console.info(`[Dispatch Load] Conflict context loaded in ${(performance.now() - ccT0).toFixed(1)}ms`)
       return payload
     })()
 
@@ -847,17 +896,28 @@ function ShowDispatchInner() {
     const snapKey = `np_dispatch_snap_${showId}`
     if (snapHydratedRef.current !== snapKey) {
       snapHydratedRef.current = snapKey
+      const snapT0 = performance.now()
       try {
-        const s = JSON.parse(sessionStorage.getItem(snapKey) || 'null')
-        if (s?.show) {
-          setShow(s.show)
-          setEmployer(s.employer || null)
-          setVenue(s.venue || null)
-          setCalls(s.calls || [])
-          setAssignments(s.assignments || [])
-          setCrew(s.crew || [])
+        const raw = sessionStorage.getItem(snapKey)
+        if (raw) {
+          const s = JSON.parse(raw)
+          if (s?.show) {
+            setShow(s.show)
+            setEmployer(s.employer || null)
+            setVenue(s.venue || null)
+            setCalls(s.calls || [])
+            setAssignments(s.assignments || [])
+            setCrew(s.crew || [])
+            console.info(
+              `[Dispatch Load] sessionStorage snapshot HIT in ${(performance.now() - snapT0).toFixed(1)}ms (${s.calls?.length || 0} calls, ${s.assignments?.length || 0} asgs)`
+            )
+          }
+        } else {
+          console.info(`[Dispatch Load] sessionStorage snapshot MISS in ${(performance.now() - snapT0).toFixed(1)}ms`)
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[Dispatch Load] sessionStorage snapshot read error:', err)
+      }
     }
     const run = async () => {
       if (!active) return
@@ -929,17 +989,27 @@ function ShowDispatchInner() {
     [calls]
   )
 
-  const daysToRender = useMemo(
-    () => (jumpDay ? [jumpDay] : showDays.length ? showDays : ['UNSCHEDULED']),
-    [jumpDay, showDays]
-  )
-
   const getPreferredShowDay = useCallback((days: string[]) => {
     if (!days.length) return ''
     const now = new Date()
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     return days.includes(todayKey) ? todayKey : days[0]
   }, [])
+
+  // Keep initial large-show load scoped to the active/Day-1 window until the user switches to All Days
+  const activeDay = useMemo(() => {
+    if (jumpDay) return jumpDay
+    if (!didAutoSelectDay && showDays.length > 0) {
+      return getPreferredShowDay(showDays)
+    }
+    return ''
+  }, [jumpDay, didAutoSelectDay, showDays, getPreferredShowDay])
+
+  const daysToRender = useMemo(
+    () => (activeDay ? [activeDay] : showDays.length ? showDays : ['UNSCHEDULED']),
+    [activeDay, showDays]
+  )
+
   useEffect(() => {
     if (!didAutoSelectDay && showDays.length > 0 && !jumpDay) {
       setJumpDay(getPreferredShowDay(showDays))
@@ -948,13 +1018,13 @@ function ShowDispatchInner() {
   }, [didAutoSelectDay, showDays, jumpDay, getPreferredShowDay])
 
   useEffect(() => {
-    if (!jumpDay) {
+    if (!activeDay) {
       setVisibleDaysCount(3)
     }
-  }, [jumpDay])
+  }, [activeDay])
 
   useEffect(() => {
-    if (jumpDay || visibleDaysCount >= daysToRender.length) return
+    if (activeDay || visibleDaysCount >= daysToRender.length) return
     const el = sentinelRef.current
     if (!el) return
 
@@ -972,20 +1042,27 @@ function ShowDispatchInner() {
 
     observer.observe(el)
     return () => observer.disconnect()
-  }, [jumpDay, visibleDaysCount, daysToRender.length, startDayTransition])
+  }, [activeDay, visibleDaysCount, daysToRender.length, startDayTransition])
 
   const visibleDays = useMemo(() => {
-    if (!jumpDay && daysToRender.length > 3) {
+    if (!activeDay && daysToRender.length > 3) {
       return daysToRender.slice(0, visibleDaysCount)
     }
     return daysToRender
-  }, [jumpDay, daysToRender, visibleDaysCount])
+  }, [activeDay, daysToRender, visibleDaysCount])
 
-  const hasMoreDays = !jumpDay && daysToRender.length > 3 && visibleDaysCount < daysToRender.length
+  const hasMoreDays = !activeDay && daysToRender.length > 3 && visibleDaysCount < daysToRender.length
 
   const displayRows: DisplayDispatchRow[] = useMemo(() => {
     if (fillMode === 'GROUPED') {
-      return buildConsolidatedCallGroups(calls, assignments, resolvePositionLabel, groupMode, defaultCallEndTime)
+      return buildConsolidatedCallGroups(
+        calls,
+        assignments,
+        resolvePositionLabel,
+        groupMode,
+        defaultCallEndTime,
+        assignmentsByCallId
+      )
     }
     const sorted = [...calls].sort((a, b) => {
       const aL = resolvePositionLabel(a)
@@ -3279,7 +3356,27 @@ function ShowDispatchInner() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">{show.status || 'OPEN'}</span><button type="button" onClick={() => setMainTab('details')} className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-950/80 px-2 py-0.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 hover:text-white transition" title="Quick Edit Job Settings, Venue, Rate Sheet & Steward">Quick Edit Job</button>
+              <span className="rounded border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                {show.status || 'OPEN'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfigureJobOpen(true)}
+                className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-950/80 px-2 py-0.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 hover:text-white transition"
+                title="Quick Edit Job Settings, Venue, Rate Sheet & Steward (Configure Job shelf)"
+              >
+                <Pencil className="h-3 w-3 text-cyan-300" />
+                <span>Quick Edit Job</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddingCall(true)}
+                className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/80 px-2 py-0.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900 hover:text-white transition"
+                title="Open Quick Call Builder to add calls to this show"
+              >
+                <Plus className="h-3 w-3 text-emerald-400" />
+                <span>+ Add Call</span>
+              </button>
               <ShowPresenceBadges showId={showId} view="dispatch" />
               {showDocs.slice(0, 2).map((doc) => (
                 <span key={doc.id} className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-950/75 px-2.5 py-0.5 text-[11px] font-bold text-indigo-200">
@@ -3543,6 +3640,28 @@ function ShowDispatchInner() {
 
       {/* Day Sections */}
       <div className="space-y-4">
+        {calls.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-dashed border-emerald-500/50 bg-emerald-950/20 p-4 shadow-lg">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-bold text-sm text-emerald-300">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                <span>Day 1 &bull; 0 Calls Scheduled</span>
+              </div>
+              <div className="text-xs text-slate-300">
+                This show currently has no labor calls. Use the Quick Call Builder to rapidly create shifts, enter headcount, and assign roles.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAddingCall(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-emerald-500/20 hover:bg-emerald-400 transition"
+              title="Add Call / Open Quick Call Builder"
+            >
+              <Plus className="h-4 w-4" />
+              <span>+ Add Call / Quick Builder</span>
+            </button>
+          </div>
+        )}
         {visibleDays.map((dayStr, idx) => {
           const dayIdx = showDays.indexOf(dayStr) >= 0 ? showDays.indexOf(dayStr) : idx
           const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? [])
@@ -3557,7 +3676,7 @@ function ShowDispatchInner() {
               fillMode={fillMode}
               groupMode={groupMode}
               showDays={showDays}
-              jumpDay={jumpDay}
+              jumpDay={jumpDay || activeDay}
               onChangeFillMode={handleChangeFillMode}
               onChangeGroupMode={setGroupMode}
               onJumpDay={handleJumpToDay}
@@ -3753,11 +3872,19 @@ function ShowDispatchInner() {
                 <h2 className="text-xl font-bold text-white mt-0.5">{show.project_name}</h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfigureJobOpen(true)}
+                  className="rounded-lg border border-cyan-500/50 bg-cyan-950/70 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-900 transition"
+                  title="Open Configure Job shelf drawer to edit settings, venue, and rate sheet"
+                >
+                  Configure Job Shelf
+                </button>
                 <Link
                   href={`/jobs/${showId}/edit`}
-                  className="rounded-lg border border-cyan-500/50 bg-cyan-950/70 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-900 transition"
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
                 >
-                  Edit Job Configuration
+                  Full Edit Page
                 </Link>
                 <Link
                   href={`/steward/${showId}`}
@@ -4447,6 +4574,32 @@ function ShowDispatchInner() {
           </SlideOverDrawer>
         )
       })()}
+
+      {/* Configure Job Slide-Over Drawer / Shelf */}
+      <JobQuickPreviewModal
+        show={configureJobOpen && show ? (show as unknown as QuickPreviewShow) : null}
+        venue={venue ? (venue as unknown as VenueMapRecord) : null}
+        venueNameFallback={venue?.venue_name || null}
+        employerName={employer?.legal_name || null}
+        stewardName={derivedStewardName || null}
+        headcount={{ conf: totalFilled, off: 0, need: totalNeeded }}
+        canEdit={true}
+        canViewRates={true}
+        initialEditing={true}
+        onClose={() => setConfigureJobOpen(false)}
+        onVenueUpdated={(updatedVenue) => {
+          setVenue(updatedVenue as unknown as VenueRecord)
+          void load()
+        }}
+        onShowUpdated={(updatedShow, meta) => {
+          if (meta?.venue) {
+            setVenue(meta.venue as unknown as VenueRecord)
+          }
+          setShow((prev) => (prev ? { ...prev, ...updatedShow } : prev))
+          void load()
+        }}
+      />
+
       {unpinTargetDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => setUnpinTargetDoc(null)}>
           <div className="w-full max-w-md rounded-xl border border-cyan-500/50 bg-[#0B1220] p-5 text-white shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>

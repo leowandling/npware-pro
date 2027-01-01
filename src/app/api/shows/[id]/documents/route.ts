@@ -116,6 +116,8 @@ export async function POST(
       sb,
       fd.get('created_by_name') as string | null
     )
+    const initialDispCal = fd.get('display_in_calendar') === 'true'
+    const initialDispDisp = fd.get('display_in_dispatch') === 'true'
 
     const insertedDocs: ShowDocumentRow[] = []
     const errors: string[] = []
@@ -143,8 +145,8 @@ export async function POST(
           show_id: showId,
           file_name: file.name,
           storage_path: storagePath,
-          display_in_calendar: false,
-          display_in_dispatch: false,
+          display_in_calendar: initialDispCal,
+          display_in_dispatch: initialDispDisp,
           created_by_name: creatorName,
         })
         .select('id, show_id, file_name, storage_path, display_in_calendar, display_in_dispatch, created_by_name, created_at')
