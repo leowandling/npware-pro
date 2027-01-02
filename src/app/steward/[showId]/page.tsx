@@ -2059,13 +2059,6 @@ function StewardReconciliationInner() {
           <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} className="h-7 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs text-white [color-scheme:dark]" />
           <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 text-amber-300 disabled:opacity-30">All</button>
         </div>
-        {adpDone.size > 0 && (
-          <div className="inline-flex items-center gap-1.5 border-l border-slate-700 pl-2">
-            <span className="text-xs font-semibold text-cyan-300">{adpDone.size} selected:</span>
-            <button type="button" onClick={() => void handleCascadeDeleteSelected()} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-rose-300 transition hover:bg-slate-700" title="Cascade-delete selected rows after confirmation">Delete Selected ({adpDone.size})</button>
-            <button type="button" onClick={() => setAdpDone(new Set())} className="inline-flex h-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800 px-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700" title="Clear row selection">Clear</button>
-          </div>
-        )}
         {activeTab === 'GRID' && (
           <div className="inline-flex flex-wrap items-center justify-start gap-1.5">
             <button type="button" onClick={() => setViewMode('SEN')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'SEN' ? 'border-amber-400 bg-slate-800 text-amber-300 ring-1 ring-amber-400/40' : 'border-slate-700 bg-slate-800 text-amber-300/75 hover:bg-slate-700 hover:text-amber-300')}>Dispatch Order</button>
