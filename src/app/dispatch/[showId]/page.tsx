@@ -271,8 +271,8 @@ function ShowDispatchInner() {
     return 'DISPATCH'
   })
   const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>(() => {
-    if (typeof window === 'undefined') return 'INDIVIDUAL'
-    return new URLSearchParams(window.location.search).get('mode') === 'GROUPED' ? 'GROUPED' : 'INDIVIDUAL'
+    if (typeof window === 'undefined') return 'GROUPED'
+    return new URLSearchParams(window.location.search).get('mode') === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'GROUPED'
   })
   const [jumpDay, setJumpDay] = useState(() => {
     if (typeof window === 'undefined') return ''
