@@ -1697,25 +1697,35 @@ function StewardReconciliationInner() {
   const handleCascadeDeleteSelected = useCallback(async () => {
     const picked = gridRows.filter((r) => adpDone.has(r.rowKey))
     if (!picked.length) return
-    const ok = window.confirm(`Are you sure you want to delete ${picked.length} selected row(s)? This will permanently remove the time entries, any split-shift sub-rows, and linked dispatch assignments/calls.`)
+    const ok = await appConfirm(`Delete ${picked.length} selected row(s)? This permanently removes the steward time entries, any split-shift sub-rows, and linked Dispatch assignments/calls.`, 'Delete Steward Row(s)', 'Delete')
     if (!ok) return
     const entryIds = picked.map((r) => r.entryId).filter(Boolean).map(String)
-    const callIds = picked.map((r) => r.callId).filter(Boolean).map(String)
     const empDates = picked.filter((r) => r.employee_id && r.date_worked).map((r) => ({ emp: String(r.employee_id), dt: String(r.date_worked).slice(0, 10) }))
-    setEntries((prev) => prev.filter((x) => !entryIds.includes(String(x.id)) && !empDates.some((ed) => String(x.employee_id) === ed.emp && String(x.date_worked || '').slice(0, 10) === ed.dt)))
-    setCalls((prev) => prev.filter((c) => !callIds.includes(String(c.id))))
-    setAdpDone(new Set())
-    for (const ed of empDates) { await supabase.from('steward_time_entries').delete().eq('show_id', showId).eq('employee_id', ed.emp).eq('date_worked', ed.dt) }
-    if (entryIds.length) { await supabase.from('steward_time_entries').delete().in('id', entryIds) }
-    if (callIds.length) {
-      await supabase.from('call_assignments').delete().in('show_call_id', callIds)
-      await supabase.from('show_calls').delete().in('id', callIds)
+    const explicitCallIds = new Set(picked.map((r) => String(r.callId || (r as unknown as { call_id?: string }).call_id || '')).filter(Boolean))
+    const { data: showCallsRows } = await supabase.from('show_calls').select('id, call_date, crew_needed').eq('show_id', showId)
+    const targetCallIds = new Set<string>(explicitCallIds)
+    for (const sc of showCallsRows || []) {
+      const scDate = String(sc.call_date || '').slice(0, 10)
+      if (empDates.some((ed) => ed.dt === scDate)) targetCallIds.add(String(sc.id))
     }
+    const callIdList = Array.from(targetCallIds)
+    for (const ed of empDates) {
+      await supabase.from('steward_time_entries').delete().eq('show_id', showId).eq('employee_id', ed.emp).eq('date_worked', ed.dt)
+      if (callIdList.length) await supabase.from('call_assignments').delete().in('show_call_id', callIdList).eq('employee_id', ed.emp)
+    }
+    if (entryIds.length) await supabase.from('steward_time_entries').delete().in('id', entryIds)
+    if (explicitCallIds.size) await supabase.from('call_assignments').delete().in('show_call_id', Array.from(explicitCallIds))
+    for (const cid of callIdList) {
+      const { count } = await supabase.from('call_assignments').select('id', { count: 'exact', head: true }).eq('show_call_id', cid)
+      if ((count ?? 0) === 0) await supabase.from('show_calls').delete().eq('id', cid)
+    }
+    setEntries((prev) => prev.filter((x) => !entryIds.includes(String(x.id)) && !empDates.some((ed) => String(x.employee_id) === ed.emp && String(x.date_worked || '').slice(0, 10) === ed.dt)))
+    setCalls((prev) => prev.filter((c) => !explicitCallIds.has(String(c.id))))
+    setAdpDone(new Set())
     const auditCtx = stewardAuditCtxRef.current
-    recordShowAuditLog(supabase, { actorUserId: auditCtx.actorUserId, actorCrewId: auditCtx.actorCrewId, actorName: auditCtx.actorName, action: 'Steward Cascade Row Delete', entityType: 'steward_payroll', entityId: showId, showId, showName: auditCtx.showName, summary: `Cascade-deleted ${picked.length} selected steward row(s)`, tone: 'warning' })
+    recordShowAuditLog(supabase, { actorUserId: auditCtx.actorUserId, actorCrewId: auditCtx.actorCrewId, actorName: auditCtx.actorName, action: 'Steward Cascade Row Delete', entityType: 'steward_payroll', entityId: showId, showId, showName: auditCtx.showName, summary: `Cascade-deleted ${picked.length} selected steward row(s) & linked dispatch entries`, tone: 'warning' })
     setSaveMsg(`Deleted ${picked.length} row(s)`)
   }, [gridRows, adpDone, showId])
-
   const handleOpenQuickView = useCallback(
     (employee: StewardCrewRecord, anchorDate: string | null, streakBanner?: EmployeeJobHistoryStreakBanner | null) => {
       setQuickViewState({ employee, anchorDate, streakBanner: streakBanner ?? null })
@@ -1913,13 +1923,7 @@ function StewardReconciliationInner() {
             </div>
           ))}
           <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">+ Add Payroll</button>
-          <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 border-l border-slate-800 pl-2">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
-            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 min-w-[190px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
-            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
-            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
-            <button type="submit" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">+ Add Row</button>
-          </form>
+          
         </div>
         <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
                     <select value={contractId || ''} onChange={async (e) => {
@@ -2048,7 +2052,13 @@ function StewardReconciliationInner() {
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
               <th colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 30 }} className={`bg-slate-900 border-b border-slate-800/70 ${leftDividerCls}`} />
-              <th colSpan={7} className="bg-slate-900 border-b border-slate-800/70" />
+              <th colSpan={7} className="bg-slate-900 border-b border-slate-800/70 px-1.5 pt-1.5 pb-1 text-right"><form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 justify-end">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
+            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 w-[175px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
+            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
+            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
+            <button type="submit" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">+ Add Row</button>
+          </form></th>
               <th colSpan={5} className="bg-slate-900 border-b border-slate-800/70 px-1 pt-1.5 pb-1 text-center">
                 <div className="inline-flex items-center justify-start gap-1.5 whitespace-nowrap">
                   <button type="button" onClick={() => setShowExtraRatesOverride(!showExtraRates)} className={`rounded border px-2.5 py-1 text-[11px] font-bold transition ${showExtraRates ? 'border-amber-400 bg-amber-400 text-slate-950 shadow' : 'border-teal-500/60 bg-teal-950/70 text-teal-200 hover:border-teal-400'}`}>
