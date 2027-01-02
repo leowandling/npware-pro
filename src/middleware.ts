@@ -80,30 +80,44 @@ function extractSupabaseAccessToken(req: NextRequest): string | null {
 }
 
 export async function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl
+  const { pathname, search } = req.nextUrl
+
+  if (
+    pathname === '/login' ||
+    pathname.startsWith('/auth/') ||
+    pathname.startsWith('/api/') ||
+    pathname === '/availability-911' ||
+    pathname === '/dispatch/911'
+  ) {
+    return NextResponse.next()
+  }
+
+  const loginUrl = new URL('/login', req.url)
+  loginUrl.searchParams.set('redirect', `${pathname}${search || ''}`)
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return NextResponse.redirect(loginUrl)
+  }
+
+  const accessToken = extractSupabaseAccessToken(req)
+  if (!accessToken) {
+    return NextResponse.redirect(loginUrl)
+  }
+
+  const sb = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+
+  const { data: userData, error: userErr } = await sb.auth.getUser(accessToken)
+  if (userErr || !userData?.user) {
+    const res = NextResponse.redirect(loginUrl)
+    res.cookies.delete('npware_sb_token')
+    return res
+  }
 
   if (pathname.startsWith('/admin')) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      return NextResponse.redirect(new URL('/login?redirect=/admin', req.url))
-    }
-
-    const accessToken = extractSupabaseAccessToken(req)
-    if (!accessToken) {
-      return NextResponse.redirect(new URL('/login?redirect=/admin', req.url))
-    }
-
-    const sb = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
-
-    const { data: userData, error: userErr } = await sb.auth.getUser(accessToken)
-    if (userErr || !userData?.user) {
-      return NextResponse.redirect(new URL('/login?redirect=/admin', req.url))
-    }
-
     const userId = userData.user.id
     const userEmail = userData.user.email || ''
     const appRole = userData.user.app_metadata?.role
