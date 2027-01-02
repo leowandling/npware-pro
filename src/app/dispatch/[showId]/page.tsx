@@ -4543,9 +4543,7 @@ function ShowDispatchInner() {
               {(() => {
                 const governingCbaId =
                   show.master_contract_id || dispatchRateSheet?.parent_contract_id || null
-                const canShowDispatchCba =
-                  Boolean(governingCbaId || dispatchRateSheet?.id) &&
-                  (!governingCbaId || !cbaAccess.loaded || cbaAccess.canAccessContract(governingCbaId) || isDispatcherOrAdmin)
+                const canShowDispatchCba = true
                 if (!canShowDispatchCba) return null
                 return (
                   <button
@@ -4929,9 +4927,7 @@ function ShowDispatchInner() {
       {(() => {
         const governingCbaId =
           show.master_contract_id || dispatchRateSheet?.parent_contract_id || null
-        const canShowDispatchCba =
-          Boolean(governingCbaId || dispatchRateSheet?.id) &&
-          (!governingCbaId || !cbaAccess.loaded || cbaAccess.canAccessContract(governingCbaId) || isDispatcherOrAdmin)
+        const canShowDispatchCba = true
         if (!canShowDispatchCba) return null
         return (
           <ContractAssistantDrawer
