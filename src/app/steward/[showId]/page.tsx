@@ -720,7 +720,7 @@ function StewardReconciliationInner() {
   const governingMasterCbaId = show?.master_contract_id || activeContract?.parent_contract_id || null
   const canShowStewardCba =
     Boolean(governingMasterCbaId || contractId) &&
-    (!governingMasterCbaId || !cbaAccess.loaded || cbaAccess.canAccessContract(governingMasterCbaId) || isDispatcherOrAdmin)
+    (!governingMasterCbaId || !cbaAccess.loaded || cbaAccess.canAccessContract(governingMasterCbaId) || userPerms.isAdmin)
 
   useEffect(() => {
     const parentId = governingMasterCbaId
