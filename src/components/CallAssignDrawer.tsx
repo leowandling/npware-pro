@@ -1,5 +1,5 @@
 'use client'
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { createClient } from '@supabase/supabase-js'
 import type { DispatchSortMode } from '@/lib/swrCache'
@@ -9,6 +9,7 @@ import { HelpBubble } from '@/components/HelpBubble'
 import {
   type CallAssignmentRecord,
   type CandidateStatusBadgeInfo,
+  type CandidateStatusIndex,
   type CandidateStatusKind,
   type ContactChannelInfo,
   type CrewMemberRecord,
@@ -54,6 +55,10 @@ export interface CallAssignDrawerProps {
   dispatchSortMode?: DispatchSortMode
   labelLists?: LabelListRecord[]
   labelMembers?: LabelMemberRecord[]
+  labelListsLoaded?: boolean
+  preindexedStatus?: CandidateStatusIndex
+  baseCandidatesCacheRef?: MutableRefObject<Map<string, DispatchCandidateRow[]>>
+  externalCrewVersion?: number
   wishlistByCrewId?: Record<string, WishlistStatus>
   venueShiftCounts?: Record<string, number>
   workedVenuesByCrewId?: Record<string, string[]>
@@ -519,6 +524,10 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
   dispatchSortMode = 'SENIORITY',
   labelLists = [],
   labelMembers = [],
+  labelListsLoaded = false,
+  preindexedStatus: preindexedStatusProp,
+  baseCandidatesCacheRef,
+  externalCrewVersion,
   wishlistByCrewId = {},
   venueShiftCounts = {},
   workedVenuesByCrewId = {},
@@ -531,7 +540,7 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
   const [autoLists, setAutoLists] = useState<LabelListRecord[]>([])
   const [autoMembers, setAutoMembers] = useState<LabelMemberRecord[]>([])
   useEffect(() => {
-    if (labelLists.length > 0) return
+    if (labelListsLoaded || labelLists.length > 0) return
     let active = true
     ;(async () => {
       const { data: lists } = await supabase.from('crew_label_lists').select('id, name, sort_priority, is_default').eq('active', true).order('sort_priority')
@@ -545,7 +554,7 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
       if (active) { setAutoLists(lists || []); setAutoMembers(allM) }
     })()
     return () => { active = false }
-  }, [labelLists.length])
+  }, [labelListsLoaded, labelLists.length])
   const effectiveLabelLists = useMemo(
     () =>
       [...(labelLists.length > 0 ? labelLists : autoLists)].sort(
@@ -719,6 +728,7 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
 
   const preindexedStatus = useMemo(
     () =>
+      preindexedStatusProp ??
       buildCandidateStatusIndex({
         allShowCalls,
         allAssignments,
@@ -727,7 +737,7 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
         unavailabilities,
         defaultCallEndTime,
       }),
-    [allShowCalls, allAssignments, assignments, blackouts, unavailabilities, defaultCallEndTime]
+    [preindexedStatusProp, allShowCalls, allAssignments, assignments, blackouts, unavailabilities, defaultCallEndTime]
   )
 
   const targetWindow = useMemo(
@@ -772,7 +782,7 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
     crewVersionRef.current += 1
     prevCrewInputsRef.current = currentCrewInputs
   }
-  const crewVersion = crewVersionRef.current
+  const crewVersion = externalCrewVersion ?? crewVersionRef.current
   const targetCallKey = callScopeKey
   const activeSkillFilter = requiredSkillId != null ? String(requiredSkillId) : ''
   const showOverhires = listFilter !== 'MEMBER'
@@ -828,8 +838,10 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
     preindexedStatus,
   }
 
-  // Per-drawer cache keyed strictly on (targetCallKey, activeSkillFilter, showOverhires, crewVersion)
-  const eligibilityCacheRef = useRef<Map<string, DispatchCandidateRow[]>>(new Map())
+  // Persistent cache keyed strictly on (targetCallKey, activeSkillFilter, showOverhires, crewVersion)
+  // Uses parent-lifted Map ref when provided so entries survive drawer close/reopen
+  const localEligibilityCacheRef = useRef<Map<string, DispatchCandidateRow[]>>(new Map())
+  const eligibilityCacheRef = baseCandidatesCacheRef ?? localEligibilityCacheRef
 
   const baseCandidates = useMemo(() => {
     const cacheKey = `${targetCallKey}|${activeSkillFilter}|${showOverhires ? '1' : '0'}|${crewVersion}`
@@ -864,15 +876,16 @@ export const CallAssignDrawer = memo(function CallAssignDrawer({
       workedVenuesByCrewId: inp.workedVenuesByCrewId,
       preindexed: inp.preindexedStatus,
     })
-    if (eligibilityCacheRef.current.size >= 16) {
-      eligibilityCacheRef.current.clear()
+    if (eligibilityCacheRef.current.size >= 64) {
+      const oldestKey = eligibilityCacheRef.current.keys().next().value
+      if (oldestKey !== undefined) eligibilityCacheRef.current.delete(oldestKey)
     }
     eligibilityCacheRef.current.set(cacheKey, built)
     console.info(
       `[CallAssignDrawer] buildDispatchCandidates key=${targetCallKey} crew=${inp.uniqCrew.length} -> ${built.length} eligible in ${(performance.now() - t0).toFixed(2)}ms`
     )
     return built
-  }, [targetCallKey, activeSkillFilter, showOverhires, crewVersion])
+  }, [eligibilityCacheRef, targetCallKey, activeSkillFilter, showOverhires, crewVersion])
 
   // Fast ranking/filtering pass (zero eligibility or double-booking recomputation on list/tab/sort/search changes)
   const qualifiedCandidates = useMemo(

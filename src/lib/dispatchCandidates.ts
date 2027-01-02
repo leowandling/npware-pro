@@ -127,6 +127,8 @@ export interface DispatchActionLogEntry {
   action: string
   summary: string
   tone?: 'info' | 'success' | 'warning' | 'error'
+  actorName?: string | null
+  entityType?: string | null
 }
 
 export interface EmployeeBlackoutRecord {

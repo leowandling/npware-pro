@@ -1,17 +1,22 @@
 'use client'
-import { useState } from 'react'
-import { BellRing, Clock, Mail, Phone, Send, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BellRing, Clock, Mail, Phone, RefreshCw, Send, User, X } from 'lucide-react'
 import type {
   CrewMemberRecord,
   DispatchActionLogEntry,
   DispatchNotificationRecord,
   LaborCallRecord,
 } from '@/lib/dispatchCandidates'
+import type { ShowAuditLogRecord } from '@/lib/showAuditLog'
 
 interface DispatchNotifyLogDrawerProps {
   open: boolean
+  initialTab?: 'NOTIFY' | 'ACTION'
   notifications: DispatchNotificationRecord[]
   actionLog: DispatchActionLogEntry[]
+  persistedAuditLogs?: ShowAuditLogRecord[]
+  loadingAuditLogs?: boolean
+  onRefreshAuditLogs?: () => void
   crewMap: Map<string, CrewMemberRecord>
   callMap: Map<string, LaborCallRecord>
   resolveCallLabel: (c?: LaborCallRecord | null) => string
@@ -46,14 +51,50 @@ function ChannelBadge({ channel }: { channel: string }) {
 
 export function DispatchNotifyLogDrawer({
   open,
+  initialTab = 'NOTIFY',
   notifications,
   actionLog,
+  persistedAuditLogs = [],
+  loadingAuditLogs = false,
+  onRefreshAuditLogs,
   crewMap,
   callMap,
   resolveCallLabel,
   onClose,
 }: DispatchNotifyLogDrawerProps) {
-  const [tab, setTab] = useState<'NOTIFY' | 'ACTION'>('NOTIFY')
+  const [tab, setTab] = useState<'NOTIFY' | 'ACTION'>(initialTab)
+
+  useEffect(() => {
+    if (open) setTab(initialTab)
+  }, [open, initialTab])
+
+  const mergedActivityLog = useMemo(() => {
+    const out: DispatchActionLogEntry[] = []
+    const seen = new Set<string>()
+    for (const entry of actionLog) {
+      const bucket = Math.floor(new Date(entry.timestamp).getTime() / 5000)
+      seen.add(`${entry.action}|${entry.summary}|${bucket}`)
+      out.push(entry)
+    }
+    for (const p of persistedAuditLogs) {
+      const ts = p.created_at || new Date().toISOString()
+      const bucket = Math.floor(new Date(ts).getTime() / 5000)
+      const dedupeKey = `${p.action}|${p.summary}|${bucket}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      out.push({
+        id: `db-${p.id}`,
+        timestamp: ts,
+        action: p.action,
+        summary: p.summary,
+        tone: p.tone,
+        actorName: p.actor_name,
+        entityType: p.entity_type,
+      })
+    }
+    out.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+    return out
+  }, [actionLog, persistedAuditLogs])
 
   if (!open) return null
 
@@ -103,8 +144,20 @@ export function DispatchNotifyLogDrawer({
             }`}
           >
             <Clock className="h-3 w-3" />
-            Action Log ({actionLog.length})
+            Activity Log ({mergedActivityLog.length})
           </button>
+          {tab === 'ACTION' && onRefreshAuditLogs && (
+            <button
+              type="button"
+              onClick={onRefreshAuditLogs}
+              disabled={loadingAuditLogs}
+              className="ml-auto inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-50"
+              title="Refresh persisted show activity log"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingAuditLogs ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          )}
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-4">
@@ -159,12 +212,16 @@ export function DispatchNotifyLogDrawer({
                 )
               })
             )
-          ) : actionLog.length === 0 ? (
+          ) : loadingAuditLogs && mergedActivityLog.length === 0 ? (
+            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-center text-slate-400">
+              Loading persisted activity log...
+            </div>
+          ) : mergedActivityLog.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-800 bg-slate-900/60 p-6 text-center text-slate-400">
-              No dispatch actions recorded in this session yet.
+              No dispatch or steward actions recorded for this show yet.
             </div>
           ) : (
-            actionLog.map((entry) => {
+            mergedActivityLog.map((entry) => {
               const toneClass =
                 entry.tone === 'error'
                   ? 'border-rose-500/50 bg-rose-950/30'
@@ -175,13 +232,26 @@ export function DispatchNotifyLogDrawer({
                       : 'border-slate-800 bg-slate-900/90'
               return (
                 <div key={entry.id} className={`rounded-lg border p-3 space-y-1 ${toneClass}`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-cyan-200">{entry.action}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-cyan-200">{entry.action}</span>
+                      {entry.entityType && (
+                        <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] uppercase text-slate-300">
+                          {entry.entityType}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono text-[10px] text-slate-400">
-                      {new Date(entry.timestamp).toLocaleTimeString()}
+                      {new Date(entry.timestamp).toLocaleString()}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-200">{entry.summary}</p>
+                  {entry.actorName && (
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                      <User className="h-3 w-3 text-cyan-400/80" />
+                      <span>{entry.actorName}</span>
+                    </div>
+                  )}
                 </div>
               )
             })

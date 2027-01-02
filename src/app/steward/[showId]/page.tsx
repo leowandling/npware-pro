@@ -13,7 +13,16 @@ import { Suspense, useEffect, useLayoutEffect, useState, useCallback, useMemo, u
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { BookOpenCheck, FileText, ChevronDown, Download } from 'lucide-react'
+import { BookOpenCheck, FileText, ChevronDown, Download, History } from 'lucide-react'
+const ShowActivityLogDrawer = dynamic(() => import('@/components/ShowActivityLogDrawer').then((m) => m.ShowActivityLogDrawer), { ssr: false })
+import {
+  fetchShowAuditLogs,
+  formatStewardPatchSummary,
+  recordShowAuditLog,
+  resolveCurrentActor,
+  type ShowAuditActor,
+  type ShowAuditLogRecord,
+} from '@/lib/showAuditLog'
 import HelpTip from '@/components/HelpTip'
 const InfractionDrawer = dynamic(() => import('@/components/InfractionDrawer').then((m) => m.InfractionDrawer), { ssr: false })
 import { createClient } from '@supabase/supabase-js'
@@ -376,6 +385,35 @@ function StewardReconciliationInner() {
     saveFlashTimerRef.current = setTimeout(() => setSavedFlash(false), 2000)
   }
   const [cbaDrawerOpen, setCbaDrawerOpen] = useState(false)
+  const [activityLogOpen, setActivityLogOpen] = useState(false)
+  const [activityLogs, setActivityLogs] = useState<ShowAuditLogRecord[]>([])
+  const [activityLogsLoading, setActivityLogsLoading] = useState(false)
+  const [stewardActor, setStewardActor] = useState<ShowAuditActor>({
+    userId: null,
+    crewId: null,
+    name: 'Steward',
+    initials: 'ST',
+  })
+  useEffect(() => {
+    let active = true
+    void resolveCurrentActor(supabase, 'Steward').then((actor) => {
+      if (active) setStewardActor(actor)
+    })
+    return () => { active = false }
+  }, [])
+  const refreshActivityLogs = useCallback(async () => {
+    setActivityLogsLoading(true)
+    try {
+      const rows = await fetchShowAuditLogs(supabase, showId)
+      setActivityLogs(rows)
+    } finally {
+      setActivityLogsLoading(false)
+    }
+  }, [showId])
+  const openActivityLogDrawer = useCallback(() => {
+    setActivityLogOpen(true)
+    void refreshActivityLogs()
+  }, [refreshActivityLogs])
   const [loadedMasterCba, setLoadedMasterCba] = useState<MasterContractRecord | null>(null)
   const [pdfMenuOpen, setPdfMenuOpen] = useState(false)
   const [showFullSsnInPdf, setShowFullSsnInPdf] = useState(false)
@@ -407,6 +445,18 @@ function StewardReconciliationInner() {
 
   const cbaAccess = useCbaAccess(supabase)
   const userPerms = useUserPermissions(supabase)
+  const stewardAuditCtxRef = useRef({
+    actorUserId: null as string | null,
+    actorCrewId: null as string | null,
+    actorName: 'Steward',
+    showName: null as string | null,
+  })
+  stewardAuditCtxRef.current = {
+    actorUserId: stewardActor.userId,
+    actorCrewId: stewardActor.crewId || userPerms.crewId,
+    actorName: stewardActor.name,
+    showName: show?.project_name ?? null,
+  }
   const canViewQuickHistoryRates = userPerms.isAdmin || userPerms.role === 'DISPATCHER' || userPerms.role === 'STEWARD'
   const canEditQuickHistory = userPerms.isAdmin || userPerms.role === 'DISPATCHER' || userPerms.role === 'STEWARD'
 
@@ -981,6 +1031,24 @@ function StewardReconciliationInner() {
       if (insErr) { await appAlert('Save error: ' + insErr.message, { title: 'Save Error' }); return false }
       savedRecord = (insData as StewardTimeEntryRecord | null) || null
     }
+    const wRec = empId ? crewMap.get(String(empId)) : null
+    const techLabel = wRec ? `${wRec.last_name || ''}, ${wRec.first_name || ''}`.replace(/^,\s*|,\s*$/g, '') : empId ? `Tech #${String(empId).slice(0, 8)}` : 'Unassigned'
+    const patchSummary = formatStewardPatchSummary(normalizedPatch)
+    const auditCtx = stewardAuditCtxRef.current
+    recordShowAuditLog(supabase, {
+      actorUserId: auditCtx.actorUserId,
+      actorCrewId: auditCtx.actorCrewId,
+      actorName: auditCtx.actorName,
+      targetCrewId: empId,
+      action: row.entryId ? 'Steward Hours Edited' : 'Steward Entry Saved',
+      entityType: 'steward_entry',
+      entityId: savedRecord?.id || row.entryId || row.rowKey,
+      showId,
+      showName: auditCtx.showName,
+      summary: `${techLabel} (${row.date_worked}): ${patchSummary}`,
+      tone: 'success',
+      details: { date_worked: row.date_worked, patch: normalizedPatch },
+    })
     if (!skipReload) {
       setSaveMsg('Saved'); await load()
     } else if (savedRecord) {
@@ -1061,6 +1129,25 @@ function StewardReconciliationInner() {
       await appAlert(friendly.message, { title: friendly.title })
       return
     }
+    const walkInCrew = crewMap.get(String(addEmpId))
+    const walkInName = walkInCrew
+      ? `${walkInCrew.last_name || ''}, ${walkInCrew.first_name || ''}`.replace(/^,\s*|,\s*$/g, '')
+      : `Tech #${String(addEmpId).slice(0, 8)}`
+    const walkInPos = posIdNum ? posMap.get(posIdNum)?.position_title : null
+    const walkInAuditCtx = stewardAuditCtxRef.current
+    recordShowAuditLog(supabase, {
+      actorUserId: walkInAuditCtx.actorUserId,
+      actorCrewId: walkInAuditCtx.actorCrewId,
+      actorName: walkInAuditCtx.actorName,
+      targetCrewId: addEmpId,
+      action: 'Steward Walk-In Added',
+      entityType: 'assignment',
+      entityId: targetCall?.id || showId,
+      showId,
+      showName: walkInAuditCtx.showName,
+      summary: `Added Walk-In ${walkInName}${walkInPos ? ` (${walkInPos})` : ''} on ${targetDate}`,
+      tone: 'success',
+    })
     setAddEmpId(''); load();
   }
 
@@ -1373,23 +1460,6 @@ function StewardReconciliationInner() {
   const [stewardScrollMargin, setStewardScrollMargin] = useState(0)
   const shouldVirtualizeSteward = baseGridRows.length > 25
   const levelOptions = useMemo(() => Array.from({ length: 30 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>L{n}</option>), [])
-  useLayoutEffect(() => {
-    if (!shouldVirtualizeSteward || !stewardScrollRef.current) return
-    const updateMargin = () => {
-      if (!stewardScrollRef.current) return
-      const rect = stewardScrollRef.current.getBoundingClientRect()
-      const next = Math.round(rect.top + window.scrollY)
-      setStewardScrollMargin((prev) => (Math.abs(prev - next) > 1 ? next : prev))
-    }
-    updateMargin()
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMargin) : null
-    if (ro) ro.observe(document.body)
-    window.addEventListener('resize', updateMargin)
-    return () => {
-      ro?.disconnect()
-      window.removeEventListener('resize', updateMargin)
-    }
-  }, [shouldVirtualizeSteward, baseGridRows.length, activeTab])
   const stewardRowVirtualizer = useVirtualizer({
     getScrollElement: () => stewardScrollRef.current,
     count: shouldVirtualizeSteward ? baseGridRows.length : 0,
@@ -1399,6 +1469,23 @@ function StewardReconciliationInner() {
       const hasDay = !groupBySkill && r && (!prev || String(r.date_worked || '').slice(0, 10) !== String(prev.date_worked || '').slice(0, 10))
       const splitsLen = r ? (splitsByRowKey[r.rowKey]?.length || 0) : 0
       return 46 + (hasDay ? 34 : 0) + splitsLen * 38
+    },
+    measureElement: (el) => {
+      let total = el.getBoundingClientRect().height
+      const idxAttr = el.getAttribute('data-index')
+      if (idxAttr != null) {
+        let prev = el.previousElementSibling as HTMLElement | null
+        while (prev && prev.getAttribute('data-row-part-for') === idxAttr) {
+          total += prev.getBoundingClientRect().height
+          prev = prev.previousElementSibling as HTMLElement | null
+        }
+        let next = el.nextElementSibling as HTMLElement | null
+        while (next && next.getAttribute('data-row-part-for') === idxAttr) {
+          total += next.getBoundingClientRect().height
+          next = next.nextElementSibling as HTMLElement | null
+        }
+      }
+      return total
     },
     overscan: 60,
   })
@@ -1484,7 +1571,21 @@ function StewardReconciliationInner() {
     if (hasHrs && !window.confirm('Delete this Walk-In row with entered hours?')) return
     setEntries((prev) => prev.filter((x) => String(x.id) !== String(row.entryId)))
     await supabase.from('steward_time_entries').delete().eq('id', row.entryId)
-  }, [])
+    const auditCtx = stewardAuditCtxRef.current
+    recordShowAuditLog(supabase, {
+      actorUserId: auditCtx.actorUserId,
+      actorCrewId: auditCtx.actorCrewId,
+      actorName: auditCtx.actorName,
+      targetCrewId: row.employee_id || null,
+      action: 'Steward Walk-In Removed',
+      entityType: 'steward_entry',
+      entityId: row.entryId,
+      showId,
+      showName: auditCtx.showName,
+      summary: `Removed Walk-In row on ${row.date_worked}`,
+      tone: 'warning',
+    })
+  }, [showId])
 
   const handleOpenQuickView = useCallback(
     (employee: StewardCrewRecord, anchorDate: string | null, streakBanner?: EmployeeJobHistoryStreakBanner | null) => {
@@ -1700,6 +1801,20 @@ function StewardReconciliationInner() {
     return { ...ent, level_number: lvl, base_rate: base, show_call_rate: showRate }
   }))
   await Promise.all(Array.from(batches.values()).map((b) => supabase.from('steward_time_entries').update(b.patch).in('id', b.ids)))
+  const pickedContract = visibleContracts.find((ct) => String(ct.id) === String(cid))
+  const auditCtx = stewardAuditCtxRef.current
+  recordShowAuditLog(supabase, {
+    actorUserId: auditCtx.actorUserId,
+    actorCrewId: auditCtx.actorCrewId,
+    actorName: auditCtx.actorName,
+    action: 'Steward Rate Sheet Updated',
+    entityType: 'steward_payroll',
+    entityId: cid,
+    showId,
+    showName: auditCtx.showName,
+    summary: `Switched Rate Sheet to ${pickedContract?.contract_name || pickedContract?.name || cid}`,
+    tone: 'info',
+  })
   setSaveMsg('Rates updated!')
 }} className="rounded border border-cyan-500/50 bg-slate-900 px-2.5 py-1.5 text-cyan-200"><option value="">Select Rate Sheet...</option>{visibleContracts.map((ct) => <option key={ct.id} value={ct.id}>{ct.contract_name || ct.name}</option>)}</select>
             {isContractExpired && <span className="rounded border border-amber-500 bg-amber-950/80 px-2 py-1 text-[11px] font-bold text-amber-200">! Rate Sheet Expired ({String(activeContract?.contract_end_date || '').slice(0, 10)})</span>}
@@ -1721,6 +1836,15 @@ function StewardReconciliationInner() {
                 <span>Ask CBA</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={openActivityLogDrawer}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-950/70 px-3 py-1.5 font-bold text-amber-200 transition hover:bg-amber-900 hover:text-white"
+              title="Inspect who assigned, confirmed, cleared, or edited hours on this show"
+            >
+              <History className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>Activity Log</span>
+            </button>
             <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`rounded px-3 py-1.5 font-bold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
             <div className="flex w-full flex-wrap items-center gap-2 pt-1">
               <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/80 px-2 py-1 text-xs">
@@ -1924,9 +2048,9 @@ function StewardReconciliationInner() {
             <span className="rounded border border-cyan-400/50 bg-cyan-950/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
               Scoped: Payroll {activePayrollPeriod.id}
               {activePayrollPeriod.start || activePayrollPeriod.end
-                ? ` (${activePayrollPeriod.start || '...'} ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ${activePayrollPeriod.end || '...'})`
+                ? ` (${activePayrollPeriod.start || '...'} ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ ${activePayrollPeriod.end || '...'})`
                 : ' (Set Dates)'}
-              {activePayrollPeriod.event_id ? ` Ãƒâ€šÃ‚Â· ${activePayrollPeriod.event_id}` : ''}
+              {activePayrollPeriod.event_id ? ` ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ${activePayrollPeriod.event_id}` : ''}
             </span>
           )}
         </div>
@@ -1984,7 +2108,7 @@ function StewardReconciliationInner() {
               </button>
               <button
                 type="button"
-                title="Alphabetical (AÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Z) employee summary view for fast ABI payroll entry"
+                title="Alphabetical (AÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œZ) employee summary view for fast ABI payroll entry"
                 onClick={() => setActiveTab('ABI')}
                 className={`rounded-md px-3 py-1 font-bold transition ${
                   activeTab === 'ABI'
@@ -1995,7 +2119,7 @@ function StewardReconciliationInner() {
                 ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
               </button>
             </div>
-            <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker AÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Z with copy-ready totals for ABI payroll entry.</HelpTip>
+            <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker AÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œZ with copy-ready totals for ABI payroll entry.</HelpTip>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
             <div className="relative flex items-center">
@@ -2011,8 +2135,8 @@ function StewardReconciliationInner() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
                 <button type="button" title={dispatchSortMode === 'CALL_LIST' ? 'Dispatch Order: sorts crew by Call List / Referral List order (configured in Admin -> Rules)' : 'Dispatch Order: sorts crew by Union Seniority Rank (#Sen ascending, overhires after numbered members)'} onClick={() => setViewMode('SEN')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SEN' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
-                <button type="button" title="Sort crew alphabetically by Last Name (AÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Z)" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
-                <button type="button" title="Sort rows alphabetically by Skill / Position (AÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Z), then by seniority" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
+                <button type="button" title="Sort crew alphabetically by Last Name (AÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œZ)" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
+                <button type="button" title="Sort rows alphabetically by Skill / Position (AÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œZ), then by seniority" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
                 <button type="button" title="Sort rows chronologically by Date Worked, then by seniority" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
               </div>
               <button type="button" title="Toggle collapsible department/skill group headers on or off" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
@@ -2059,13 +2183,13 @@ function StewardReconciliationInner() {
               <th rowSpan={2} style={stickyPosHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 ${showExtraRates ? "px-1.5" : "px-2"} py-2 align-bottom`}>Pos</th>
               <th rowSpan={2} style={stickyDateHead} className="sticky z-30 w-[74px] bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Date</th>
               <th rowSpan={2} style={stickyTechHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom ${leftDividerCls}`}>Assigned Tech</th>
-              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
-              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
               <th rowSpan={2} className="bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Rate</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">ST</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">OT</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">DT</th>
-              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
+              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-amber-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Holiday Double Rate">Holiday Double Time ({hdrMult}x base rate).</HelpTip><span>HDR</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-rose-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Meal Premium">Meal Premium hours/penalties.</HelpTip><span>MP</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-emerald-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Show Calls">Standard show calls worked.</HelpTip><span>Sho#</span></div></th>
@@ -2076,7 +2200,7 @@ function StewardReconciliationInner() {
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-sky-300 bg-sky-950/50 border-x border-t border-sky-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho2" def="SpSho2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 2 (# & $)">Second pair for any custom show call deal not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-violet-300 bg-violet-950/50 border-x border-t border-violet-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec1" def="SpRate1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 1 ($ & Hrs)">Use for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-fuchsia-300 bg-fuchsia-950/50 border-x border-t border-fuchsia-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec2" def="SpRate2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 2 ($ & Hrs)">Second pair for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
-              <th colSpan={3} className="px-0.5 pt-1 pb-0.5 text-center text-amber-300 bg-amber-950/40 border-x border-t border-amber-500/30"><div className="inline-flex items-center justify-center gap-1 text-[10px] font-bold"><span>Turn Around</span><HelpTip title="Turn Around (Manual Entry Required)">Steward must manually enter the Turn Around dollar rate ($), hours (Hrs), and any flat deal (Spec) per the applicable contract/CBA rulesÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Ânot auto-calculated.</HelpTip></div></th>
+              <th colSpan={3} className="px-0.5 pt-1 pb-0.5 text-center text-amber-300 bg-amber-950/40 border-x border-t border-amber-500/30"><div className="inline-flex items-center justify-center gap-1 text-[10px] font-bold"><span>Turn Around</span><HelpTip title="Turn Around (Manual Entry Required)">Steward must manually enter the Turn Around dollar rate ($), hours (Hrs), and any flat deal (Spec) per the applicable contract/CBA rulesÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Ânot auto-calculated.</HelpTip></div></th>
               </>)}
               <th rowSpan={2} style={stickySubTotHead} className={`sticky right-[76px] z-30 bg-slate-900 border-b border-slate-700 ${rightDividerCls} px-2 py-1.5 align-bottom text-right font-extrabold text-emerald-300`}>SubTot</th>
               <th rowSpan={2} style={stickyVacHead} className="sticky right-0 z-30 bg-[#0d2d44] border-b border-slate-700 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1.5 align-bottom text-right font-extrabold text-cyan-200">Vac</th>
@@ -2136,7 +2260,7 @@ function StewardReconciliationInner() {
                 const rowFlags = rawFlags ? rawFlags.filter((fl) => fl.code !== 'MISSING_MEAL_REVIEW') : EMPTY_ROW_FLAGS
                 return (<React.Fragment key={e.rowKey}>
                   {isNewDayBoundary && (
-                    <tr id={`day-${curDateStr}`} className="scroll-mt-12 bg-cyan-900 select-none">
+                    <tr id={`day-${curDateStr}`} data-row-part-for={rIdx} className="scroll-mt-12 bg-cyan-900 select-none">
                       <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-cyan-900 border-y-2 border-cyan-400/75 px-3 py-1.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white ${leftDividerCls}`}>
                         &#128197; {new Date(curDateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ({curDateStr})
                       </td>
@@ -2144,7 +2268,7 @@ function StewardReconciliationInner() {
                     </tr>
                   )}
                   {showGroupHdr && st && (
-                    <tr onClick={() => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(gName)) n.delete(gName); else n.add(gName); return n })} className="cursor-pointer bg-slate-800 hover:bg-slate-700 select-none">
+                    <tr data-row-part-for={rIdx} onClick={() => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(gName)) n.delete(gName); else n.add(gName); return n })} className="cursor-pointer bg-slate-800 hover:bg-slate-700 select-none">
                       <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-slate-800 border-y border-cyan-500/30 px-2 py-1.5 font-bold text-cyan-200 ${leftDividerCls}`}>
                         <span className="mr-1.5 inline-block w-3 text-amber-300">{isCollapsed ? '\u25B8' : '\u25BE'}</span>
                         <span>{gName}</span>
@@ -2205,6 +2329,7 @@ function StewardReconciliationInner() {
                       onRemoveSplitShift={handleRemoveSplitShift}
                       onUpdateSplitShift={handleUpdateSplitShift}
                       onGridKey={onGridKey}
+                      measureRef={shouldVirtualizeSteward ? stewardRowVirtualizer.measureElement : undefined}
                     />
                   )}
                 </React.Fragment>)
@@ -2237,6 +2362,14 @@ function StewardReconciliationInner() {
         onClose={() => setQuickViewState(null)}
       />
       {infModal && <InfractionDrawer showId={showId} defaultEmpId={infModal.empId} defaultDate={infModal.date} crew={sortedCrew} onClose={() => setInfModal(null)} />}
+      <ShowActivityLogDrawer
+        open={activityLogOpen}
+        showName={show?.project_name}
+        logs={activityLogs}
+        loading={activityLogsLoading}
+        onRefresh={refreshActivityLogs}
+        onClose={() => setActivityLogOpen(false)}
+      />
       {canShowStewardCba && (
         <ContractAssistantDrawer
           open={cbaDrawerOpen}

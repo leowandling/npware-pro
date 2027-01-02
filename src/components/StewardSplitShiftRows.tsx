@@ -172,6 +172,7 @@ export function StewardSplitShiftRows({
         return (
           <tr
             key={splitKey}
+            data-row-part-for={mainRowIdx}
             className="border-b border-cyan-900/30 bg-[#0a1222] hover:bg-[#0e1a30] transition-colors text-xs text-slate-300"
           >
             {/* 1. ADP Column (Indented split marker) */}

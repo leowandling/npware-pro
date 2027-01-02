@@ -53,6 +53,12 @@ const ContractAssistantDrawer = dynamic(() => import('@/components/ContractAssis
 const JobQuickPreviewModal = dynamic(() => import('@/components/JobQuickPreviewModal').then((m) => m.JobQuickPreviewModal), { ssr: false })
 import type { QuickPreviewShow } from '@/components/JobQuickPreviewModal'
 import { useCbaAccess } from '@/lib/useCbaAccess'
+import {
+  fetchShowAuditLogs,
+  inferAuditEntityType,
+  recordShowAuditLog,
+  type ShowAuditLogRecord,
+} from '@/lib/showAuditLog'
 import { HelpBubble } from '@/components/HelpBubble'
 import { useUserPermissions } from '@/lib/useUserRole'
 import { resolveCallLinePay, type RateEngineOverrideRef } from '@/lib/rateSheetRules'
@@ -80,7 +86,7 @@ import {
   EmployeeBasicForm,
   type EmployeeBasicRecord,
 } from '@/components/forms/EmployeeBasicForm'
-import type { WishlistStatus } from '@/lib/dispatchRanking'
+import type { DispatchCandidateRow, WishlistStatus } from '@/lib/dispatchRanking'
 import {
   type CallAssignmentRecord,
   type ConsolidatedCallGroup,
@@ -93,6 +99,7 @@ import {
   type LaborCallRecord,
   type LabelListRecord,
   type LabelMemberRecord,
+  buildCandidateStatusIndex,
   buildConsolidatedCallGroups,
   buildIsoFromDateAndTime,
   distributeAssignmentsToCalls,
@@ -237,6 +244,8 @@ function ShowDispatchInner() {
   const [orgSettings, setOrgSettings] = useState<OrgSettingsRecord | null>(null)
   const [labelLists, setLabelLists] = useState<LabelListRecord[]>([])
   const [labelMembers, setLabelMembers] = useState<LabelMemberRecord[]>([])
+  const [labelListsLoaded, setLabelListsLoaded] = useState(false)
+  const baseCandidatesCacheRef = useRef<Map<string, DispatchCandidateRow[]>>(new Map())
   const [employer, setEmployer] = useState<EmployerRecord | null>(null)
   const [venue, setVenue] = useState<VenueRecord | null>(null)
   const [dispatchRateSheet, setDispatchRateSheet] = useState<DispatchRateSheetMeta | null>(null)
@@ -354,6 +363,9 @@ function ShowDispatchInner() {
 
   const [notifyChannel, setNotifyChannel] = useState<'auto' | 'push' | 'sms' | 'email'>('auto')
   const [notifyLogOpen, setNotifyLogOpen] = useState(false)
+  const [notifyLogInitialTab, setNotifyLogInitialTab] = useState<'NOTIFY' | 'ACTION'>('NOTIFY')
+  const [persistedAuditLogs, setPersistedAuditLogs] = useState<ShowAuditLogRecord[]>([])
+  const [auditLogsLoading, setAuditLogsLoading] = useState(false)
   const [phoneSheetOpen, setPhoneSheetOpen] = useState(false)
   const drawerOpenForHistory = Boolean(modalCallKey || phoneSheetOpen || configureJobOpen)
   const pushedDrawerHistoryRef = useRef(false)
@@ -452,20 +464,62 @@ function ShowDispatchInner() {
     unavailabilities: EmployeeUnavailabilityRecord[]
   }> | null>(null)
 
+  const auditContextRef = useRef({
+    actorUserId: null as string | null,
+    actorCrewId: null as string | null,
+    actorName: 'Dispatcher',
+    showName: null as string | null,
+  })
+  auditContextRef.current = {
+    actorUserId: dispatcherActor.id,
+    actorCrewId: userPerms.crewId,
+    actorName: dispatcherActor.name,
+    showName: show?.project_name ?? null,
+  }
+
   const pushActionLog = useCallback(
-    (action: string, summary: string, tone: DispatchActionLogEntry['tone'] = 'info') => {
+    (
+      action: string,
+      summary: string,
+      tone: DispatchActionLogEntry['tone'] = 'info',
+      meta?: {
+        entityType?: string
+        entityId?: string | null
+        targetCrewId?: string | null
+        details?: Record<string, unknown>
+      }
+    ) => {
+      const ctx = auditContextRef.current
+      const entityType = meta?.entityType || inferAuditEntityType(action)
+      const nowIso = new Date().toISOString()
       setActionLog((prev) => [
         {
           id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          timestamp: new Date().toISOString(),
+          timestamp: nowIso,
           action,
           summary,
           tone,
+          actorName: ctx.actorName,
+          entityType,
         },
         ...prev,
       ])
+      recordShowAuditLog(supabase, {
+        actorUserId: ctx.actorUserId,
+        actorCrewId: ctx.actorCrewId,
+        actorName: ctx.actorName,
+        targetCrewId: meta?.targetCrewId ?? null,
+        action,
+        entityType,
+        entityId: meta?.entityId ?? showId,
+        showId,
+        showName: ctx.showName,
+        summary,
+        tone,
+        details: meta?.details,
+      })
     },
-    []
+    [showId]
   )
 
   const load = useCallback(async () => {
@@ -473,7 +527,7 @@ function ShowDispatchInner() {
     console.info(`[Dispatch Load] Starting show=${showId} bundle fetch...`)
 
     const rpcT0 = performance.now()
-    const [bundleRes, skData, posData, orgData] = await Promise.all([
+    const [bundleRes, skData, posData, orgData, initLabelLists, initLabelMembers] = await Promise.all([
       supabase.rpc('get_dispatch_show_bundle', { p_show_id: showId }),
       getSwrCached<SkillRecord[]>(
         SWR_KEYS.SKILLS,
@@ -512,7 +566,38 @@ function ShowDispatchInner() {
         },
         { onRevalidate: (fresh) => setOrgSettings(fresh) }
       ),
+      getSwrCached<LabelListRecord[]>(
+        SWR_KEYS.LABEL_LISTS,
+        async () => {
+          const { data } = await supabase
+            .from('crew_label_lists')
+            .select('id, name, sort_priority, is_default')
+            .order('sort_priority')
+          return (data || []) as LabelListRecord[]
+        },
+        { onRevalidate: (fresh) => { setLabelLists(fresh); setLabelListsLoaded(true) } }
+      ),
+      getSwrCached<LabelMemberRecord[]>(
+        SWR_KEYS.LABEL_MEMBERS,
+        async () => {
+          const allM: LabelMemberRecord[] = []
+          for (let from = 0; ; from += 1000) {
+            const { data } = await supabase
+              .from('crew_label_members')
+              .select('list_id, employee_id')
+              .range(from, from + 999)
+            if (!data?.length) break
+            allM.push(...(data as LabelMemberRecord[]))
+            if (data.length < 1000) break
+          }
+          return allM
+        },
+        { onRevalidate: (fresh) => setLabelMembers(fresh) }
+      ),
     ])
+    setLabelLists(initLabelLists)
+    setLabelMembers(initLabelMembers)
+    setLabelListsLoaded(true)
     const rpcElapsed = performance.now() - rpcT0
 
     type DispatchBundle = { show?: unknown; labor_calls?: unknown[] } | null
@@ -814,6 +899,7 @@ function ShowDispatchInner() {
       setUnavailabilities(unavRows)
       setLabelLists(llRows)
       setLabelMembers(lmRows)
+      setLabelListsLoaded(true)
       setAllShowCalls(nearbyCalls)
       setAllAssignments(nearbyAsg)
 
@@ -912,8 +998,20 @@ function ShowDispatchInner() {
     [ensureConflictContext]
   )
 
+  const refreshShowAuditLogs = useCallback(async () => {
+    setAuditLogsLoading(true)
+    try {
+      const rows = await fetchShowAuditLogs(supabase, showId)
+      setPersistedAuditLogs(rows)
+    } finally {
+      setAuditLogsLoading(false)
+    }
+  }, [showId])
+
   const openNotifyLogDrawer = useCallback(() => {
+    setNotifyLogInitialTab('NOTIFY')
     setNotifyLogOpen(true)
+    void refreshShowAuditLogs()
     if (notifsLoaded) return
     void supabase
       .from('dispatch_notifications')
@@ -929,7 +1027,13 @@ function ShowDispatchInner() {
           setNotifsLoaded(true)
         }
       })
-  }, [notifsLoaded, showId])
+  }, [notifsLoaded, showId, refreshShowAuditLogs])
+
+  const openActivityLogDrawer = useCallback(() => {
+    setNotifyLogInitialTab('ACTION')
+    setNotifyLogOpen(true)
+    void refreshShowAuditLogs()
+  }, [refreshShowAuditLogs])
 
   const openAssignDrawerForRow = useCallback(
     (row: DisplayDispatchRow) => {
@@ -1000,7 +1104,10 @@ function ShowDispatchInner() {
       setEmpSkills(Array.from(empSkillsByKeyRef.current.values()))
     }
     const cachedLists = readSwrSync<LabelListRecord[]>(SWR_KEYS.LABEL_LISTS)
-    if (cachedLists?.length) setLabelLists(cachedLists)
+    if (cachedLists != null) {
+      setLabelLists(cachedLists)
+      setLabelListsLoaded(true)
+    }
     const cachedMembers = readSwrSync<LabelMemberRecord[]>(SWR_KEYS.LABEL_MEMBERS)
     if (cachedMembers?.length) setLabelMembers(cachedMembers)
 
@@ -1027,6 +1134,45 @@ function ShowDispatchInner() {
     orgSettings?.dispatch_sort_mode ??
       (orgSettings?.default_rules_json as Record<string, unknown> | undefined)?.dispatch_sort_mode
   )
+  const preindexedCandidateStatus = useMemo(
+    () =>
+      buildCandidateStatusIndex({
+        allShowCalls,
+        allAssignments,
+        assignments,
+        blackouts,
+        unavailabilities,
+        defaultCallEndTime,
+      }),
+    [allShowCalls, allAssignments, assignments, blackouts, unavailabilities, defaultCallEndTime]
+  )
+  const dispatchCrewVersionRef = useRef(0)
+  const prevDispatchCrewInputsRef = useRef<unknown[] | null>(null)
+  const currentDispatchCrewInputs = [
+    crew,
+    empSkills,
+    assignments,
+    calls,
+    preindexedCandidateStatus,
+    allShowCalls,
+    defaultCallEndTime,
+    employer?.legal_name,
+    venue?.venue_name,
+    wishlistByCrewId,
+    venueShiftCounts,
+    workedVenuesByCrewId,
+    show?.project_name,
+  ]
+  if (
+    !prevDispatchCrewInputsRef.current ||
+    prevDispatchCrewInputsRef.current.length !== currentDispatchCrewInputs.length ||
+    currentDispatchCrewInputs.some((v, idx) => !Object.is(v, prevDispatchCrewInputsRef.current![idx]))
+  ) {
+    dispatchCrewVersionRef.current += 1
+    prevDispatchCrewInputsRef.current = currentDispatchCrewInputs
+    baseCandidatesCacheRef.current.clear()
+  }
+  const dispatchCrewVersion = dispatchCrewVersionRef.current
   const cid = show?.rate_sheet_id || show?.contract_id
 
   const skillMap = useMemo(() => new Map(skills.map((s) => [Number(s.id), s.skill_name])), [skills])
@@ -3673,6 +3819,15 @@ function ShowDispatchInner() {
                 <Plus className="h-3 w-3 text-emerald-400" />
                 <span>+ Add Call</span>
               </button>
+              <button
+                type="button"
+                onClick={openActivityLogDrawer}
+                className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-950/70 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900 hover:text-white transition"
+                title="Inspect who assigned, confirmed, cleared, or edited hours on this show"
+              >
+                <History className="h-3 w-3 text-amber-400" />
+                <span>Activity Log</span>
+              </button>
               <ShowPresenceBadges showId={showId} view="dispatch" />
               {showDocs.slice(0, 2).map((doc) => (
                 <span key={doc.id} className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/50 bg-indigo-950/75 px-2.5 py-0.5 text-[11px] font-bold text-indigo-200">
@@ -4091,6 +4246,10 @@ function ShowDispatchInner() {
               dispatchSortMode={dispatchSortMode}
               labelLists={labelLists}
               labelMembers={labelMembers}
+              labelListsLoaded={labelListsLoaded}
+              preindexedStatus={preindexedCandidateStatus}
+              baseCandidatesCacheRef={baseCandidatesCacheRef}
+              externalCrewVersion={dispatchCrewVersion}
               wishlistByCrewId={wishlistByCrewId}
               venueShiftCounts={venueShiftCounts}
               workedVenuesByCrewId={workedVenuesByCrewId}
@@ -4756,8 +4915,12 @@ function ShowDispatchInner() {
       {/* Notify Log / Action Log Drawer */}
       <DispatchNotifyLogDrawer
         open={notifyLogOpen}
+        initialTab={notifyLogInitialTab}
         notifications={notifications}
         actionLog={actionLog}
+        persistedAuditLogs={persistedAuditLogs}
+        loadingAuditLogs={auditLogsLoading}
+        onRefreshAuditLogs={refreshShowAuditLogs}
         crewMap={crewMap}
         callMap={callMap}
         resolveCallLabel={resolvePositionLabel}

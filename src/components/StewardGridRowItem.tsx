@@ -132,6 +132,7 @@ export interface StewardGridRowItemProps {
   onRemoveSplitShift: (rowKey: string, splitIndex: number) => void
   onUpdateSplitShift: (rowKey: string, splitIndex: number, patch: Partial<SplitShiftItem>) => void
   onGridKey: (ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) => void
+  measureRef?: (node: Element | null) => void
 }
 
 const CORE_FIELDS = [
@@ -207,6 +208,7 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
     onRemoveSplitShift,
     onUpdateSplitShift,
     onGridKey,
+    measureRef,
   } = props
 
   const e: StewardRowData = rowDraft ? ({ ...baseRow, ...rowDraft } as StewardRowData) : baseRow
@@ -219,6 +221,8 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
   return (
     <>
       <tr
+        ref={measureRef}
+        data-index={rIdx}
         id={rIdx === 0 ? `day-${curDateStr}` : undefined}
         className={`h-[46px] scroll-mt-12 group ${solidRowBg} ${!w ? 'text-slate-400' : ''} ${isNewDateBorder ? 'border-t-2 border-cyan-500/35' : ''}`}
       >

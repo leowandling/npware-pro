@@ -42,6 +42,14 @@ interface SecurityAuditDetails {
   previous_can_view_full_ssn?: boolean
   new_can_view_full_ssn?: boolean
   ssn_mask_default?: boolean
+  actor_user_id?: string | null
+  actor_name?: string | null
+  entity_type?: string | null
+  entity_id?: string | null
+  show_id?: string | null
+  show_name?: string | null
+  summary?: string | null
+  tone?: string | null
   [key: string]: unknown
 }
 
@@ -114,6 +122,7 @@ export default function AdminUsersSecurityPage() {
   const [org, setOrg] = useState<TableRow<'org_settings'> | null>(null)
   const [unifiedUsers, setUnifiedUsers] = useState<UnifiedUserRow[]>([])
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLogRow[]>([])
+  const [auditFilter, setAuditFilter] = useState<'ALL' | 'SECURITY' | 'SHOW'>('ALL')
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ELEVATED' | 'ADMIN' | 'DISPATCHER' | 'STEWARD' | 'CREW' | 'EMPLOYER'>('ALL')
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -148,7 +157,7 @@ export default function AdminUsersSecurityPage() {
         .from('security_audit_logs')
         .select('id, action, details, created_at, actor_crew_id, target_crew_id')
         .order('created_at', { ascending: false })
-        .limit(50),
+        .limit(100),
     ])
 
     if (orgRes.error) setErrMsg(`Org settings load failed: ${orgRes.error.message}`)
@@ -1064,48 +1073,104 @@ export default function AdminUsersSecurityPage() {
         </div>
       </div>
 
-      {/* Recent Security Audit Log */}
+      {/* Recent Security & Activity Audit Log */}
       <div className="rounded-xl border border-slate-700 bg-[#1E293B] p-4 space-y-2.5">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-bold text-slate-200">Recent Security &amp; Permission Audit Log</h2>
-          <HelpTip title="Security & Permission Audit Log">
-            Every role change, SSN permission grant, password reset trigger, and org policy update is permanently logged here for union governance, compliance, and Trustee audits.
-          </HelpTip>
-        </div>
-        {auditLogs.length === 0 ? (
-          <div className="rounded border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-slate-400">
-            No security or permission changes logged yet.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-200">Recent Security, Dispatch &amp; Steward Audit Log</h2>
+            <HelpTip title="Security & Activity Audit Log">
+              Every role change, SSN permission grant, password reset trigger, org policy update, and show-level dispatch/steward action is permanently logged here for union governance, compliance, and Trustee audits.
+            </HelpTip>
           </div>
-        ) : (
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950/60">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">
-                <div className="space-y-0.5">
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono font-bold text-cyan-300">
-                    {log.action}
-                  </span>{' '}
-                  <span className="text-slate-200">
-                    {log.details?.user_name || (log.target_crew_id ? userNameMap.get(String(log.target_crew_id)) : 'Organization Policy')}
-                  </span>
-                  {log.details?.new_role && (
-                    <span className="ml-2 text-slate-400">
-                      Role: {log.details.previous_role} &rarr; <strong className="text-white">{log.details.new_role}</strong>
-                      {' | '}Full SSN: {log.details.new_can_view_full_ssn ? 'ON' : 'OFF'}
-                    </span>
-                  )}
-                  {typeof log.details?.ssn_mask_default === 'boolean' && (
-                    <span className="ml-2 text-slate-400">
-                      ssn_mask_default = <strong className="text-white">{String(log.details.ssn_mask_default)}</strong>
-                    </span>
-                  )}
-                </div>
-                <span className="font-mono text-[10px] text-slate-500">
-                  {log.created_at ? new Date(log.created_at).toLocaleString() : ''}
-                </span>
-              </div>
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {(['ALL', 'SECURITY', 'SHOW'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setAuditFilter(f)}
+                className={`rounded px-2 py-0.5 font-bold transition ${
+                  auditFilter === f
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {f === 'ALL' ? 'All' : f === 'SECURITY' ? 'Security & Roles' : 'Dispatch & Steward'}
+              </button>
             ))}
           </div>
-        )}
+        </div>
+        {(() => {
+          const visibleLogs = auditLogs.filter((log) => {
+            const isShowActivity = Boolean(log.details?.show_id)
+            if (auditFilter === 'SHOW') return isShowActivity
+            if (auditFilter === 'SECURITY') return !isShowActivity
+            return true
+          })
+          if (visibleLogs.length === 0) {
+            return (
+              <div className="rounded border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center text-slate-400">
+                No audit log entries match this filter yet.
+              </div>
+            )
+          }
+          return (
+            <div className="max-h-64 overflow-y-auto divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950/60">
+              {visibleLogs.map((log) => {
+                const actorLabel =
+                  log.details?.actor_name ||
+                  (log.actor_crew_id ? userNameMap.get(String(log.actor_crew_id)) : null)
+                const isShowLog = Boolean(log.details?.show_id)
+                return (
+                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">
+                    <div className="space-y-0.5">
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono font-bold text-cyan-300">
+                        {log.action}
+                      </span>{' '}
+                      {isShowLog ? (
+                        <>
+                          {actorLabel && (
+                            <span className="font-semibold text-amber-200">{actorLabel}</span>
+                          )}
+                          {log.details?.show_name && (
+                            <span className="ml-1.5 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              {log.details.show_name}
+                            </span>
+                          )}
+                          {log.details?.summary && (
+                            <span className="ml-1.5 text-slate-200">{log.details.summary}</span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-slate-200">
+                            {log.details?.user_name || (log.target_crew_id ? userNameMap.get(String(log.target_crew_id)) : 'Organization Policy')}
+                          </span>
+                          {actorLabel && (
+                            <span className="ml-1.5 text-[10px] text-slate-400">by {actorLabel}</span>
+                          )}
+                          {log.details?.new_role && (
+                            <span className="ml-2 text-slate-400">
+                              Role: {log.details.previous_role} &rarr; <strong className="text-white">{log.details.new_role}</strong>
+                              {' | '}Full SSN: {log.details.new_can_view_full_ssn ? 'ON' : 'OFF'}
+                            </span>
+                          )}
+                          {typeof log.details?.ssn_mask_default === 'boolean' && (
+                            <span className="ml-2 text-slate-400">
+                              ssn_mask_default = <strong className="text-white">{String(log.details.ssn_mask_default)}</strong>
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {log.created_at ? new Date(log.created_at).toLocaleString() : ''}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
       </div>
     </div>
   )
