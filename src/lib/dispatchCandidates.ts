@@ -166,13 +166,21 @@ function parseTimeOfDay(hhmm?: string | null): { hours: number; minutes: number 
   return { hours, minutes }
 }
 
+const TIME_DISPLAY_FMT = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
 export function toLocalDateKey(isoOrDate?: string | null): string {
   if (!isoOrDate) return ''
   const trimmed = String(isoOrDate).trim()
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
   const d = new Date(trimmed)
   if (Number.isNaN(d.getTime())) return trimmed.slice(0, 10)
-  return d.toLocaleDateString('en-CA')
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 /**
@@ -317,10 +325,98 @@ export function findDoubleBooking(
   return null
 }
 
+export interface CandidateStatusIndex {
+  allAssignmentsByEmpId: Map<string, CallAssignmentRecord[]>
+  showAssignmentsByEmpId: Map<string, CallAssignmentRecord[]>
+  blackoutsByEmpId: Map<string, EmployeeBlackoutRecord[]>
+  unavailByEmpId: Map<string, EmployeeUnavailabilityRecord[]>
+  callWindowById: Map<string, { startMs: number; endMs: number; dateKey: string }>
+  callTimeRangeById: Map<string, string>
+}
+
+const COMPACT_TIME_FMT = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+export function buildCandidateStatusIndex(params: {
+  allShowCalls: LaborCallRecord[]
+  allAssignments: CallAssignmentRecord[]
+  assignments: CallAssignmentRecord[]
+  blackouts: EmployeeBlackoutRecord[]
+  unavailabilities: EmployeeUnavailabilityRecord[]
+  defaultCallEndTime?: string
+}): CandidateStatusIndex {
+  const {
+    allShowCalls,
+    allAssignments,
+    assignments,
+    blackouts,
+    unavailabilities,
+    defaultCallEndTime = '23:59',
+  } = params
+
+  const allAssignmentsByEmpId = new Map<string, CallAssignmentRecord[]>()
+  for (const a of allAssignments) {
+    const eid = String(a.employee_id)
+    const arr = allAssignmentsByEmpId.get(eid)
+    if (arr) arr.push(a)
+    else allAssignmentsByEmpId.set(eid, [a])
+  }
+
+  const showAssignmentsByEmpId = new Map<string, CallAssignmentRecord[]>()
+  for (const a of assignments) {
+    const eid = String(a.employee_id)
+    const arr = showAssignmentsByEmpId.get(eid)
+    if (arr) arr.push(a)
+    else showAssignmentsByEmpId.set(eid, [a])
+  }
+
+  const blackoutsByEmpId = new Map<string, EmployeeBlackoutRecord[]>()
+  for (const b of blackouts) {
+    const eid = String(b.employee_id)
+    const arr = blackoutsByEmpId.get(eid)
+    if (arr) arr.push(b)
+    else blackoutsByEmpId.set(eid, [b])
+  }
+
+  const unavailByEmpId = new Map<string, EmployeeUnavailabilityRecord[]>()
+  for (const u of unavailabilities) {
+    const eid = String(u.employee_id)
+    const arr = unavailByEmpId.get(eid)
+    if (arr) arr.push(u)
+    else unavailByEmpId.set(eid, [u])
+  }
+
+  const callWindowById = new Map<string, { startMs: number; endMs: number; dateKey: string }>()
+  const callTimeRangeById = new Map<string, string>()
+  for (const c of allShowCalls) {
+    const cid = String(c.id)
+    callWindowById.set(cid, resolveCallWindow(c.call_start, c.call_end, defaultCallEndTime))
+    const sD = c.call_start ? new Date(c.call_start) : null
+    const sT = sD && !Number.isNaN(sD.getTime()) ? COMPACT_TIME_FMT.format(sD) : ''
+    if (sT) {
+      const eD = c.call_end ? new Date(c.call_end) : null
+      const eT = eD && !Number.isNaN(eD.getTime()) ? COMPACT_TIME_FMT.format(eD) : defaultCallEndTime
+      callTimeRangeById.set(cid, `${sT} - ${eT}`)
+    }
+  }
+
+  return {
+    allAssignmentsByEmpId,
+    showAssignmentsByEmpId,
+    blackoutsByEmpId,
+    unavailByEmpId,
+    callWindowById,
+    callTimeRangeById,
+  }
+}
+
 export function resolveCandidateStatus(params: {
   employeeId: string
   callId: string
   targetCallIds?: Iterable<string>
+  targetCallIdSet?: Set<string>
   currentShowId?: string | number | null
   currentShowName?: string | null
   targetWindow: { startMs: number; endMs: number; dateKey: string }
@@ -330,11 +426,13 @@ export function resolveCandidateStatus(params: {
   blackouts: EmployeeBlackoutRecord[]
   unavailabilities: EmployeeUnavailabilityRecord[]
   defaultCallEndTime?: string
+  preindexed?: CandidateStatusIndex
 }): CandidateStatusBadgeInfo {
   const {
     employeeId,
     callId,
     targetCallIds,
+    targetCallIdSet,
     currentShowId,
     currentShowName,
     targetWindow,
@@ -344,69 +442,114 @@ export function resolveCandidateStatus(params: {
     blackouts,
     unavailabilities,
     defaultCallEndTime = '23:59',
+    preindexed,
   } = params
 
-  const callIdSet = new Set<string>([callId])
-  if (targetCallIds) {
-    for (const id of targetCallIds) callIdSet.add(String(id))
+  const callIdSet =
+    targetCallIdSet ??
+    (() => {
+      const s = new Set<string>([callId])
+      if (targetCallIds) {
+        for (const id of targetCallIds) s.add(String(id))
+      }
+      return s
+    })()
+
+  const empAllAssignments = preindexed
+    ? (preindexed.allAssignmentsByEmpId.get(employeeId) ?? [])
+    : allAssignments
+  const empShowAssignments = preindexed
+    ? (preindexed.showAssignmentsByEmpId.get(employeeId) ?? [])
+    : assignments
+  const empBlackouts = preindexed
+    ? (preindexed.blackoutsByEmpId.get(employeeId) ?? [])
+    : blackouts
+  const empUnavails = preindexed
+    ? (preindexed.unavailByEmpId.get(employeeId) ?? [])
+    : unavailabilities
+
+  let booked: { showName: string; jobNumber?: string; status: string; timeRange?: string } | null = null
+  if (preindexed) {
+    for (const a of empAllAssignments) {
+      const cid = String(a.call_id)
+      if (callIdSet.has(cid)) continue
+      const st = String(a.status || '').toUpperCase()
+      if (!ACTIVE_BOOKED_STATUSES.has(st)) continue
+      const otherCall = callById.get(cid)
+      if (!otherCall || otherCall.cancelled_at) continue
+      const otherWin =
+        preindexed.callWindowById.get(cid) ??
+        resolveCallWindow(otherCall.call_start, otherCall.call_end, defaultCallEndTime)
+      if (otherWin.startMs < targetWindow.endMs && otherWin.endMs > targetWindow.startMs) {
+        const sh = getShowRef(otherCall)
+        const sameShowFallback =
+          currentShowName &&
+          currentShowId != null &&
+          otherCall.show_id != null &&
+          String(otherCall.show_id) === String(currentShowId)
+            ? currentShowName
+            : null
+        booked = {
+          showName: String(sh?.project_name || sh?.job_number || sameShowFallback || 'Other Show').trim(),
+          jobNumber: sh?.job_number ? String(sh.job_number) : undefined,
+          status: st.toLowerCase(),
+          timeRange: preindexed.callTimeRangeById.get(cid),
+        }
+        break
+      }
+    }
+  } else {
+    booked = findDoubleBooking(
+      employeeId,
+      callId,
+      targetWindow,
+      allAssignments,
+      callById,
+      defaultCallEndTime,
+      callIdSet,
+      currentShowName,
+      currentShowId
+    )
   }
 
-  const booked = findDoubleBooking(
-    employeeId,
-    callId,
-    targetWindow,
-    allAssignments,
-    callById,
-    defaultCallEndTime,
-    callIdSet,
-    currentShowName,
-    currentShowId
-  )
-  const vacation = findVacationBlock(employeeId, targetWindow, blackouts, unavailabilities)
+  const vacation = findVacationBlock(employeeId, targetWindow, empBlackouts, empUnavails)
 
   const isDeclinedStatus = (st?: string | null) => {
     const up = String(st || '').toUpperCase()
     return up === 'DECLINED' || up === 'DAY_OFF'
   }
 
-  const declinedOnThisCall = assignments.some(
-    (a) =>
-      callIdSet.has(String(a.call_id)) &&
-      String(a.employee_id) === employeeId &&
-      isDeclinedStatus(a.status)
-  )
+  let declinedOnThisCall = false
+  let declinedOnThisShow = false
+  let passedThisCall = false
+  let passedThisShow = false
+  for (const a of empShowAssignments) {
+    if (!preindexed && String(a.employee_id) !== employeeId) continue
+    const up = String(a.status || '').toUpperCase()
+    if (up === 'DECLINED' || up === 'DAY_OFF') {
+      if (callIdSet.has(String(a.call_id))) declinedOnThisCall = true
+      else declinedOnThisShow = true
+    } else if (up === 'PASSED') {
+      if (callIdSet.has(String(a.call_id))) passedThisCall = true
+      else passedThisShow = true
+    }
+  }
 
-  const declinedOnThisShow = !declinedOnThisCall
-    ? assignments.some(
-        (a) =>
-          String(a.employee_id) === employeeId &&
-          isDeclinedStatus(a.status)
-      )
-    : false
-
-  const declinedSameDay = !declinedOnThisCall && !declinedOnThisShow
-    ? allAssignments.find((a) => {
-        if (String(a.employee_id) !== employeeId) return false
-        if (!isDeclinedStatus(a.status)) return false
-        const oc = callById.get(String(a.call_id))
-        return Boolean(oc && !oc.cancelled_at && toLocalDateKey(oc.call_start) === targetWindow.dateKey)
-      })
-    : null
-
-  const passedThisCall = assignments.some(
-    (a) =>
-      callIdSet.has(String(a.call_id)) &&
-      String(a.employee_id) === employeeId &&
-      String(a.status || '').toUpperCase() === 'PASSED'
-  )
-
-  const passedThisShow = !passedThisCall
-    ? assignments.some(
-        (a) =>
-          String(a.employee_id) === employeeId &&
-          String(a.status || '').toUpperCase() === 'PASSED'
-      )
-    : false
+  let declinedSameDay: CallAssignmentRecord | null = null
+  if (!declinedOnThisCall && !declinedOnThisShow) {
+    for (const a of empAllAssignments) {
+      if (!preindexed && String(a.employee_id) !== employeeId) continue
+      if (!isDeclinedStatus(a.status)) continue
+      const cid = String(a.call_id)
+      const oc = callById.get(cid)
+      if (!oc || oc.cancelled_at) continue
+      const dateKey = preindexed?.callWindowById.get(cid)?.dateKey ?? toLocalDateKey(oc.call_start)
+      if (dateKey === targetWindow.dateKey) {
+        declinedSameDay = a
+        break
+      }
+    }
+  }
 
   if (booked) {
     const code = booked.status === 'confirmed' ? '[C]' : '[O]'
@@ -629,12 +772,12 @@ export function formatTimeDisplay(iso?: string | null, fallbackHHMM = '23:59'): 
   if (iso) {
     const d = new Date(iso)
     if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      return TIME_DISPLAY_FMT.format(d)
     }
   }
   const { hours, minutes } = parseTimeOfDay(fallbackHHMM)
   const sample = new Date(2000, 0, 1, hours, minutes)
-  return sample.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return TIME_DISPLAY_FMT.format(sample)
 }
 
 export function buildIsoFromDateAndTime(
@@ -677,6 +820,8 @@ export interface ConsolidatedCallGroup extends LaborCallRecord {
 /**
  * Consolidates labor calls sharing the same local date, start time, effective end time,
  * and position/skill into grouped bulk rows while preserving all underlying call IDs.
+ * Uses pre-indexed Map lookups (assignmentsByCallId, crewMap) in a single O(N) pass
+ * with zero nested .filter() scans.
  */
 export function buildConsolidatedCallGroups(
   calls: LaborCallRecord[],
@@ -684,27 +829,9 @@ export function buildConsolidatedCallGroups(
   resolvePositionLabel: (c: LaborCallRecord) => string,
   sortMode: 'DATE' | 'POSITION' | 'DISPATCH',
   defaultCallEndTime = '23:59',
-  assignmentsByCallId?: Map<string, CallAssignmentRecord[]>
+  assignmentsByCallId?: Map<string, CallAssignmentRecord[]>,
+  crewMap?: Map<string, CrewMemberRecord>
 ): ConsolidatedCallGroup[] {
-  const groups = new Map<string, LaborCallRecord[]>()
-
-  for (const c of calls) {
-    if (c.cancelled_at) continue
-    const dayKey = toLocalDateKey(c.call_start) || 'UNSCHEDULED'
-    const startKey = toLocalHHMM(c.call_start, '00:00')
-    const endKey = toLocalHHMM(c.call_end, defaultCallEndTime)
-    const posKey =
-      c.position_id != null
-        ? `pos:${c.position_id}`
-        : c.required_skill_id != null
-          ? `sk:${c.required_skill_id}`
-          : `lbl:${resolvePositionLabel(c).toLowerCase()}`
-    const groupKey = `${dayKey}|${startKey}|${endKey}|${posKey}`
-    const arr = groups.get(groupKey) || []
-    arr.push(c)
-    groups.set(groupKey, arr)
-  }
-
   const asgMap =
     assignmentsByCallId ||
     (() => {
@@ -719,65 +846,142 @@ export function buildConsolidatedCallGroups(
       return m
     })()
 
-  const out: ConsolidatedCallGroup[] = []
-  for (const [groupKey, list] of groups.entries()) {
-    const primary = list[0]
-    const callIds = list.map((x) => String(x.id))
-    const totalHeadcount = list.reduce((sum, x) => sum + Math.max(1, Number(x.headcount_needed) || 1), 0)
-    const activeAsg: CallAssignmentRecord[] = []
-    for (const cid of callIds) {
-      const listForCall = asgMap.get(cid)
-      if (listForCall) {
-        for (const a of listForCall) {
-          if (isActiveAssignmentStatus(a.status)) {
-            activeAsg.push(a)
-          }
+  const getAsgSen = (asg: CallAssignmentRecord): number => {
+    if (crewMap && asg.employee_id != null) {
+      const cm = crewMap.get(String(asg.employee_id))
+      if (cm?.sen_number != null && Number.isFinite(Number(cm.sen_number))) {
+        return Number(cm.sen_number)
+      }
+    }
+    const rawCm = (asg as { crew_members?: { sen_number?: number | string | null } | Array<{ sen_number?: number | string | null }> | null }).crew_members
+    const cm = Array.isArray(rawCm) ? rawCm[0] : rawCm
+    return cm?.sen_number != null && Number.isFinite(Number(cm.sen_number))
+      ? Number(cm.sen_number)
+      : Number.POSITIVE_INFINITY
+  }
+
+  interface GroupAccumulator {
+    groupKey: string
+    dayKey: string
+    posLabel: string
+    primary: LaborCallRecord
+    calls: LaborCallRecord[]
+    callIds: string[]
+    totalHeadcount: number
+    activeAsg: CallAssignmentRecord[]
+    confirmedCount: number
+    reconfirmPendingCount: number
+    notesSet: Set<string>
+    minSen: number
+  }
+
+  const groupMap = new Map<string, GroupAccumulator>()
+  const accList: GroupAccumulator[] = []
+
+  // Single O(N) pass over calls with pre-indexed Map lookups and zero nested .filter() scans
+  for (const c of calls) {
+    if (c.cancelled_at) continue
+    const dayKey = toLocalDateKey(c.call_start) || 'UNSCHEDULED'
+    const startKey = toLocalHHMM(c.call_start, '00:00')
+    const endKey = toLocalHHMM(c.call_end, defaultCallEndTime)
+    let posLabel: string | null = null
+    let posKey: string
+    if (c.position_id != null) {
+      posKey = `pos:${c.position_id}`
+    } else if (c.required_skill_id != null) {
+      posKey = `sk:${c.required_skill_id}`
+    } else {
+      posLabel = resolvePositionLabel(c)
+      posKey = `lbl:${posLabel.toLowerCase()}`
+    }
+    const groupKey = `${dayKey}|${startKey}|${endKey}|${posKey}`
+
+    let acc = groupMap.get(groupKey)
+    if (!acc) {
+      acc = {
+        groupKey,
+        dayKey,
+        posLabel: posLabel ?? resolvePositionLabel(c),
+        primary: c,
+        calls: [],
+        callIds: [],
+        totalHeadcount: 0,
+        activeAsg: [],
+        confirmedCount: 0,
+        reconfirmPendingCount: 0,
+        notesSet: new Set<string>(),
+        minSen: Number.POSITIVE_INFINITY,
+      }
+      groupMap.set(groupKey, acc)
+      accList.push(acc)
+    }
+
+    const cid = String(c.id)
+    acc.calls.push(c)
+    acc.callIds.push(cid)
+    acc.totalHeadcount += Math.max(1, Number(c.headcount_needed) || 1)
+    const noteTrimmed = c.call_instructions ? String(c.call_instructions).trim() : ''
+    if (noteTrimmed) acc.notesSet.add(noteTrimmed)
+
+    const listForCall = asgMap.get(cid)
+    if (listForCall) {
+      for (const a of listForCall) {
+        const up = String(a.status || '').toUpperCase()
+        if (up !== 'OFFERED' && up !== 'CONFIRMED' && up !== 'ACCEPTED') continue
+        acc.activeAsg.push(a)
+        if (up === 'CONFIRMED' || up === 'ACCEPTED') acc.confirmedCount++
+        if (a.needs_reconfirmation === true && !a.reconfirmation_sent_at) acc.reconfirmPendingCount++
+        if (sortMode === 'DISPATCH') {
+          const sen = getAsgSen(a)
+          if (sen < acc.minSen) acc.minSen = sen
         }
       }
     }
-    const confirmedCount = activeAsg.filter((a) =>
-      ['CONFIRMED', 'ACCEPTED'].includes(String(a.status || '').toUpperCase())
-    ).length
-    const reconfirmPendingCount = activeAsg.filter((a) => isAssignmentNeedingReconfirmation(a)).length
-    const mergedNotes = Array.from(
-      new Set(list.map((x) => String(x.call_instructions || '').trim()).filter(Boolean))
-    ).join(' | ')
-
-    out.push({
-      ...primary,
-      headcount_needed: totalHeadcount,
-      call_instructions: mergedNotes || primary.call_instructions || null,
-      _rowKey: `grp:${groupKey}`,
-      _dayKey: toLocalDateKey(primary.call_start) || 'UNSCHEDULED',
-      _groupedCalls: list,
-      _groupedCallIds: callIds,
-      _origHeadcount: totalHeadcount,
-      _activeAssignments: activeAsg,
-      _confirmedCount: confirmedCount,
-      _reconfirmPendingCount: reconfirmPendingCount,
-    })
   }
 
-  const getAsgSen = (asg: CallAssignmentRecord) => {
-    const rawCm = (asg as { crew_members?: { sen_number?: number | string | null } | Array<{ sen_number?: number | string | null }> | null }).crew_members; const cm = Array.isArray(rawCm) ? rawCm[0] : rawCm
-    return cm?.sen_number != null && Number.isFinite(Number(cm.sen_number)) ? Number(cm.sen_number) : Number.POSITIVE_INFINITY
-  }
   if (sortMode === 'DISPATCH') {
-    for (const g of out) g._activeAssignments.sort((a, b) => getAsgSen(a) - getAsgSen(b))
+    for (const acc of accList) {
+      if (acc.activeAsg.length > 1) {
+        acc.activeAsg.sort((a, b) => getAsgSen(a) - getAsgSen(b))
+      }
+    }
   }
-  return out.sort((a, b) => {
-    const aL = resolvePositionLabel(a)
-    const bL = resolvePositionLabel(b)
+
+  accList.sort((a, b) => {
     if (sortMode === 'POSITION') {
-      return aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
+      return (
+        a.posLabel.localeCompare(b.posLabel) ||
+        String(a.primary.call_start || '').localeCompare(String(b.primary.call_start || ''))
+      )
     }
     if (sortMode === 'DISPATCH') {
-      const sa = a._activeAssignments.length > 0 ? getAsgSen(a._activeAssignments[0]) : Number.POSITIVE_INFINITY
-      const sb = b._activeAssignments.length > 0 ? getAsgSen(b._activeAssignments[0]) : Number.POSITIVE_INFINITY
-      if (sa !== sb) return sa - sb
+      if (a.minSen !== b.minSen) return a.minSen - b.minSen
     }
-    return String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
+    return (
+      String(a.primary.call_start || '').localeCompare(String(b.primary.call_start || '')) ||
+      a.posLabel.localeCompare(b.posLabel)
+    )
   })
+
+  const out: ConsolidatedCallGroup[] = new Array(accList.length)
+  for (let i = 0; i < accList.length; i++) {
+    const acc = accList[i]
+    const mergedNotes = acc.notesSet.size > 0 ? Array.from(acc.notesSet).join(' | ') : ''
+    out[i] = {
+      ...acc.primary,
+      headcount_needed: acc.totalHeadcount,
+      call_instructions: mergedNotes || acc.primary.call_instructions || null,
+      _rowKey: `grp:${acc.groupKey}`,
+      _dayKey: acc.dayKey,
+      _groupedCalls: acc.calls,
+      _groupedCallIds: acc.callIds,
+      _origHeadcount: acc.totalHeadcount,
+      _activeAssignments: acc.activeAsg,
+      _confirmedCount: acc.confirmedCount,
+      _reconfirmPendingCount: acc.reconfirmPendingCount,
+    }
+  }
+  return out
 }
 
 /**

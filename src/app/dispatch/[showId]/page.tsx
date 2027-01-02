@@ -113,6 +113,7 @@ const supabase = createClient(
 )
 
 const EMPTY_STRING_ARRAY: string[] = []
+const EMPTY_DISPLAY_ROWS: DispatchDisplayRow[] = []
 
 interface ShowRecord {
   id: string
@@ -1132,57 +1133,123 @@ function ShowDispatchInner() {
 
   const hasMoreDays = false
 
+  // Dual-mode cache so toggling Individual <-> Bulk reuses previously computed rows in 0ms
+  const displayRowsCacheRef = useRef<{
+    deps: unknown[] | null
+    INDIVIDUAL?: DisplayDispatchRow[]
+    GROUPED?: DisplayDispatchRow[]
+  }>({ deps: null })
+
   const displayRows: DisplayDispatchRow[] = useMemo(() => {
+    const cacheDeps = [
+      calls,
+      assignmentsByCallId,
+      groupMode,
+      dispatchSortMode,
+      crewMap,
+      resolvePositionLabel,
+      defaultCallEndTime,
+    ]
+    const prevDeps = displayRowsCacheRef.current.deps
+    const depsMatch =
+      prevDeps !== null &&
+      prevDeps.length === cacheDeps.length &&
+      cacheDeps.every((d, i) => Object.is(d, prevDeps[i]))
+
+    if (!depsMatch) {
+      displayRowsCacheRef.current = { deps: cacheDeps }
+    } else {
+      const cached = displayRowsCacheRef.current[fillMode]
+      if (cached) return cached
+    }
+
+    const t0 = performance.now()
+    let result: DisplayDispatchRow[]
     if (fillMode === 'GROUPED') {
-      return buildConsolidatedCallGroups(
+      result = buildConsolidatedCallGroups(
         calls,
         assignments,
         resolvePositionLabel,
         groupMode,
         defaultCallEndTime,
-        assignmentsByCallId
+        assignmentsByCallId,
+        crewMap
       )
+    } else {
+      // Precompute position label and min seniority once per call in O(N) before sorting
+      const posLabelByCallId = new Map<string, string>()
+      const minSenByCallId = new Map<string, number>()
+      const needMinSen = groupMode === 'DISPATCH' && dispatchSortMode !== 'CALL_LIST'
+      for (let i = 0; i < calls.length; i++) {
+        const c = calls[i]
+        const cid = String(c.id)
+        posLabelByCallId.set(cid, resolvePositionLabel(c))
+        if (needMinSen) {
+          const list = assignmentsByCallId.get(cid)
+          let min = Number.POSITIVE_INFINITY
+          if (list) {
+            for (let j = 0; j < list.length; j++) {
+              const asg = list[j]
+              const emp = asg.employee_id ? crewMap.get(String(asg.employee_id)) : null
+              const s =
+                emp?.sen_number != null && Number.isFinite(Number(emp.sen_number))
+                  ? Number(emp.sen_number)
+                  : Number.POSITIVE_INFINITY
+              if (s < min) min = s
+            }
+          }
+          minSenByCallId.set(cid, min)
+        }
+      }
+
+      const sorted = [...calls].sort((a, b) => {
+        const aId = String(a.id)
+        const bId = String(b.id)
+        const aL = posLabelByCallId.get(aId) ?? ''
+        const bL = posLabelByCallId.get(bId) ?? ''
+        if (groupMode === 'POSITION') {
+          return aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
+        }
+        if (needMinSen) {
+          const sa = minSenByCallId.get(aId) ?? Number.POSITIVE_INFINITY
+          const sb = minSenByCallId.get(bId) ?? Number.POSITIVE_INFINITY
+          if (sa !== sb) return sa - sb
+        }
+        return String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
+      })
+
+      const out: IndividualSlotRow[] = []
+      for (let i = 0; i < sorted.length; i++) {
+        const c = sorted[i]
+        const cid = String(c.id)
+        const qty = Math.max(1, Number(c.headcount_needed) || 1)
+        const cAsg = assignmentsByCallId.get(cid) ?? []
+        const dayKey = toLocalDateKey(c.call_start) || 'UNSCHEDULED'
+        const groupedCalls = [c]
+        const groupedCallIds = [cid]
+        for (let idx = 0; idx < qty; idx++) {
+          out.push({
+            ...c,
+            _rowKey: `${cid}-${idx}`,
+            _dayKey: dayKey,
+            _slotIndex: idx,
+            _slotLabel: qty > 1 ? `#${idx + 1}/${qty}` : '',
+            _slotAsg: cAsg[idx] ? [cAsg[idx]] : [],
+            headcount_needed: 1,
+            _origHeadcount: qty,
+            _groupedCalls: groupedCalls,
+            _groupedCallIds: groupedCallIds,
+          })
+        }
+      }
+      result = out
     }
-    const getCallMinSen = (c: LaborCallRecord) => {
-      const list = assignmentsByCallId.get(String(c.id)) ?? []
-      let min = Number.POSITIVE_INFINITY
-      for (const asg of list) {
-        const emp = asg.employee_id ? crewMap.get(String(asg.employee_id)) : null
-        const s = emp?.sen_number != null && Number.isFinite(Number(emp.sen_number)) ? Number(emp.sen_number) : Number.POSITIVE_INFINITY
-        if (s < min) min = s
-      }
-      return min
-    }
-    const sorted = [...calls].sort((a, b) => {
-      const aL = resolvePositionLabel(a)
-      const bL = resolvePositionLabel(b)
-      if (groupMode === 'POSITION') {
-        return aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
-      }
-      if (groupMode === 'DISPATCH' && dispatchSortMode !== 'CALL_LIST') {
-        const sa = getCallMinSen(a)
-        const sb = getCallMinSen(b)
-        if (sa !== sb) return sa - sb
-      }
-      return String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
-    })
-    return sorted.flatMap((c): IndividualSlotRow[] => {
-      const qty = Math.max(1, Number(c.headcount_needed) || 1)
-      const cAsg = assignmentsByCallId.get(String(c.id)) ?? []
-      const dayKey = toLocalDateKey(c.call_start) || 'UNSCHEDULED'
-      return Array.from({ length: qty }, (_, idx) => ({
-        ...c,
-        _rowKey: `${c.id}-${idx}`,
-        _dayKey: dayKey,
-        _slotIndex: idx,
-        _slotLabel: qty > 1 ? `#${idx + 1}/${qty}` : '',
-        _slotAsg: cAsg[idx] ? [cAsg[idx]] : [],
-        headcount_needed: 1,
-        _origHeadcount: qty,
-        _groupedCalls: [c],
-        _groupedCallIds: [String(c.id)],
-      }))
-        })
+
+    displayRowsCacheRef.current[fillMode] = result
+    console.info(
+      `[Dispatch Rows] built ${fillMode} (${calls.length} calls -> ${result.length} rows) in ${(performance.now() - t0).toFixed(2)}ms`
+    )
+    return result
   }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, dispatchSortMode, crewMap, resolvePositionLabel, defaultCallEndTime])
   const filteredDisplayRows = useMemo(() => {
     const q = callSearch.trim().toLowerCase()
@@ -2795,11 +2862,57 @@ function ShowDispatchInner() {
 
   const isDispatchLockedBySteward = Boolean(derivedStewardName) && !userPerms.isAdmin
   const handleChangeFillMode = useCallback((m: 'INDIVIDUAL' | 'GROUPED') => {
+    const t0 = performance.now()
     startDayTransition(() => {
       setFillMode(m)
-      setAfSelectedKeys(new Set())
+      setAfSelectedKeys((prev) => (prev.size === 0 ? prev : new Set()))
     })
-  }, [])
+    if (typeof requestAnimationFrame !== 'undefined') {
+      requestAnimationFrame(() => {
+        console.info(
+          `[Dispatch Toggle] fillMode -> ${m} painted in ${(performance.now() - t0).toFixed(2)}ms`
+        )
+      })
+    }
+  }, [startDayTransition])
+
+  const dayTableHandlersRef = useRef({
+    cloneDayQuick,
+    setAsgStatus,
+    markReconfirmed,
+    removeAssignmentCompletely,
+    handleConfirmRow,
+    cloneSingleOrGroup,
+    deleteCallRow,
+    runAutofillRows,
+  })
+  dayTableHandlersRef.current = {
+    cloneDayQuick,
+    setAsgStatus,
+    markReconfirmed,
+    removeAssignmentCompletely,
+    handleConfirmRow,
+    cloneSingleOrGroup,
+    deleteCallRow,
+    runAutofillRows,
+  }
+  const stableCloneDayQuick = useCallback((d: string) => void dayTableHandlersRef.current.cloneDayQuick(d), [])
+  const stableSetAsgStatus = useCallback(
+    (asg: CallAssignmentRecord, st: 'offered' | 'confirmed' | 'passed' | 'declined' | 'day_off') =>
+      void dayTableHandlersRef.current.setAsgStatus(asg, st),
+    []
+  )
+  const stableMarkReconfirmed = useCallback((asg: CallAssignmentRecord) => void dayTableHandlersRef.current.markReconfirmed(asg), [])
+  const stableRemoveAssignment = useCallback((asg: CallAssignmentRecord) => void dayTableHandlersRef.current.removeAssignmentCompletely(asg), [])
+  const stableConfirmRow = useCallback((r: DispatchDisplayRow) => void dayTableHandlersRef.current.handleConfirmRow(r), [])
+  const stableCloneRow = useCallback((r: DispatchDisplayRow) => void dayTableHandlersRef.current.cloneSingleOrGroup(r), [])
+  const stableDeleteRow = useCallback((r: DispatchDisplayRow) => void dayTableHandlersRef.current.deleteCallRow(r), [])
+  const handleAutofillSingleRow = useCallback(
+    (r: DispatchDisplayRow) => {
+      void dayTableHandlersRef.current.runAutofillRows([r])
+    },
+    []
+  )
 
   const handleNotifyChecked = useCallback(() => {
     if (selectedCheckedEmpIds.length > 0) {
@@ -2823,14 +2936,6 @@ function ShowDispatchInner() {
     setAdvCloneDefaultDay(d)
     setAdvCloneOpen(true)
   }, [])
-
-  const handleAutofillSingleRow = useCallback(
-    (r: DispatchDisplayRow) => {
-      void runAutofillRows([r])
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [runAutofillRows]
-  )
 
   const handleOpenBatchNotify = useCallback(
     (asg: CallAssignmentRecord) => {
@@ -3872,7 +3977,7 @@ function ShowDispatchInner() {
         )}
         {visibleDays.map((dayStr, idx) => {
           const dayIdx = showDays.indexOf(dayStr) >= 0 ? showDays.indexOf(dayStr) : idx
-          const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? [])
+          const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? EMPTY_DISPLAY_ROWS)
           const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : dayLabelFmt.format(new Date(dayStr + 'T12:00:00'))
           return (
             <div key={dayStr} className="space-y-2">
@@ -3911,20 +4016,20 @@ function ShowDispatchInner() {
               resolvePositionLabel={resolvePositionLabel}
               onToggleAllDayAf={handleToggleAllDayAf}
               onToggleAfRow={toggleAfRow}
-              onCloneDayQuick={cloneDayQuick}
+              onCloneDayQuick={stableCloneDayQuick}
               onOpenAdvClone={handleOpenAdvClone}
               onOpenTimeEdit={setTimeEditTarget}
               onChangeCallPosition={handleCallPositionChange}
               onSelectEmployee={setSelectedEmpId}
-              onSetAsgStatus={setAsgStatus}
-              onMarkReconfirmed={markReconfirmed}
+              onSetAsgStatus={stableSetAsgStatus}
+              onMarkReconfirmed={stableMarkReconfirmed}
               onOpenBatchNotify={handleOpenBatchNotify}
-              onRemoveAssignment={removeAssignmentCompletely}
+              onRemoveAssignment={stableRemoveAssignment}
               onOpenAssignDrawer={openAssignDrawerForRow}
               onAutofillSingleRow={handleAutofillSingleRow}
-              onConfirmRow={handleConfirmRow}
-              onCloneRow={cloneSingleOrGroup}
-              onDeleteRow={deleteCallRow}
+              onConfirmRow={stableConfirmRow}
+              onCloneRow={stableCloneRow}
+              onDeleteRow={stableDeleteRow}
             />
             </div>
           )

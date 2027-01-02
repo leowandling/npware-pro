@@ -1,7 +1,17 @@
 import {
+  buildCandidateStatusIndex,
   compareByReferralTierAndSeniority,
+  resolveCandidateStatus,
+  resolvePreferredContactChannel,
+  type CallAssignmentRecord,
+  type CandidateStatusBadgeInfo,
+  type CandidateStatusIndex,
   type CandidateStatusKind,
+  type ContactChannelInfo,
   type CrewMemberRecord,
+  type EmployeeBlackoutRecord,
+  type EmployeeUnavailabilityRecord,
+  type LaborCallRecord,
 } from '@/lib/dispatchCandidates'
 
 export type WishlistStatus = 'wished' | 'ignored' | null
@@ -353,4 +363,288 @@ export function matchesNaturalDispatchQuery(
   }
 
   return true
+}
+
+export type DispatchCandidateSortKey =
+  | 'TIER'
+  | 'BEST_FIT'
+  | 'SEN'
+  | 'NAME'
+  | 'NOTES'
+  | 'WISHLIST'
+  | 'LOCATION'
+  | 'PART'
+
+export interface DispatchCandidateRow extends CrewMemberRecord {
+  tier: number
+  statusInfo: CandidateStatusBadgeInfo
+  contactChannel: ContactChannelInfo
+  isDnd: boolean
+  partPct: number | null
+  wishlistStatus: WishlistStatus
+  venueShiftCount: number
+  workedVenueNames: string[]
+  bestFitScore: number
+  bestFitReasons: string[]
+}
+
+export interface BuildDispatchCandidatesParams {
+  crew: CrewMemberRecord[]
+  requiredSkillId: string | number | null
+  showOverhires?: boolean
+  skillToEmpMap: Map<string, Set<string>>
+  skillTierMap: Map<string, number>
+  assignedEmpSet: Set<string>
+  callId: string
+  targetCallIdSet: Set<string>
+  currentShowId?: string | number | null
+  currentShowName?: string | null
+  targetWindow: { startMs: number; endMs: number; dateKey: string }
+  assignments: CallAssignmentRecord[]
+  allShowCalls: LaborCallRecord[]
+  allAssignments: CallAssignmentRecord[]
+  callById: Map<string, LaborCallRecord>
+  blackouts: EmployeeBlackoutRecord[]
+  unavailabilities: EmployeeUnavailabilityRecord[]
+  defaultCallEndTime?: string
+  employerName?: string | null
+  venueName?: string | null
+  wishlistByCrewId?: Record<string, WishlistStatus>
+  venueShiftCounts?: Record<string, number>
+  workedVenuesByCrewId?: Record<string, string[]>
+  preindexed?: CandidateStatusIndex
+}
+
+/**
+ * Builds the full eligibility, availability status, contact channel, participation %,
+ * and Best-Fit score rows for all skill-qualified crew members on a target call.
+ * Uses O(1) pre-indexed maps so opening the drawer on a 1,500+ crew / 780+ call show
+ * completes in a few milliseconds instead of scanning assignments per crew member.
+ */
+export function buildDispatchCandidates(
+  params: BuildDispatchCandidatesParams
+): DispatchCandidateRow[] {
+  const {
+    crew,
+    requiredSkillId,
+    showOverhires = true,
+    skillToEmpMap,
+    skillTierMap,
+    assignedEmpSet,
+    callId,
+    targetCallIdSet,
+    currentShowId,
+    currentShowName,
+    targetWindow,
+    assignments,
+    allShowCalls,
+    allAssignments,
+    callById,
+    blackouts,
+    unavailabilities,
+    defaultCallEndTime = '23:59',
+    employerName,
+    venueName,
+    wishlistByCrewId = {},
+    venueShiftCounts = {},
+    workedVenuesByCrewId = {},
+  } = params
+
+  const preindexed =
+    params.preindexed ??
+    buildCandidateStatusIndex({
+      allShowCalls,
+      allAssignments,
+      assignments,
+      blackouts,
+      unavailabilities,
+      defaultCallEndTime,
+    })
+
+  const enforceSkill = Boolean(requiredSkillId)
+  const requiredEmpSet = enforceSkill ? skillToEmpMap.get(String(requiredSkillId)) : null
+  const empNeedle = employerName ? String(employerName).toUpperCase().slice(0, 6) : ''
+  const venNeedle = venueName ? String(venueName).toUpperCase().slice(0, 6) : ''
+  const out: DispatchCandidateRow[] = []
+
+  for (let i = 0; i < crew.length; i++) {
+    const w = crew[i]
+    if (w.active === false) continue
+    if (!showOverhires && Boolean(w.is_overhire)) continue
+    const wid = String(w.id)
+    if (enforceSkill && !requiredEmpSet?.has(wid)) continue
+    if (assignedEmpSet.has(wid)) continue
+
+    const statusInfo = resolveCandidateStatus({
+      employeeId: wid,
+      callId,
+      targetCallIdSet,
+      currentShowId,
+      currentShowName,
+      targetWindow,
+      assignments,
+      allAssignments,
+      callById,
+      blackouts,
+      unavailabilities,
+      defaultCallEndTime,
+      preindexed,
+    })
+
+    const contactChannel = resolvePreferredContactChannel(w)
+    const noteUpper = w.cs_notes ? String(w.cs_notes).toUpperCase() : ''
+    const isDnd =
+      Boolean(noteUpper) &&
+      noteUpper.includes('DND') &&
+      ((Boolean(empNeedle) && noteUpper.includes(empNeedle)) ||
+        (Boolean(venNeedle) && noteUpper.includes(venNeedle)))
+
+    const empHist = preindexed.allAssignmentsByEmpId.get(wid)
+    let yesCnt = 0
+    let totCnt = 0
+    if (empHist) {
+      for (let j = 0; j < empHist.length; j++) {
+        const up = String(empHist[j].status || '').toUpperCase()
+        if (up === 'CONFIRMED' || up === 'ACCEPTED') {
+          yesCnt++
+          totCnt++
+        } else if (up === 'PASSED' || up === 'DECLINED' || up === 'DAY_OFF') {
+          totCnt++
+        }
+      }
+    }
+    const partPct = totCnt > 0 ? Math.round((yesCnt / totCnt) * 10000) / 100 : null
+    const wishlistStatus: WishlistStatus = wishlistByCrewId[wid] ?? null
+    const venueShiftCount = Number(venueShiftCounts[wid] || 0)
+    const workedVenueNames = workedVenuesByCrewId[wid] || []
+    const tier = skillTierMap.get(wid) || 1
+    const bestFit = scoreBestFitCandidate({
+      is_overhire: w.is_overhire,
+      tier,
+      sen_number: w.sen_number,
+      statusKind: statusInfo.kind,
+      wishlistStatus,
+      venueShiftCount,
+      partPct,
+      isDnd,
+    })
+
+    out.push({
+      ...w,
+      tier,
+      statusInfo,
+      contactChannel,
+      isDnd,
+      partPct,
+      wishlistStatus,
+      venueShiftCount,
+      workedVenueNames,
+      bestFitScore: bestFit.score,
+      bestFitReasons: bestFit.reasons,
+    })
+  }
+
+  return out
+}
+
+export interface RankDispatchCandidatesParams {
+  listFilter: string
+  listToEmpSetMap: Map<string, Set<string>>
+  floatListId?: string
+  parsedSearch: ParsedDispatchQuery
+  sortBy: DispatchCandidateSortKey
+  sortDir: 'ASC' | 'DESC'
+  dispatchSortMode?: 'SENIORITY' | 'CALL_LIST' | string
+}
+
+/**
+ * Filters and ranks already-eligible candidates by referral list, natural-language query,
+ * and sort mode without recomputing eligibility, double-bookings, or Best-Fit scores.
+ */
+export function rankDispatchCandidates(
+  baseCandidates: DispatchCandidateRow[],
+  params: RankDispatchCandidatesParams
+): DispatchCandidateRow[] {
+  const {
+    listFilter,
+    listToEmpSetMap,
+    floatListId,
+    parsedSearch,
+    sortBy,
+    sortDir,
+    dispatchSortMode = 'SENIORITY',
+  } = params
+
+  const activeListEmpSet =
+    listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
+      ? listToEmpSetMap.get(String(listFilter)) ?? new Set<string>()
+      : null
+  const floatListEmpSet = floatListId ? listToEmpSetMap.get(String(floatListId)) ?? null : null
+  const hasSearch = Boolean(parsedSearch.rawQuery)
+
+  const filtered: DispatchCandidateRow[] = []
+  for (let i = 0; i < baseCandidates.length; i++) {
+    const w = baseCandidates[i]
+    if (listFilter === 'MEMBER' && w.is_overhire) continue
+    if (listFilter === 'OVERHIRE' && !w.is_overhire) continue
+    if (activeListEmpSet && !activeListEmpSet.has(String(w.id))) continue
+    if (hasSearch && !matchesNaturalDispatchQuery(w, parsedSearch)) continue
+    filtered.push(w)
+  }
+
+  const mult = sortDir === 'ASC' ? 1 : -1
+  filtered.sort((a, b) => {
+    if (floatListEmpSet) {
+      const aIn = floatListEmpSet.has(String(a.id))
+      const bIn = floatListEmpSet.has(String(b.id))
+      if (aIn !== bIn) return aIn ? -1 : 1
+    }
+    if (sortBy === 'BEST_FIT') return compareBestFitCandidates(a, b)
+    if (sortBy === 'NAME') {
+      const d = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(
+        `${b.last_name || ''} ${b.first_name || ''}`
+      )
+      return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+    }
+    if (sortBy === 'NOTES') {
+      const an = String(a.cs_notes || '').trim()
+      const bn = String(b.cs_notes || '').trim()
+      if (Boolean(an) !== Boolean(bn)) return an ? -1 : 1
+      const d = an.localeCompare(bn)
+      return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+    }
+    if (sortBy === 'WISHLIST') {
+      const rank = (s: WishlistStatus) => (s === 'wished' ? 0 : s === 'ignored' ? 2 : 1)
+      const d = rank(a.wishlistStatus) - rank(b.wishlistStatus)
+      return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+    }
+    if (sortBy === 'LOCATION') {
+      const al = `${a.city || ''} ${a.postal_code || ''}`.trim()
+      const bl = `${b.city || ''} ${b.postal_code || ''}`.trim()
+      if (Boolean(al) !== Boolean(bl)) return al ? -1 : 1
+      const d = al.localeCompare(bl)
+      return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
+    }
+    if (sortBy === 'PART') {
+      const ap = a.partPct ?? -1
+      const bp = b.partPct ?? -1
+      if (ap !== bp) return (ap - bp) * mult
+      return compareByReferralTierAndSeniority(a, b)
+    }
+    if (sortBy === 'SEN') {
+      const senDiff = ((a.sen_number ?? 99999) - (b.sen_number ?? 99999)) * mult
+      return senDiff !== 0 ? senDiff : compareByReferralTierAndSeniority(a, b)
+    }
+    if (dispatchSortMode === 'CALL_LIST') {
+      const tierDiff = (a.tier || 1) - (b.tier || 1)
+      if (tierDiff !== 0) return tierDiff
+      const nameDiff = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(
+        `${b.last_name || ''} ${b.first_name || ''}`
+      )
+      if (nameDiff !== 0) return nameDiff
+    }
+    return compareByReferralTierAndSeniority(a, b)
+  })
+
+  return filtered
 }

@@ -1,8 +1,9 @@
 'use client'
-import { memo, startTransition, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { createClient } from '@supabase/supabase-js'
 import type { DispatchSortMode } from '@/lib/swrCache'
-import { AlertTriangle, Ban, BellRing, CheckCircle2, Clock, Lock, Mail, MessageSquare, Phone, Sparkles, Trash2 } from 'lucide-react'
+import { Ban, BellRing, CheckCircle2, Clock, Lock, Mail, MessageSquare, Phone, Sparkles, Trash2 } from 'lucide-react'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
 import { HelpBubble } from '@/components/HelpBubble'
 import {
@@ -17,17 +18,16 @@ import {
   type LaborCallRecord,
   type LabelListRecord,
   type LabelMemberRecord,
-  compareByReferralTierAndSeniority,
+  buildCandidateStatusIndex,
   distributeAssignmentsToCalls,
   resolveCallWindow,
-  resolveCandidateStatus,
-  resolvePreferredContactChannel,
 } from '@/lib/dispatchCandidates'
 import {
-  compareBestFitCandidates,
-  matchesNaturalDispatchQuery,
+  buildDispatchCandidates,
   parseNaturalDispatchQuery,
-  scoreBestFitCandidate,
+  rankDispatchCandidates,
+  type DispatchCandidateRow,
+  type DispatchCandidateSortKey,
   type WishlistStatus,
 } from '@/lib/dispatchRanking'
 
@@ -182,7 +182,326 @@ const ContactChannelPill = memo(function ContactChannelPill({ channel }: { chann
   )
 })
 
-export function CallAssignDrawer({
+const CANDIDATE_ROW_HEIGHT = 78
+const CANDIDATE_ROW_GAP = 6
+const CANDIDATE_NOTE_EDIT_HEIGHT = 132
+
+interface CandidateVirtualRowProps {
+  w: DispatchCandidateRow
+  wid: string
+  picked: boolean
+  isVacationBlocked: boolean
+  isBookedConflict: boolean
+  slotsFull: boolean
+  canBulkSelect: boolean
+  neededRemaining: number
+  tierBadgeLabel: string
+  activeSpecialListId: string
+  inActiveList: boolean
+  sortBy: DispatchCandidateSortKey
+  saving: boolean
+  isEditingNote: boolean
+  noteDraft: string
+  isSavingNote: boolean
+  displayNote: string
+  onTogglePick: (id: string) => void
+  onToggleListMember: (empId: string, listId: string) => void
+  onInspectEmployee?: (empId: string) => void
+  onRecordOne: (empId: string, st: 'offered' | 'confirmed' | 'passed' | 'day_off') => void
+  onStartEditNote: (wid: string, initialText: string) => void
+  onChangeNoteDraft: (val: string) => void
+  onSaveCsNote: (wid: string) => void
+  onCancelEditNote: () => void
+}
+
+const CandidateVirtualRow = memo(function CandidateVirtualRow({
+  w,
+  wid,
+  picked,
+  isVacationBlocked,
+  isBookedConflict,
+  slotsFull,
+  canBulkSelect,
+  neededRemaining,
+  tierBadgeLabel,
+  activeSpecialListId,
+  inActiveList,
+  sortBy,
+  saving,
+  isEditingNote,
+  noteDraft,
+  isSavingNote,
+  displayNote,
+  onTogglePick,
+  onToggleListMember,
+  onInspectEmployee,
+  onRecordOne,
+  onStartEditNote,
+  onChangeNoteDraft,
+  onSaveCsNote,
+  onCancelEditNote,
+}: CandidateVirtualRowProps) {
+  return (
+    <div
+      onClick={() => {
+        if (canBulkSelect) onTogglePick(wid)
+      }}
+      className={`grid h-full grid-cols-12 items-center gap-2 rounded border px-2 py-1.5 transition ${
+        picked
+          ? 'cursor-pointer border-cyan-400 bg-cyan-950/60'
+          : isVacationBlocked
+            ? 'cursor-not-allowed border-amber-500/50 bg-slate-950/75 opacity-85'
+            : isBookedConflict
+              ? 'border-rose-500/50 bg-slate-900/75 hover:border-rose-400/70'
+              : 'cursor-pointer border-slate-800 bg-slate-900/90 hover:border-slate-700'
+      }`}
+    >
+      {/* List Tier, Checkbox & Seniority */}
+      <div className="col-span-2 flex items-center gap-1.5 font-mono text-[11px]">
+        <input
+          type="checkbox"
+          checked={picked}
+          disabled={!canBulkSelect}
+          title={
+            isVacationBlocked
+              ? 'Blocked: Active Vacation / Day Off'
+              : isBookedConflict
+                ? 'Booked on overlapping call — use row Confirm/Offer to explicitly override'
+                : slotsFull
+                  ? `All ${neededRemaining} open slot(s) selected`
+                  : 'Select for bulk Offer/Confirm'
+          }
+          onChange={() => {}}
+          className="disabled:cursor-not-allowed disabled:opacity-40"
+        />
+        {activeSpecialListId && (
+          <button
+            type="button"
+            onClick={(ev) => {
+              ev.stopPropagation()
+              onToggleListMember(wid, activeSpecialListId)
+            }}
+            title="Toggle on active special list"
+            className={`rounded px-1 text-[11px] font-bold ${
+              inActiveList ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
+            }`}
+          >
+            {inActiveList ? '\u2605' : '\u2606'}
+          </button>
+        )}
+        <div className="min-w-0 leading-tight">
+          <div className="font-bold text-amber-400">#{w.sen_number ?? '—'}</div>
+          <div
+            className="truncate text-[9px] font-semibold text-cyan-300/90"
+            title={`${tierBadgeLabel} · Tier ${w.tier}`}
+          >
+            {tierBadgeLabel} &bull; T{w.tier}
+          </div>
+        </div>
+      </div>
+
+      {/* Candidate Identity + Preferred Contact Pill + Quick Actions */}
+      <div className="col-span-4 flex min-w-0 items-center justify-between gap-3 pr-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            {onInspectEmployee ? (
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  onInspectEmployee(wid)
+                }}
+                title="View / Edit Employee"
+                className="truncate text-left font-bold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline"
+              >
+                {w.last_name}, {w.first_name}
+              </button>
+            ) : (
+              <span className="truncate font-bold text-white">
+                {w.last_name}, {w.first_name}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+            <ContactChannelPill channel={w.contactChannel} />
+            {(w.phone || w.email) && (
+              <span
+                className="max-w-[140px] truncate font-mono text-[10px] text-slate-300"
+                title={[w.phone, w.email].filter(Boolean).join(' • ')}
+              >
+                {w.contactChannel.kind === 'EMAIL' && w.email
+                  ? w.email
+                  : (w.phone || w.email)}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+            {w.venueShiftCount > 0 && (
+              <span className="rounded border border-indigo-400/50 bg-indigo-950/80 px-1 font-semibold text-indigo-200">
+                Venue {w.venueShiftCount}x
+              </span>
+            )}
+            {sortBy === 'BEST_FIT' && (
+              <span className="rounded border border-cyan-500/40 bg-cyan-950/90 px-1 font-mono font-bold text-cyan-300">
+                Fit {w.bestFitScore}
+              </span>
+            )}
+          </div>
+        </div>
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(ev) => ev.stopPropagation()}
+        >
+          <button
+            type="button"
+            disabled={saving || isVacationBlocked || neededRemaining <= 0}
+            onClick={() => onRecordOne(wid, 'confirmed')}
+            title={
+              isVacationBlocked
+                ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
+                : isBookedConflict
+                  ? `${w.statusInfo.label} — click to override double-booking`
+                  : 'Confirm candidate on this call'
+            }
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-35 ${
+              isBookedConflict
+                ? 'border border-rose-400/80 bg-rose-950 text-rose-200 hover:bg-rose-900'
+                : 'bg-emerald-600 text-white hover:bg-emerald-500'
+            }`}
+          >
+            {isBookedConflict ? 'Override' : 'Confirm'}
+          </button>
+          <button
+            type="button"
+            disabled={saving || isVacationBlocked || neededRemaining <= 0}
+            onClick={() => onRecordOne(wid, 'offered')}
+            title={
+              isVacationBlocked
+                ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
+                : isBookedConflict
+                  ? `${w.statusInfo.label} — click to override & offer`
+                  : 'Send work call offer'
+            }
+            className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            Offer
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onRecordOne(wid, 'passed')}
+            className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-yellow-200 hover:bg-slate-600 disabled:opacity-40"
+          >
+            Pass
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onRecordOne(wid, 'day_off')}
+            className="rounded border border-rose-900/70 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-rose-300/85 hover:bg-rose-950/80 disabled:opacity-40"
+          >
+            Decline
+          </button>
+        </div>
+      </div>
+
+      {/* Notes, Location & Participation Aligned Columns */}
+      <div className="col-span-4 grid min-w-0 grid-cols-12 items-start gap-1">
+        <div className="col-span-2 flex justify-center pt-0.5">
+          {w.wishlistStatus === 'wished' ? (
+            <span title="On Show Wishlist" className="rounded border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">WL</span>
+          ) : w.wishlistStatus === 'ignored' ? (
+            <span title="Ignored on Wishlist" className="rounded border border-slate-600 bg-slate-800 px-1 py-0.5 text-[9px] font-bold text-slate-400">IGN</span>
+          ) : (
+            <span className="text-[10px] text-slate-600">&mdash;</span>
+          )}
+        </div>
+        {isEditingNote ? (
+          <div className="col-span-4 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+            <textarea
+              rows={3}
+              autoFocus
+              value={noteDraft}
+              disabled={isSavingNote}
+              onChange={(e) => onChangeNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  onSaveCsNote(wid)
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  onCancelEditNote()
+                }
+              }}
+              className="w-full rounded border border-amber-500/70 bg-slate-950 px-1.5 py-1 text-[11px] leading-snug text-amber-100 focus:outline-none"
+            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={isSavingNote}
+                onClick={() => onSaveCsNote(wid)}
+                className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {isSavingNote ? 'Saving...' : 'Save'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingNote}
+                onClick={onCancelEditNote}
+                className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-600"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onStartEditNote(wid, displayNote)
+            }}
+            title={displayNote || 'Click to edit employee note'}
+            className={`col-span-4 line-clamp-2 cursor-pointer rounded px-1 py-0.5 text-left text-[11px] leading-snug whitespace-normal break-words hover:bg-slate-800/90 ${
+              w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'
+            }`}
+          >
+            {displayNote || <span className="italic text-slate-500">+ Add note</span>}
+          </button>
+        )}
+        <div
+          className="col-span-4 truncate font-mono text-[10px] text-cyan-200"
+          title={[w.city, w.postal_code].filter(Boolean).join(' ')}
+        >
+          {[w.city, w.postal_code].filter(Boolean).join(' ') || 'No City'}
+        </div>
+        <div className="col-span-2 flex justify-end font-mono text-[10px]">
+          <span
+            className={`rounded px-1.5 py-0.5 font-bold ${
+              w.partPct == null
+                ? 'bg-slate-800 text-slate-400'
+                : w.partPct >= 75
+                  ? 'bg-emerald-950 text-emerald-300'
+                  : w.partPct >= 40
+                    ? 'bg-amber-950 text-amber-300'
+                    : 'bg-rose-950 text-rose-300'
+            }`}
+          >
+            {w.partPct == null ? '?' : `${w.partPct}%`}
+          </span>
+        </div>
+      </div>
+
+      {/* 5-State Color-Coded Candidate Status Badge */}
+      <div className="col-span-2 flex min-w-0 items-center justify-end">
+        <CandidateStatusBadge status={w.statusInfo} />
+      </div>
+    </div>
+  )
+})
+
+export const CallAssignDrawer = memo(function CallAssignDrawer({
   call,
   show,
   employerName,
@@ -227,8 +546,19 @@ export function CallAssignDrawer({
     })()
     return () => { active = false }
   }, [labelLists.length])
-  const effectiveLabelLists = [...(labelLists.length > 0 ? labelLists : autoLists)].sort((a, b) => Number(a.sort_priority ?? 999) - Number(b.sort_priority ?? 999) || String(a.name).localeCompare(String(b.name)))
-  const effectiveLabelMembers = labelMembers.length > 0 ? labelMembers : autoMembers
+  const effectiveLabelLists = useMemo(
+    () =>
+      [...(labelLists.length > 0 ? labelLists : autoLists)].sort(
+        (a, b) =>
+          Number(a.sort_priority ?? 999) - Number(b.sort_priority ?? 999) ||
+          String(a.name).localeCompare(String(b.name))
+      ),
+    [labelLists, autoLists]
+  )
+  const effectiveLabelMembers = useMemo(
+    () => (labelMembers.length > 0 ? labelMembers : autoMembers),
+    [labelMembers, autoMembers]
+  )
   const [listFilter, setListFilter] = useState('ALL')
   const [appliedDefaultList, setAppliedDefaultList] = useState(false)
   useEffect(() => {
@@ -241,18 +571,19 @@ export function CallAssignDrawer({
     scope: string
     value: 'ALL' | CandidateStatusKind
   }>({ scope: callScopeKey, value: 'ALL' })
-  const [floatListId, setFloatListId] = useState('')
+  const [floatListId] = useState('')
   const [newListName, setNewListName] = useState('')
   const [showNewList, setShowNewList] = useState(false)
-  type SortKey = 'TIER' | 'BEST_FIT' | 'SEN' | 'NAME' | 'NOTES' | 'WISHLIST' | 'LOCATION' | 'PART'
-  const [sortBy, setSortBy] = useState<SortKey>('TIER')
+  const [sortBy, setSortBy] = useState<DispatchCandidateSortKey>('TIER')
   const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC')
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
   const [noteSavingId, setNoteSavingId] = useState<string | null>(null)
   const [localNotesById, setLocalNotesById] = useState<Record<string, string>>({})
-  const saveCsNote = async (crewId: string) => {
-    const trimmed = noteDraft.trim()
+  const noteDraftRef = useRef(noteDraft)
+  noteDraftRef.current = noteDraft
+  const saveCsNote = useCallback(async (crewId: string) => {
+    const trimmed = noteDraftRef.current.trim()
     setNoteSavingId(crewId)
     const { error } = await supabase.from('crew_members').update({ cs_notes: trimmed || null }).eq('id', crewId)
     setNoteSavingId(null)
@@ -263,8 +594,8 @@ export function CallAssignDrawer({
     setLocalNotesById((prev) => ({ ...prev, [crewId]: trimmed }))
     setEditingNoteId(null)
     appToast('Employee note saved.')
-  }
-  const toggleColSort = (key: SortKey, defaultDir: 'ASC' | 'DESC' = 'ASC') => {
+  }, [])
+  const toggleColSort = (key: DispatchCandidateSortKey, defaultDir: 'ASC' | 'DESC' = 'ASC') => {
     startTransition(() => {
       if (sortBy === key) setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
       else { setSortBy(key); setSortDir(defaultDir) }
@@ -325,6 +656,16 @@ export function CallAssignDrawer({
     [currentAssigned]
   )
 
+  // Pre-indexed O(1) crew deduplication & lookup map
+  const { uniqCrew, crewByIdMap } = useMemo(() => {
+    const map = new Map<string, CrewMemberRecord>()
+    for (let i = 0; i < crew.length; i++) {
+      const c = crew[i]
+      map.set(String(c.id), c)
+    }
+    return { uniqCrew: Array.from(map.values()), crewByIdMap: map }
+  }, [crew])
+
   // Pre-indexed O(1) bidirectional skill lookup maps + tier map
   const { skillToEmpMap, empToSkillMap, skillTierMap } = useMemo(() => {
     const s2e = new Map<string, Set<string>>()
@@ -368,24 +709,25 @@ export function CallAssignDrawer({
     return m
   }, [effectiveLabelMembers])
 
-  // Pre-indexed O(1) employee participation history map (eliminates O(N*A) scans)
-  const assignmentsByEmpId = useMemo(() => {
-    const m = new Map<string, CallAssignmentRecord[]>()
-    for (const a of allAssignments) {
-      const eid = String(a.employee_id)
-      const arr = m.get(eid)
-      if (arr) arr.push(a)
-      else m.set(eid, [a])
-    }
-    return m
-  }, [allAssignments])
-
   // Keep empToSkillMap referenced for future multi-skill diagnostics without lint warnings
   void empToSkillMap
 
   const callById = useMemo(
     () => new Map(allShowCalls.map((c) => [String(c.id), c])),
     [allShowCalls]
+  )
+
+  const preindexedStatus = useMemo(
+    () =>
+      buildCandidateStatusIndex({
+        allShowCalls,
+        allAssignments,
+        assignments,
+        blackouts,
+        unavailabilities,
+        defaultCallEndTime,
+      }),
+    [allShowCalls, allAssignments, assignments, blackouts, unavailabilities, defaultCallEndTime]
   )
 
   const targetWindow = useMemo(
@@ -401,166 +743,160 @@ export function CallAssignDrawer({
   const currentShowName =
     show && typeof show.project_name === 'string' ? show.project_name : null
 
-  // Base qualified candidates (locked to required skill/position when defined)
-  const qualifiedCandidates = useMemo(() => {
-    const enforceSkill = Boolean(requiredSkillId)
-    const requiredEmpSet = enforceSkill ? skillToEmpMap.get(String(requiredSkillId)) : null
-    const activeListEmpSet =
-      listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
-        ? listToEmpSetMap.get(String(listFilter)) ?? new Set<string>()
-        : null
-    const floatListEmpSet = floatListId ? listToEmpSetMap.get(String(floatListId)) ?? null : null
-    const uniqCrew = Array.from(new Map(crew.map((x) => [String(x.id), x])).values())
-
-    return uniqCrew
-      .filter((w) => {
-        const wid = String(w.id)
-        if (w.active === false) return false
-        if (enforceSkill && !requiredEmpSet?.has(wid)) return false
-        if (assignedEmpSet.has(wid)) return false
-        if (listFilter === 'MEMBER') return !w.is_overhire
-        if (listFilter === 'OVERHIRE') return Boolean(w.is_overhire)
-        if (activeListEmpSet) return activeListEmpSet.has(wid)
-        return true
-      })
-      .map((w) => {
-        const wid = String(w.id)
-        const statusInfo = resolveCandidateStatus({
-          employeeId: wid,
-          callId: callIdStr,
-          targetCallIds: targetCallIdSet,
-          currentShowId: call.show_id,
-          currentShowName,
-          targetWindow,
-          assignments,
-          allAssignments,
-          callById,
-          blackouts,
-          unavailabilities,
-          defaultCallEndTime,
-        })
-        const contactChannel = resolvePreferredContactChannel(w)
-        const noteUpper = String(w.cs_notes || '').toUpperCase()
-        const isDnd =
-          noteUpper.includes('DND') &&
-          ((Boolean(employerName) && noteUpper.includes(String(employerName).toUpperCase().slice(0, 6))) ||
-            (Boolean(venueName) && noteUpper.includes(String(venueName).toUpperCase().slice(0, 6))))
-
-        const empHist = assignmentsByEmpId.get(wid) || []
-        const yesCnt = empHist.filter((a) =>
-          ['CONFIRMED', 'ACCEPTED'].includes(String(a.status || '').toUpperCase())
-        ).length
-        const totCnt = empHist.filter((a) =>
-          ['CONFIRMED', 'ACCEPTED', 'PASSED', 'DECLINED', 'DAY_OFF'].includes(String(a.status || '').toUpperCase())
-        ).length
-        const partPct = totCnt > 0 ? Math.round((yesCnt / totCnt) * 10000) / 100 : null
-        const wishlistStatus: WishlistStatus = wishlistByCrewId[wid] ?? null
-        const venueShiftCount = Number(venueShiftCounts[wid] || 0)
-        const workedVenueNames = workedVenuesByCrewId[wid] || []
-        const tier = skillTierMap.get(wid) || 1
-        const bestFit = scoreBestFitCandidate({
-          is_overhire: w.is_overhire,
-          tier,
-          sen_number: w.sen_number,
-          statusKind: statusInfo.kind,
-          wishlistStatus,
-          venueShiftCount,
-          partPct,
-          isDnd,
-        })
-
-        return {
-          ...w,
-          tier,
-          statusInfo,
-          contactChannel,
-          isDnd,
-          partPct,
-          wishlistStatus,
-          venueShiftCount,
-          workedVenueNames,
-          bestFitScore: bestFit.score,
-          bestFitReasons: bestFit.reasons,
-        }
-      })
-      .filter((w) => matchesNaturalDispatchQuery(w, parsedSearch))
-      .sort((a, b) => {
-        if (floatListEmpSet) {
-          const aIn = floatListEmpSet.has(String(a.id))
-          const bIn = floatListEmpSet.has(String(b.id))
-          if (aIn !== bIn) return aIn ? -1 : 1
-        }
-        const mult = sortDir === 'ASC' ? 1 : -1
-        if (sortBy === 'BEST_FIT') return compareBestFitCandidates(a, b)
-        if (sortBy === 'NAME') {
-          const d = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(`${b.last_name || ''} ${b.first_name || ''}`)
-          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
-        }
-        if (sortBy === 'NOTES') {
-          const an = String(a.cs_notes || '').trim(), bn = String(b.cs_notes || '').trim()
-          if (Boolean(an) !== Boolean(bn)) return an ? -1 : 1
-          const d = an.localeCompare(bn)
-          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
-        }
-        if (sortBy === 'WISHLIST') {
-          const rank = (s: WishlistStatus) => (s === 'wished' ? 0 : s === 'ignored' ? 2 : 1)
-          const d = rank(a.wishlistStatus) - rank(b.wishlistStatus)
-          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
-        }
-        if (sortBy === 'LOCATION') {
-          const al = `${a.city || ''} ${a.postal_code || ''}`.trim(), bl = `${b.city || ''} ${b.postal_code || ''}`.trim()
-          if (Boolean(al) !== Boolean(bl)) return al ? -1 : 1
-          const d = al.localeCompare(bl)
-          return d !== 0 ? d * mult : compareByReferralTierAndSeniority(a, b)
-        }
-        if (sortBy === 'PART') {
-          const ap = a.partPct ?? -1, bp = b.partPct ?? -1
-          if (ap !== bp) return (ap - bp) * mult
-          return compareByReferralTierAndSeniority(a, b)
-        }
-        if (sortBy === 'SEN') {
-          const senDiff = ((a.sen_number ?? 99999) - (b.sen_number ?? 99999)) * mult
-          return senDiff !== 0 ? senDiff : compareByReferralTierAndSeniority(a, b)
-        }
-        if (dispatchSortMode === 'CALL_LIST') {
-          const tierDiff = (a.tier || 1) - (b.tier || 1)
-          if (tierDiff !== 0) return tierDiff
-          const nameDiff = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(`${b.last_name || ''} ${b.first_name || ''}`)
-          if (nameDiff !== 0) return nameDiff
-        }
-        return compareByReferralTierAndSeniority(a, b)
-      })
-  }, [
-    crew,
-    requiredSkillId,
+  // Monotonic crewVersion key incremented strictly when roster/eligibility data changes
+  const crewVersionRef = useRef(0)
+  const prevCrewInputsRef = useRef<unknown[] | null>(null)
+  const currentCrewInputs = [
+    uniqCrew,
     skillToEmpMap,
     skillTierMap,
-    listToEmpSetMap,
-    assignmentsByEmpId,
     assignedEmpSet,
-    listFilter,
-    parsedSearch,
-    sortBy,
-    sortDir,
-    dispatchSortMode,
-    callIdStr,
-    targetCallIdSet,
-    call.show_id,
-    currentShowName,
-    targetWindow,
-    assignments,
-    allAssignments,
+    preindexedStatus,
     callById,
-    blackouts,
-    unavailabilities,
+    targetWindow.startMs,
+    targetWindow.endMs,
+    targetWindow.dateKey,
     defaultCallEndTime,
-    floatListId,
     employerName,
     venueName,
     wishlistByCrewId,
     venueShiftCounts,
     workedVenuesByCrewId,
-  ])
+    currentShowName,
+  ]
+  if (
+    !prevCrewInputsRef.current ||
+    prevCrewInputsRef.current.length !== currentCrewInputs.length ||
+    currentCrewInputs.some((v, idx) => !Object.is(v, prevCrewInputsRef.current![idx]))
+  ) {
+    crewVersionRef.current += 1
+    prevCrewInputsRef.current = currentCrewInputs
+  }
+  const crewVersion = crewVersionRef.current
+  const targetCallKey = callScopeKey
+  const activeSkillFilter = requiredSkillId != null ? String(requiredSkillId) : ''
+  const showOverhires = listFilter !== 'MEMBER'
+
+  const eligibilityInputsRef = useRef({
+    uniqCrew,
+    requiredSkillId,
+    skillToEmpMap,
+    skillTierMap,
+    assignedEmpSet,
+    callIdStr,
+    targetCallIdSet,
+    showId: call.show_id,
+    currentShowName,
+    targetWindow,
+    assignments,
+    allShowCalls,
+    allAssignments,
+    callById,
+    blackouts,
+    unavailabilities,
+    defaultCallEndTime,
+    employerName,
+    venueName,
+    wishlistByCrewId,
+    venueShiftCounts,
+    workedVenuesByCrewId,
+    preindexedStatus,
+  })
+  eligibilityInputsRef.current = {
+    uniqCrew,
+    requiredSkillId,
+    skillToEmpMap,
+    skillTierMap,
+    assignedEmpSet,
+    callIdStr,
+    targetCallIdSet,
+    showId: call.show_id,
+    currentShowName,
+    targetWindow,
+    assignments,
+    allShowCalls,
+    allAssignments,
+    callById,
+    blackouts,
+    unavailabilities,
+    defaultCallEndTime,
+    employerName,
+    venueName,
+    wishlistByCrewId,
+    venueShiftCounts,
+    workedVenuesByCrewId,
+    preindexedStatus,
+  }
+
+  // Per-drawer cache keyed strictly on (targetCallKey, activeSkillFilter, showOverhires, crewVersion)
+  const eligibilityCacheRef = useRef<Map<string, DispatchCandidateRow[]>>(new Map())
+
+  const baseCandidates = useMemo(() => {
+    const cacheKey = `${targetCallKey}|${activeSkillFilter}|${showOverhires ? '1' : '0'}|${crewVersion}`
+    const cached = eligibilityCacheRef.current.get(cacheKey)
+    if (cached) return cached
+
+    const t0 = performance.now()
+    const inp = eligibilityInputsRef.current
+    const built = buildDispatchCandidates({
+      crew: inp.uniqCrew,
+      requiredSkillId: inp.requiredSkillId,
+      showOverhires,
+      skillToEmpMap: inp.skillToEmpMap,
+      skillTierMap: inp.skillTierMap,
+      assignedEmpSet: inp.assignedEmpSet,
+      callId: inp.callIdStr,
+      targetCallIdSet: inp.targetCallIdSet,
+      currentShowId: inp.showId,
+      currentShowName: inp.currentShowName,
+      targetWindow: inp.targetWindow,
+      assignments: inp.assignments,
+      allShowCalls: inp.allShowCalls,
+      allAssignments: inp.allAssignments,
+      callById: inp.callById,
+      blackouts: inp.blackouts,
+      unavailabilities: inp.unavailabilities,
+      defaultCallEndTime: inp.defaultCallEndTime,
+      employerName: inp.employerName,
+      venueName: inp.venueName,
+      wishlistByCrewId: inp.wishlistByCrewId,
+      venueShiftCounts: inp.venueShiftCounts,
+      workedVenuesByCrewId: inp.workedVenuesByCrewId,
+      preindexed: inp.preindexedStatus,
+    })
+    if (eligibilityCacheRef.current.size >= 16) {
+      eligibilityCacheRef.current.clear()
+    }
+    eligibilityCacheRef.current.set(cacheKey, built)
+    console.info(
+      `[CallAssignDrawer] buildDispatchCandidates key=${targetCallKey} crew=${inp.uniqCrew.length} -> ${built.length} eligible in ${(performance.now() - t0).toFixed(2)}ms`
+    )
+    return built
+  }, [targetCallKey, activeSkillFilter, showOverhires, crewVersion])
+
+  // Fast ranking/filtering pass (zero eligibility or double-booking recomputation on list/tab/sort/search changes)
+  const qualifiedCandidates = useMemo(
+    () =>
+      rankDispatchCandidates(baseCandidates, {
+        listFilter,
+        listToEmpSetMap,
+        floatListId,
+        parsedSearch,
+        sortBy,
+        sortDir,
+        dispatchSortMode,
+      }),
+    [
+      baseCandidates,
+      listFilter,
+      listToEmpSetMap,
+      floatListId,
+      parsedSearch,
+      sortBy,
+      sortDir,
+      dispatchSortMode,
+    ]
+  )
 
   const statusCounts = useMemo(() => {
     const counts: Record<CandidateStatusKind, number> = {
@@ -588,6 +924,32 @@ export function CallAssignDrawer({
     () => new Map(qualifiedCandidates.map((c) => [String(c.id), c])),
     [qualifiedCandidates]
   )
+
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const rowVirtualizer = useVirtualizer({
+    count: candidates.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: (index) => {
+      const c = candidates[index]
+      return c && editingNoteId === String(c.id)
+        ? CANDIDATE_NOTE_EDIT_HEIGHT + CANDIDATE_ROW_GAP
+        : CANDIDATE_ROW_HEIGHT + CANDIDATE_ROW_GAP
+    },
+    overscan: 10,
+  })
+
+  useEffect(() => {
+    rowVirtualizer.measure()
+  }, [editingNoteId, rowVirtualizer])
+
+  const handleStartEditNote = useCallback((wid: string, initialText: string) => {
+    setEditingNoteId(wid)
+    setNoteDraft(initialText)
+  }, [])
+
+  const handleCancelEditNote = useCallback(() => {
+    setEditingNoteId(null)
+  }, [])
 
   async function createSpecialList() {
     const nm = newListName.trim()
@@ -780,7 +1142,7 @@ export function CallAssignDrawer({
   }
 
   async function clearCurrentAssignment(asg: CallAssignmentRecord) {
-    const candidate = crew.find((c) => String(c.id) === String(asg.employee_id))
+    const candidate = crewByIdMap.get(String(asg.employee_id))
     const displayName = candidate ? `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim() : 'Candidate'
     const isConf = ['CONFIRMED', 'ACCEPTED'].includes(String(asg.status || '').toUpperCase())
     if (isConf && !(await appConfirm(`Move confirmed assignment for ${displayName} back to Pending / Offered?`, 'Clear Assignment', 'Move to Pending'))) return
@@ -804,7 +1166,7 @@ export function CallAssignDrawer({
   }
 
   async function removeCurrentAssignment(asg: CallAssignmentRecord) {
-    const candidate = crew.find((c) => String(c.id) === String(asg.employee_id))
+    const candidate = crewByIdMap.get(String(asg.employee_id))
     const displayName = candidate ? `${candidate.first_name || ''} ${candidate.last_name || ''}`.trim() : 'Candidate'
     const ok = await appConfirm(
       `Clear ${displayName} from this call?`,
@@ -823,8 +1185,29 @@ export function CallAssignDrawer({
     onAssigned('removed', [], String(asg.id))
   }
 
+  const rowActionsRef = useRef({ togglePick, toggleListMember, recordOne })
+  rowActionsRef.current = { togglePick, toggleListMember, recordOne }
+  const stableTogglePick = useCallback((id: string) => rowActionsRef.current.togglePick(id), [])
+  const stableToggleListMember = useCallback(
+    (empId: string, listId: string) => void rowActionsRef.current.toggleListMember(empId, listId),
+    []
+  )
+  const stableRecordOne = useCallback(
+    (empId: string, st: 'offered' | 'confirmed' | 'passed' | 'day_off') =>
+      void rowActionsRef.current.recordOne(empId, st),
+    []
+  )
+
   const normalizedMemberLabel = memberLabel.toUpperCase()
   const normalizedOverhireLabel = overhireLabel.toUpperCase()
+  const activeSpecialListId =
+    floatListId ||
+    (listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
+      ? listFilter
+      : '')
+  const activeSpecialListSet = activeSpecialListId
+    ? listToEmpSetMap.get(String(activeSpecialListId))
+    : undefined
 
   return (
     <div className="flex h-[calc(100vh-90px)] flex-col rounded-lg border border-cyan-500/40 bg-[#0B1220] p-3 text-xs text-white shadow-xl">
@@ -886,7 +1269,7 @@ export function CallAssignDrawer({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {currentAssigned.map((asg) => {
-              const worker = crew.find((c) => String(c.id) === String(asg.employee_id))
+              const worker = crewByIdMap.get(String(asg.employee_id))
               const isConf = ['CONFIRMED', 'ACCEPTED'].includes(String(asg.status || '').toUpperCase())
               return (
                 <div
@@ -971,7 +1354,7 @@ export function CallAssignDrawer({
         <select
           value={sortBy}
           onChange={(e) => {
-            const v = e.target.value as SortKey
+            const v = e.target.value as DispatchCandidateSortKey
             startTransition(() => {
               setSortBy(v)
               setSortDir(v === 'PART' ? 'DESC' : 'ASC')
@@ -1142,243 +1525,82 @@ export function CallAssignDrawer({
         <div className="col-span-2 text-right">Availability</div>
       </div>
 
-      <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+      <div ref={listScrollRef} className="flex-1 overflow-y-auto pr-1">
         {candidates.length === 0 ? (
           <div className="rounded border border-dashed border-slate-800 bg-slate-900/60 p-6 text-center text-slate-400">
             No qualified candidates match the current filters.
           </div>
         ) : (
-          candidates.map((w) => {
-            const wid = String(w.id)
-            const picked = selectedIds.has(wid)
-            const isVacationBlocked =
-              w.statusInfo.kind === 'VACATION' || Boolean(w.statusInfo.hasVacationBlock)
-            const isBookedConflict = w.statusInfo.kind === 'BOOKED' && !isVacationBlocked
-            const slotsFull = !picked && selectedIds.size >= neededRemaining
-            const canBulkSelect = !isVacationBlocked && !isBookedConflict && neededRemaining > 0 && !slotsFull
-            const tierBadgeLabel =
-              w.roster_classification ||
-              (!w.is_overhire ? normalizedMemberLabel : normalizedOverhireLabel)
-            const activeSpecialListId =
-              floatListId ||
-              (listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
-                ? listFilter
-                : '')
-            const inActiveList = activeSpecialListId
-              ? Boolean(listToEmpSetMap.get(String(activeSpecialListId))?.has(wid))
-              : false
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const w = candidates[virtualRow.index]
+              if (!w) return null
+              const wid = String(w.id)
+              const picked = selectedIds.has(wid)
+              const isVacationBlocked =
+                w.statusInfo.kind === 'VACATION' || Boolean(w.statusInfo.hasVacationBlock)
+              const isBookedConflict = w.statusInfo.kind === 'BOOKED' && !isVacationBlocked
+              const slotsFull = !picked && selectedIds.size >= neededRemaining
+              const canBulkSelect =
+                !isVacationBlocked && !isBookedConflict && neededRemaining > 0 && !slotsFull
+              const tierBadgeLabel =
+                w.roster_classification ||
+                (!w.is_overhire ? normalizedMemberLabel : normalizedOverhireLabel)
+              const inActiveList = Boolean(activeSpecialListSet?.has(wid))
+              const isEditing = editingNoteId === wid
+              const displayNote =
+                wid in localNotesById ? localNotesById[wid] : String(w.cs_notes || '')
 
-            return (
-              <div
-                key={wid}
-                onClick={() => {
-                  if (canBulkSelect) togglePick(wid)
-                }}
-                className={`grid grid-cols-12 items-center gap-2 rounded border p-2 transition ${
-                  picked
-                    ? 'cursor-pointer border-cyan-400 bg-cyan-950/60'
-                    : isVacationBlocked
-                      ? 'cursor-not-allowed border-amber-500/50 bg-slate-950/75 opacity-85'
-                      : isBookedConflict
-                        ? 'border-rose-500/50 bg-slate-900/75 hover:border-rose-400/70'
-                        : 'cursor-pointer border-slate-800 bg-slate-900/90 hover:border-slate-700'
-                }`}
-              >
-                {/* List Tier, Checkbox & Seniority */}
-                <div className="col-span-2 flex items-center gap-1.5 font-mono text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={picked}
-                    disabled={!canBulkSelect}
-                    title={
-                      isVacationBlocked
-                        ? 'Blocked: Active Vacation / Day Off'
-                        : isBookedConflict
-                          ? 'Booked on overlapping call — use row Confirm/Offer to explicitly override'
-                          : slotsFull
-                            ? `All ${neededRemaining} open slot(s) selected`
-                            : 'Select for bulk Offer/Confirm'
-                    }
-                    onChange={() => {}}
-                    className="disabled:cursor-not-allowed disabled:opacity-40"
+              return (
+                <div
+                  key={wid}
+                  data-index={virtualRow.index}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: `${virtualRow.size - CANDIDATE_ROW_GAP}px`,
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                >
+                  <CandidateVirtualRow
+                    w={w}
+                    wid={wid}
+                    picked={picked}
+                    isVacationBlocked={isVacationBlocked}
+                    isBookedConflict={isBookedConflict}
+                    slotsFull={slotsFull}
+                    canBulkSelect={canBulkSelect}
+                    neededRemaining={neededRemaining}
+                    tierBadgeLabel={tierBadgeLabel}
+                    activeSpecialListId={activeSpecialListId}
+                    inActiveList={inActiveList}
+                    sortBy={sortBy}
+                    saving={saving}
+                    isEditingNote={isEditing}
+                    noteDraft={isEditing ? noteDraft : ''}
+                    isSavingNote={noteSavingId === wid}
+                    displayNote={displayNote}
+                    onTogglePick={stableTogglePick}
+                    onToggleListMember={stableToggleListMember}
+                    onInspectEmployee={onInspectEmployee}
+                    onRecordOne={stableRecordOne}
+                    onStartEditNote={handleStartEditNote}
+                    onChangeNoteDraft={setNoteDraft}
+                    onSaveCsNote={saveCsNote}
+                    onCancelEditNote={handleCancelEditNote}
                   />
-                  {activeSpecialListId && (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation()
-                        toggleListMember(wid, String(activeSpecialListId))
-                      }}
-                      title="Toggle on active special list"
-                      className={`rounded px-1 text-[11px] font-bold ${
-                        inActiveList ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'
-                      }`}
-                    >
-                      {inActiveList ? '\u2605' : '\u2606'}
-                    </button>
-                  )}
-                  <div className="min-w-0 leading-tight">
-                    <div className="font-bold text-amber-400">#{w.sen_number ?? '—'}</div>
-                    <div
-                      className="truncate text-[9px] font-semibold text-cyan-300/90"
-                      title={`${tierBadgeLabel} · Tier ${w.tier}`}
-                    >
-                      {tierBadgeLabel} &bull; T{w.tier}
-                    </div>
-                  </div>
                 </div>
-
-                {/* Candidate Identity + Preferred Contact Pill + Quick Actions */}
-                <div className="col-span-4 flex min-w-0 items-center justify-between gap-3 pr-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      {onInspectEmployee ? (
-                        <button
-                          type="button"
-                          onClick={(ev) => {
-                            ev.stopPropagation()
-                            onInspectEmployee(wid)
-                          }}
-                          title="View / Edit Employee"
-                          className="truncate text-left font-bold text-white underline-offset-2 transition hover:text-cyan-300 hover:underline focus:outline-none focus:underline"
-                        >
-                          {w.last_name}, {w.first_name}
-                        </button>
-                      ) : (
-                        <span className="truncate font-bold text-white">
-                          {w.last_name}, {w.first_name}
-                        </span>
-                      )}
-                    </div>
-                    {/* Preferred Contact method pill displayed next to candidate contact details */}
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                      <ContactChannelPill channel={w.contactChannel} />
-                      {(w.phone || w.email) && (
-                        <span
-                          className="font-mono text-[10px] text-slate-300 truncate max-w-[140px]"
-                          title={[w.phone, w.email].filter(Boolean).join(' • ')}
-                        >
-                          {w.contactChannel.kind === 'EMAIL' && w.email
-                            ? w.email
-                            : (w.phone || w.email)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
-                      {w.venueShiftCount > 0 && (
-                        <span className="rounded bg-indigo-950/80 border border-indigo-400/50 px-1 font-semibold text-indigo-200">
-                          Venue {w.venueShiftCount}x
-                        </span>
-                      )}
-                      {sortBy === 'BEST_FIT' && (
-                        <span className="rounded bg-cyan-950/90 border border-cyan-500/40 px-1 font-mono font-bold text-cyan-300">
-                          Fit {w.bestFitScore}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    className="flex shrink-0 items-center gap-1"
-                    onClick={(ev) => ev.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      disabled={saving || isVacationBlocked || neededRemaining <= 0}
-                      onClick={() => void recordOne(wid, 'confirmed')}
-                      title={
-                        isVacationBlocked
-                          ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
-                          : isBookedConflict
-                            ? `${w.statusInfo.label} — click to override double-booking`
-                            : 'Confirm candidate on this call'
-                      }
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-35 ${
-                        isBookedConflict
-                          ? 'border border-rose-400/80 bg-rose-950 text-rose-200 hover:bg-rose-900'
-                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
-                      }`}
-                    >
-                      {isBookedConflict ? 'Override' : 'Confirm'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving || isVacationBlocked || neededRemaining <= 0}
-                      onClick={() => void recordOne(wid, 'offered')}
-                      title={
-                        isVacationBlocked
-                          ? `Blocked: ${w.statusInfo.detail || 'Vacation / Day Off'}`
-                          : isBookedConflict
-                            ? `${w.statusInfo.label} — click to override & offer`
-                            : 'Send work call offer'
-                      }
-                      className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      Offer
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void recordOne(wid, 'passed')}
-                      className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-yellow-200 hover:bg-slate-600 disabled:opacity-40"
-                    >
-                      Pass
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void recordOne(wid, 'day_off')}
-                      className="rounded border border-rose-900/70 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-rose-300/85 hover:bg-rose-950/80 disabled:opacity-40"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                </div>
-
-                {/* Notes, Location & Participation Aligned Columns */}
-                <div className="col-span-4 grid min-w-0 grid-cols-12 items-start gap-1">
-                  <div className="col-span-2 flex justify-center pt-0.5">
-                    {w.wishlistStatus === 'wished' ? (<span title="On Show Wishlist" className="rounded border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">WL</span>) : w.wishlistStatus === 'ignored' ? (<span title="Ignored on Wishlist" className="rounded border border-slate-600 bg-slate-800 px-1 py-0.5 text-[9px] font-bold text-slate-400">IGN</span>) : (<span className="text-[10px] text-slate-600">&mdash;</span>)}
-                  </div>
-                  {editingNoteId === wid ? (
-                    <div className="col-span-4 flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
-                      <textarea rows={3} autoFocus value={noteDraft} disabled={noteSavingId === wid} onChange={(e) => setNoteDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveCsNote(wid) } if (e.key === 'Escape') { e.preventDefault(); setEditingNoteId(null) } }} className="w-full rounded border border-amber-500/70 bg-slate-950 px-1.5 py-1 text-[11px] leading-snug text-amber-100 focus:outline-none" />
-                      <div className="flex items-center gap-1">
-                        <button type="button" disabled={noteSavingId === wid} onClick={() => void saveCsNote(wid)} className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50">{noteSavingId === wid ? 'Saving...' : 'Save'}</button>
-                        <button type="button" disabled={noteSavingId === wid} onClick={() => setEditingNoteId(null)} className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-600">Cancel</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); setEditingNoteId(wid); setNoteDraft(wid in localNotesById ? localNotesById[wid] : String(w.cs_notes || '')) }} title="Click to edit employee note" className={`col-span-4 cursor-pointer rounded px-1 py-0.5 text-left text-[11px] leading-snug whitespace-normal break-words hover:bg-slate-800/90 ${w.isDnd ? 'font-bold text-rose-400' : 'text-amber-200'}`}>
-                      {(wid in localNotesById ? localNotesById[wid] : w.cs_notes) || <span className="text-slate-500 italic">+ Add note</span>}
-                    </button>
-                  )}
-                  <div className="col-span-4 truncate font-mono text-[10px] text-cyan-200" title={[w.city, w.postal_code].filter(Boolean).join(' ')}>
-                    {[w.city, w.postal_code].filter(Boolean).join(' ') || 'No City'}
-                  </div>
-                  <div className="col-span-2 flex justify-end font-mono text-[10px]">
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-bold ${
-                        w.partPct == null
-                          ? 'bg-slate-800 text-slate-400'
-                          : w.partPct >= 75
-                            ? 'bg-emerald-950 text-emerald-300'
-                            : w.partPct >= 40
-                              ? 'bg-amber-950 text-amber-300'
-                              : 'bg-rose-950 text-rose-300'
-                      }`}
-                    >
-                      {w.partPct == null ? '?' : `${w.partPct}%`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 5-State Color-Coded Candidate Status Badge */}
-                <div className="col-span-2 flex min-w-0 items-center justify-end">
-                  <CandidateStatusBadge status={w.statusInfo} />
-                </div>
-              </div>
-            )
-          })
+              )
+            })}
+          </div>
         )}
       </div>
 
@@ -1417,4 +1639,4 @@ export function CallAssignDrawer({
       )}
     </div>
   )
-}
+})

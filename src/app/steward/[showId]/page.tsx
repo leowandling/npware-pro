@@ -1722,27 +1722,13 @@ function StewardReconciliationInner() {
               </button>
             )}
             <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`rounded px-3 py-1.5 font-bold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
-            <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the Aâ€“Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
-            <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-emerald-400">Export CSV</button>
-            {/* Compact Grouped PARA Controls (Dates & Rate Sheet) for PDF Packet & Reports */}
-            <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/80 px-2 py-1 text-xs">
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA Dates:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
-              <input
-                type="date"
-                value={pdfDateFrom}
-                onChange={(e) => setPdfDateFrom(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]"
-                title="Filter PDF reports by Start Date (PARA)"
-              />
-              <span className="text-slate-500 font-bold">&ndash;</span>
-              <input
-                type="date"
-                value={pdfDateTo}
-                onChange={(e) => setPdfDateTo(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]"
-                title="Filter PDF reports by End Date (PARA)"
-              />
-            </div>
+            <div className="flex w-full flex-wrap items-center gap-2 pt-1">
+              <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/80 px-2 py-1 text-xs">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA Dates:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
+                <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by Start Date (PARA)" />
+                <span className="text-slate-500 font-bold">&ndash;</span>
+                <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by End Date (PARA)" />
+              </div>
             <div className="relative inline-block" ref={pdfMenuRef}>
               <div className="inline-flex rounded shadow-sm">
                 <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex items-center gap-1.5 rounded-l bg-rose-600 px-3 py-1.5 font-bold text-white shadow transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
@@ -1761,7 +1747,7 @@ function StewardReconciliationInner() {
               </div>
 
               {pdfMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-slate-200">
+                <div className="absolute left-0 top-full mt-1.5 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-slate-200">
                   <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-700">
                     Steward PDF Reports (PARA Scoped)
                   </div>
@@ -1830,6 +1816,9 @@ function StewardReconciliationInner() {
                   )}
                 </div>
               )}
+            </div>
+              <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-emerald-400">Export CSV</button>
+              <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A-Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
             </div>
           </div>
         </div>
@@ -1935,15 +1924,15 @@ function StewardReconciliationInner() {
             <span className="rounded border border-cyan-400/50 bg-cyan-950/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
               Scoped: Payroll {activePayrollPeriod.id}
               {activePayrollPeriod.start || activePayrollPeriod.end
-                ? ` (${activePayrollPeriod.start || '...'} â†’ ${activePayrollPeriod.end || '...'})`
+                ? ` (${activePayrollPeriod.start || '...'} Ã¢â€ â€™ ${activePayrollPeriod.end || '...'})`
                 : ' (Set Dates)'}
-              {activePayrollPeriod.event_id ? ` Â· ${activePayrollPeriod.event_id}` : ''}
+              {activePayrollPeriod.event_id ? ` Ã‚Â· ${activePayrollPeriod.event_id}` : ''}
             </span>
           )}
         </div>
         <form onSubmit={addWalkIn} className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5">
           <span className="inline-flex items-center gap-1 font-bold text-amber-300">+ Add Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
-          <select value={addEmpId} title="Select walk-in employee (Aâ€“Z)" onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="min-w-[200px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"><option value="">{fullCrewLoaded ? 'Select Employee (Aâ€“Z)...' : 'Click to load full crew (Aâ€“Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} (#{w.sen_number ?? 'â€”'})</option>)}</select>
+          <select value={addEmpId} title="Select walk-in employee (AÃ¢â‚¬â€œZ)" onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="min-w-[200px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"><option value="">{fullCrewLoaded ? 'Select Employee (AÃ¢â‚¬â€œZ)...' : 'Click to load full crew (AÃ¢â‚¬â€œZ)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} (#{w.sen_number ?? 'Ã¢â‚¬â€'})</option>)}</select>
           <select value={addPosId} title="Select position and pay level for this walk-in shift" onChange={(e) => setAddPosId(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
           <input type="date" title="Date worked for this walk-in shift" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
           <button type="submit" title="Insert this walk-in shift into the Steward Grid" className="rounded bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500">+ Add Row</button>
@@ -1995,7 +1984,7 @@ function StewardReconciliationInner() {
               </button>
               <button
                 type="button"
-                title="Alphabetical (Aâ€“Z) employee summary view for fast ABI payroll entry"
+                title="Alphabetical (AÃ¢â‚¬â€œZ) employee summary view for fast ABI payroll entry"
                 onClick={() => setActiveTab('ABI')}
                 className={`rounded-md px-3 py-1 font-bold transition ${
                   activeTab === 'ABI'
@@ -2006,7 +1995,7 @@ function StewardReconciliationInner() {
                 ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
               </button>
             </div>
-            <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker Aâ€“Z with copy-ready totals for ABI payroll entry.</HelpTip>
+            <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker AÃ¢â‚¬â€œZ with copy-ready totals for ABI payroll entry.</HelpTip>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
             <div className="relative flex items-center">
@@ -2022,8 +2011,8 @@ function StewardReconciliationInner() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
                 <button type="button" title={dispatchSortMode === 'CALL_LIST' ? 'Dispatch Order: sorts crew by Call List / Referral List order (configured in Admin -> Rules)' : 'Dispatch Order: sorts crew by Union Seniority Rank (#Sen ascending, overhires after numbered members)'} onClick={() => setViewMode('SEN')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SEN' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
-                <button type="button" title="Sort crew alphabetically by Last Name (Aâ€“Z)" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
-                <button type="button" title="Sort rows alphabetically by Skill / Position (Aâ€“Z), then by seniority" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
+                <button type="button" title="Sort crew alphabetically by Last Name (AÃ¢â‚¬â€œZ)" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
+                <button type="button" title="Sort rows alphabetically by Skill / Position (AÃ¢â‚¬â€œZ), then by seniority" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
                 <button type="button" title="Sort rows chronologically by Date Worked, then by seniority" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
               </div>
               <button type="button" title="Toggle collapsible department/skill group headers on or off" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
@@ -2070,13 +2059,13 @@ function StewardReconciliationInner() {
               <th rowSpan={2} style={stickyPosHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 ${showExtraRates ? "px-1.5" : "px-2"} py-2 align-bottom`}>Pos</th>
               <th rowSpan={2} style={stickyDateHead} className="sticky z-30 w-[74px] bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Date</th>
               <th rowSpan={2} style={stickyTechHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom ${leftDividerCls}`}>Assigned Tech</th>
-              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 â€” auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
-              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 â€” auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Start Time (24h HH:MM)">Pre-filled from Dispatch call start (editable). Type shorthand like 800 or 1430 Ã¢â‚¬â€ auto-formats to HH:MM on blur.</HelpTip><span>Start</span></div></th>
+              <th rowSpan={2} style={{ width: 52, minWidth: 52 }} className="bg-slate-900 border-b border-slate-700 px-0.5 py-1.5 align-bottom text-center text-cyan-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="End Time (24h HH:MM)">Blank by default (never inherits dispatch 23:59 lock). Type shorthand like 1630 or 2230 Ã¢â‚¬â€ auto-formats to HH:MM on blur without changing manual ST/OT/DT or # Meals.</HelpTip><span>End</span></div></th>
               <th rowSpan={2} className="bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Rate</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">ST</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">OT</th>
               <th rowSpan={2} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center">DT</th>
-              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker â€” blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
+              <th rowSpan={2} title="Number of Meals" style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-sky-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Number of Meals">Meal count tracker Ã¢â‚¬â€ blank by default and never auto-populated. Separate from paid Meal Penalty (MP) hours and not added to SubTot.</HelpTip><span className="whitespace-nowrap">Meals</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-amber-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Holiday Double Rate">Holiday Double Time ({hdrMult}x base rate).</HelpTip><span>HDR</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-rose-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Meal Premium">Meal Premium hours/penalties.</HelpTip><span>MP</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-emerald-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Show Calls">Standard show calls worked.</HelpTip><span>Sho#</span></div></th>
@@ -2087,7 +2076,7 @@ function StewardReconciliationInner() {
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-sky-300 bg-sky-950/50 border-x border-t border-sky-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho2" def="SpSho2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 2 (# & $)">Second pair for any custom show call deal not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-violet-300 bg-violet-950/50 border-x border-t border-violet-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec1" def="SpRate1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 1 ($ & Hrs)">Use for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-fuchsia-300 bg-fuchsia-950/50 border-x border-t border-fuchsia-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec2" def="SpRate2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 2 ($ & Hrs)">Second pair for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
-              <th colSpan={3} className="px-0.5 pt-1 pb-0.5 text-center text-amber-300 bg-amber-950/40 border-x border-t border-amber-500/30"><div className="inline-flex items-center justify-center gap-1 text-[10px] font-bold"><span>Turn Around</span><HelpTip title="Turn Around (Manual Entry Required)">Steward must manually enter the Turn Around dollar rate ($), hours (Hrs), and any flat deal (Spec) per the applicable contract/CBA rulesâ€”not auto-calculated.</HelpTip></div></th>
+              <th colSpan={3} className="px-0.5 pt-1 pb-0.5 text-center text-amber-300 bg-amber-950/40 border-x border-t border-amber-500/30"><div className="inline-flex items-center justify-center gap-1 text-[10px] font-bold"><span>Turn Around</span><HelpTip title="Turn Around (Manual Entry Required)">Steward must manually enter the Turn Around dollar rate ($), hours (Hrs), and any flat deal (Spec) per the applicable contract/CBA rulesÃ¢â‚¬â€not auto-calculated.</HelpTip></div></th>
               </>)}
               <th rowSpan={2} style={stickySubTotHead} className={`sticky right-[76px] z-30 bg-slate-900 border-b border-slate-700 ${rightDividerCls} px-2 py-1.5 align-bottom text-right font-extrabold text-emerald-300`}>SubTot</th>
               <th rowSpan={2} style={stickyVacHead} className="sticky right-0 z-30 bg-[#0d2d44] border-b border-slate-700 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1.5 align-bottom text-right font-extrabold text-cyan-200">Vac</th>

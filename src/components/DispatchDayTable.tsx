@@ -1,6 +1,6 @@
 'use client'
 
-import React, { memo, useRef, useLayoutEffect, useState, useMemo } from 'react'
+import React, { memo, useEffect, useRef, useState, useMemo } from 'react'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { CheckCircle2, Clock, MessageSquare, Pencil } from 'lucide-react'
 import {
@@ -233,7 +233,7 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
       <td className="p-2 max-w-[160px] truncate text-slate-400" title={String(c.call_instructions || '')}>{c.call_instructions || '-'}</td>
       <td className="py-1 px-2 whitespace-nowrap">
         <div className="flex items-center gap-1">
-          <button type="button" disabled={isLocked} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{props.isStewardLocked ? 'Steward Active' : isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
+          <button type="button" disabled={isLocked || Boolean(props.isStewardLocked)} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{props.isStewardLocked ? 'Steward Active' : isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
           {isOpenForAf && !props.isStewardLocked && (<button type="button" disabled={busyAction !== null} title="Autofill open slots with top qualified Available crew" onClick={() => props.onAutofillSingleRow(c)} className="rounded border border-cyan-500/50 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:opacity-40">AF</button>)}
           {cAsg.length > 0 && !props.isStewardLocked && cAsg.some((a) => isUnconfirmedAssigned(a)) && (<button type="button" disabled={busyAction !== null} title="Instant Confirm all assigned crew on this call and sync to Steward Grid" onClick={() => props.onConfirmRow(c)} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Confirm Row</span></button>)}
           {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (() => { const audits = cAsg.map(parseConfirmationAudit); const uniqInit = Array.from(new Set(audits.map((x) => x.initials).filter(Boolean))).join('/'); const tip = audits.map((x, idx) => `${cAsg[idx] ? (props.crewMap.get(String(cAsg[idx].employee_id))?.last_name || 'Crew') : 'Crew'}: ${x.tooltip.replace(' — click to set back to Pending / Offered', '')}`).join(' | '); return (<span title={tip || 'All assigned crew on this call are confirmed'} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>{uniqInit ? `Conf · ${uniqInit}` : 'Conf'}</span></span>) })()}
@@ -247,35 +247,68 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
   )
 })
 export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDayTableProps) {
+  const sectionRef = useRef<HTMLElement | null>(null)
   const tableWrapRef = useRef<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
-  const shouldVirt = props.dayRows.length > 25
-  useLayoutEffect(() => {
+  const isInitiallyNear =
+    props.dayIdx === 0 || (Boolean(props.jumpDay) && props.jumpDay === props.dayStr)
+  const [isNearViewport, setIsNearViewport] = useState(isInitiallyNear)
+
+  useEffect(() => {
+    if (props.jumpDay && props.jumpDay === props.dayStr) {
+      setIsNearViewport(true)
+    }
+  }, [props.jumpDay, props.dayStr])
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsNearViewport(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (!entry) return
+        setIsNearViewport(entry.isIntersecting)
+      },
+      { rootMargin: '900px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const shouldVirt = isNearViewport && props.dayRows.length > 25
+  useEffect(() => {
     if (!shouldVirt || !tableWrapRef.current) return
-    const updateMargin = () => {
-      if (!tableWrapRef.current) return
-      const rect = tableWrapRef.current.getBoundingClientRect()
-      const next = Math.round(rect.top + window.scrollY)
-      setScrollMargin((prev) => (Math.abs(prev - next) > 1 ? next : prev))
+    let rafId = 0
+    const scheduleMeasure = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        if (!tableWrapRef.current) return
+        const rect = tableWrapRef.current.getBoundingClientRect()
+        const next = Math.round(rect.top + window.scrollY)
+        setScrollMargin((prev) => (Math.abs(prev - next) > 2 ? next : prev))
+      })
     }
-    updateMargin()
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMargin) : null
-    if (ro) ro.observe(document.body)
-    window.addEventListener('resize', updateMargin)
+    scheduleMeasure()
+    window.addEventListener('resize', scheduleMeasure, { passive: true })
     return () => {
-      ro?.disconnect()
-      window.removeEventListener('resize', updateMargin)
+      if (rafId) cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', scheduleMeasure)
     }
-  }, [shouldVirt, props.dayIdx, props.dayRows.length])
+  }, [shouldVirt, props.dayIdx, props.fillMode])
+
   const rowVirt = useWindowVirtualizer({
     count: shouldVirt ? props.dayRows.length : 0,
     estimateSize: () => 46,
-    overscan: 25,
+    overscan: 10,
     scrollMargin,
   })
   const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
 
   const dayEmpNameMinCh = useMemo(() => {
+    if (!isNearViewport) return 14
     let maxEmpLen = 0
     for (const r of dayRows) {
       const rowObj = r as { _activeAssignments?: CallAssignmentRecord[]; _slotAsg?: CallAssignmentRecord[] }
@@ -291,17 +324,17 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
       }
     }
     return Math.max(14, maxEmpLen + 5)
-  }, [dayRows, props.crewMap])
+  }, [isNearViewport, dayRows, props.crewMap])
 
   const allDayOpenChecked = useMemo(
-    () => dayRows.length > 0 && dayRows.every((r) => afSelectedKeys.has(r._rowKey)),
+    () => dayRows.length > 0 && afSelectedKeys.size > 0 && dayRows.every((r) => afSelectedKeys.has(r._rowKey)),
     [dayRows, afSelectedKeys]
   )
   const positionOptions = useMemo(() => props.activePositions.map((p) => (<option key={p.id} value={p.id}>{p.position_title}</option>)), [props.activePositions])
 
 
   return (
-    <section id={`day-${dayStr}`} className="scroll-mt-16 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
+    <section ref={sectionRef} id={`day-${dayStr}`} className="scroll-mt-16 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="rounded bg-cyan-500 px-2 py-0.5 font-mono font-bold text-slate-950">Day {dayIdx + 1}</span>
@@ -372,6 +405,10 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
                 <td colSpan={8} className="py-6 text-center text-xs text-slate-500">
                   No calls scheduled for this day
                 </td>
+              </tr>
+            ) : !isNearViewport ? (
+              <tr>
+                <td colSpan={8} style={{ height: Math.max(46, Math.min(dayRows.length, 40) * 46) }} />
               </tr>
             ) : (() => {
               const vItems = shouldVirt ? rowVirt.getVirtualItems() : []
