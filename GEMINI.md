@@ -231,3 +231,9 @@ When building, auditing, or running walkthrough tests from incoming call intake 
 # Dual-Parser Parity (Dec 30, 2026)
 - Route CSV/TSV via XLSX.read + extractMatrixCalls at top of /api/parse-callsheet.
 - Keep normalizeMatrixRole & display_in_dispatch documented across AI & Local.
+
+## Session Wrap — Jan 1, 2027 (Auth, Security Tiers & Default View Modes)
+- **Multi-Browser Auth & Sign Out:** Added /api/auth/session first-party Set-Cookie sync, /logout route, and top-header + sidebar Sign Out buttons across Chrome, Edge, and Firefox.
+- **4-Tier Security Audit:** Verified ADMIN, DISPATCHER, STEWARD, and CREW (default) enforcement in middleware.ts, AppShell.tsx, and crew_members.
+- **Default View Modes:** Dispatch defaults to Bulk (illMode = 'GROUPED'); Steward defaults to un-grouped (groupBySkill = false) with special columns collapsed (showExtraRatesOverride = false).
+- **Next Up (Antigravity Quota Reset — Jan 2, 2027):** Pre-indexed owsByDateMap (O(1) day switching) + @tanstack/react-virtual & React.memo virtualization on Steward and Dispatch grids, plus helpful status messaging around Sign In / Sign Out & Top-Right Account Bar.
