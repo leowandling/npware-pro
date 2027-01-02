@@ -2055,7 +2055,7 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500">
+      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500">
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
