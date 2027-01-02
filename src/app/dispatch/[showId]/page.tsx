@@ -2793,9 +2793,12 @@ function ShowDispatchInner() {
     [startDayTransition]
   )
 
+  const isDispatchLockedBySteward = Boolean(derivedStewardName) && !userPerms.isAdmin
   const handleChangeFillMode = useCallback((m: 'INDIVIDUAL' | 'GROUPED') => {
-    setFillMode(m)
-    setAfSelectedKeys(new Set())
+    startTransition(() => {
+      setFillMode(m)
+      setAfSelectedKeys(new Set())
+    })
   }, [])
 
   const handleNotifyChecked = useCallback(() => {
@@ -3897,6 +3900,8 @@ function ShowDispatchInner() {
               checkedEmpIds={selectedCheckedEmpIds}
               onNotifyChecked={handleNotifyChecked}
               busyAction={busyAction}
+              isStewardLocked={isDispatchLockedBySteward}
+              stewardLockName={derivedStewardName || null}
               changingPosRowKey={changingPosRowKey}
               defaultCallEndTime={defaultCallEndTime}
               afSelectedKeys={afSelectedKeys}

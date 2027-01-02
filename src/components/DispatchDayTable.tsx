@@ -52,6 +52,8 @@ export interface DispatchDayTableProps {
   checkedEmpIds: string[]
   onNotifyChecked: () => void
   busyAction: string | null
+  isStewardLocked?: boolean
+  stewardLockName?: string | null
   changingPosRowKey: string | null
   defaultCallEndTime: string
   afSelectedKeys: Set<string>
@@ -82,6 +84,8 @@ interface DispatchCallRowProps {
   c: DispatchDisplayRow
   fillMode: 'INDIVIDUAL' | 'GROUPED'
   busyAction: string | null
+  isStewardLocked?: boolean
+  stewardLockName?: string | null
   changingPosRowKey: string | null
   defaultCallEndTime: string
   isAfChecked: boolean
@@ -229,9 +233,9 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
       <td className="p-2 max-w-[160px] truncate text-slate-400" title={String(c.call_instructions || '')}>{c.call_instructions || '-'}</td>
       <td className="py-1 px-2 whitespace-nowrap">
         <div className="flex items-center gap-1">
-          <button type="button" disabled={isLocked} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
-          {isOpenForAf && (<button type="button" disabled={busyAction !== null} title="Autofill open slots with top qualified Available crew" onClick={() => props.onAutofillSingleRow(c)} className="rounded border border-cyan-500/50 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:opacity-40">AF</button>)}
-          {cAsg.length > 0 && cAsg.some((a) => isUnconfirmedAssigned(a)) && (<button type="button" disabled={busyAction !== null} title="Instant Confirm all assigned crew on this call and sync to Steward Grid" onClick={() => props.onConfirmRow(c)} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Confirm Row</span></button>)}
+          <button type="button" disabled={isLocked} onClick={() => props.onOpenAssignDrawer(c)} className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500">{props.isStewardLocked ? 'Steward Active' : isLocked ? (confirmedCount >= neededCount ? 'Confirmed' : 'Pending') : fillMode === 'GROUPED' ? '+ Bulk' : '+ Assign'}</button>
+          {isOpenForAf && !props.isStewardLocked && (<button type="button" disabled={busyAction !== null} title="Autofill open slots with top qualified Available crew" onClick={() => props.onAutofillSingleRow(c)} className="rounded border border-cyan-500/50 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:opacity-40">AF</button>)}
+          {cAsg.length > 0 && !props.isStewardLocked && cAsg.some((a) => isUnconfirmedAssigned(a)) && (<button type="button" disabled={busyAction !== null} title="Instant Confirm all assigned crew on this call and sync to Steward Grid" onClick={() => props.onConfirmRow(c)} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/70 bg-emerald-950/80 px-1.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900 disabled:opacity-40"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>Confirm Row</span></button>)}
           {cAsg.length > 0 && !cAsg.some((a) => isUnconfirmedAssigned(a)) && (() => { const audits = cAsg.map(parseConfirmationAudit); const uniqInit = Array.from(new Set(audits.map((x) => x.initials).filter(Boolean))).join('/'); const tip = audits.map((x, idx) => `${cAsg[idx] ? (props.crewMap.get(String(cAsg[idx].employee_id))?.last_name || 'Crew') : 'Crew'}: ${x.tooltip.replace(' — click to set back to Pending / Offered', '')}`).join(' | '); return (<span title={tip || 'All assigned crew on this call are confirmed'} className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-1 text-[10px] font-bold text-emerald-400"><CheckCircle2 className="h-3 w-3 text-emerald-400" /><span>{uniqInit ? `Conf · ${uniqInit}` : 'Conf'}</span></span>) })()}
         </div>
       </td>
@@ -378,7 +382,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
                 <>
                   {padTop > 0 && <tr><td colSpan={8} style={{ height: padTop }} /></tr>}
                   {rowsToDraw.map((c) => (
-                    <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} positionOptions={positionOptions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+                    <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} isStewardLocked={props.isStewardLocked} posMap={props.posMap} activePositions={props.activePositions} positionOptions={positionOptions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
                   ))}
                   {padBot > 0 && <tr><td colSpan={8} style={{ height: padBot }} /></tr>}
                 </>
