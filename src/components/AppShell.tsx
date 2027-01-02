@@ -381,11 +381,24 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     )
 
   async function handleSignOut() {
-    try { await supabase.auth.signOut() } catch {}
-    document.cookie = 'npware_sb_token=; Path=/; Max-Age=0; SameSite=Lax'
-    document.cookie = 'npware_sb_token=; Path=/; Max-Age=0; SameSite=Lax; Secure'
-    document.cookie = 'sb-access-token=; Path=/; Max-Age=0; SameSite=Lax'
-    window.location.assign('/login')
+    try { await supabase.auth.signOut({ scope: 'local' }) } catch {}
+    const host = window.location.hostname
+    const domains = ['', `; Domain=${host}`, host.endsWith('npware.com') ? '; Domain=.npware.com' : '']
+    const names = new Set(['npware_sb_token', 'sb-access-token', 'sb-refresh-token'])
+    document.cookie.split(';').forEach((part) => {
+      const name = part.split('=')[0]?.trim()
+      if (name && (name.startsWith('sb-') || name.startsWith('npware_'))) names.add(name)
+    })
+    names.forEach((name) => {
+      domains.forEach((dom) => {
+        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${dom}`
+        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax; Secure${dom}`
+      })
+    })
+    Object.keys(window.localStorage).forEach((k) => {
+      if (k.startsWith('sb-') || k === 'npware_role') window.localStorage.removeItem(k)
+    })
+    window.location.replace('/login')
   }
 
   return (
