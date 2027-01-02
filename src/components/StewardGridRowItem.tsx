@@ -213,7 +213,7 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
 
   const e: StewardRowData = rowDraft ? ({ ...baseRow, ...rowDraft } as StewardRowData) : baseRow
   const c = calcRow(e)
-  const solidRowBg = !w ? 'bg-[#0a101f]' : isAdp ? 'bg-[#0c261f]' : rIdx % 2 === 1 ? 'bg-[#131d31]' : 'bg-[#0F172A]'
+  const solidRowBg = !w ? 'bg-[#0a101f]' : isAdp ? 'bg-cyan-950/35' : rIdx % 2 === 1 ? 'bg-[#131d31]' : 'bg-[#0F172A]'
   const curDateStr = String(e.date_worked || '').slice(0, 10)
   const fields = showExtraRates ? ([...CORE_FIELDS, ...EXTRA_FIELDS] as const) : CORE_FIELDS
   const isHalfHrContract = hourIncrement === 0.5
@@ -227,7 +227,7 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
         className={`h-[46px] scroll-mt-12 group ${solidRowBg} ${!w ? 'text-slate-400' : ''} ${isNewDateBorder ? 'border-t-2 border-cyan-500/35' : ''}`}
       >
         <td style={stickyAdpCell} className={`sticky left-0 z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 px-1 py-1 text-center`}>
-          <input type="checkbox" checked={isAdp} onChange={() => onToggleAdp(e.rowKey)} />
+          <input type="checkbox" title="Select row for batch actions" checked={isAdp} onChange={() => onToggleAdp(e.rowKey)} className="h-3.5 w-3.5 accent-cyan-400 cursor-pointer" />
         </td>
         <td style={stickyPosCell} className={`sticky z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${showExtraRates ? 'px-1.5 py-1' : 'px-2 py-1.5'} whitespace-nowrap overflow-hidden`}>
           <select

@@ -1694,6 +1694,28 @@ function StewardReconciliationInner() {
     })
   }, [showId])
 
+  const handleCascadeDeleteSelected = useCallback(async () => {
+    const picked = gridRows.filter((r) => adpDone.has(r.rowKey))
+    if (!picked.length) return
+    const ok = window.confirm(`Are you sure you want to delete ${picked.length} selected row(s)? This will permanently remove the time entries, any split-shift sub-rows, and linked dispatch assignments/calls.`)
+    if (!ok) return
+    const entryIds = picked.map((r) => r.entryId).filter(Boolean).map(String)
+    const callIds = picked.map((r) => r.callId).filter(Boolean).map(String)
+    const empDates = picked.filter((r) => r.employee_id && r.date_worked).map((r) => ({ emp: String(r.employee_id), dt: String(r.date_worked).slice(0, 10) }))
+    setEntries((prev) => prev.filter((x) => !entryIds.includes(String(x.id)) && !empDates.some((ed) => String(x.employee_id) === ed.emp && String(x.date_worked || '').slice(0, 10) === ed.dt)))
+    setCalls((prev) => prev.filter((c) => !callIds.includes(String(c.id))))
+    setAdpDone(new Set())
+    for (const ed of empDates) { await supabase.from('steward_time_entries').delete().eq('show_id', showId).eq('employee_id', ed.emp).eq('date_worked', ed.dt) }
+    if (entryIds.length) { await supabase.from('steward_time_entries').delete().in('id', entryIds) }
+    if (callIds.length) {
+      await supabase.from('call_assignments').delete().in('show_call_id', callIds)
+      await supabase.from('show_calls').delete().in('id', callIds)
+    }
+    const auditCtx = stewardAuditCtxRef.current
+    recordShowAuditLog(supabase, { actorUserId: auditCtx.actorUserId, actorCrewId: auditCtx.actorCrewId, actorName: auditCtx.actorName, action: 'Steward Cascade Row Delete', entityType: 'steward_payroll', entityId: showId, showId, showName: auditCtx.showName, summary: `Cascade-deleted ${picked.length} selected steward row(s)`, tone: 'warning' })
+    setSaveMsg(`Deleted ${picked.length} row(s)`)
+  }, [gridRows, adpDone, showId])
+
   const handleOpenQuickView = useCallback(
     (employee: StewardCrewRecord, anchorDate: string | null, streakBanner?: EmployeeJobHistoryStreakBanner | null) => {
       setQuickViewState({ employee, anchorDate, streakBanner: streakBanner ?? null })
@@ -1958,6 +1980,12 @@ function StewardReconciliationInner() {
             <History className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span>Activity Log</span>
           </button>
+                    <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
+            <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by Start Date (PARA)" />
+            <span className="text-slate-500 font-bold">&ndash;</span>
+            <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by End Date (PARA)" />
+          </div>
           <div className="relative inline-block" ref={pdfMenuRef}>
             <div className="inline-flex h-7 rounded-md shadow-sm">
               <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-l-md bg-rose-600 px-2.5 text-xs font-semibold text-white transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
@@ -2031,6 +2059,13 @@ function StewardReconciliationInner() {
           <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} className="h-7 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs text-white [color-scheme:dark]" />
           <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 text-amber-300 disabled:opacity-30">All</button>
         </div>
+        {adpDone.size > 0 && (
+          <div className="inline-flex items-center gap-1.5 border-l border-slate-700 pl-2">
+            <span className="text-xs font-semibold text-cyan-300">{adpDone.size} selected:</span>
+            <button type="button" onClick={() => void handleCascadeDeleteSelected()} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-rose-300 transition hover:bg-slate-700" title="Cascade-delete selected rows after confirmation">Delete Selected ({adpDone.size})</button>
+            <button type="button" onClick={() => setAdpDone(new Set())} className="inline-flex h-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800 px-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700" title="Clear row selection">Clear</button>
+          </div>
+        )}
         {activeTab === 'GRID' && (
           <div className="inline-flex flex-wrap items-center justify-start gap-1.5">
             <button type="button" onClick={() => setViewMode('SEN')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'SEN' ? 'border-amber-400 bg-slate-800 text-amber-300 ring-1 ring-amber-400/40' : 'border-slate-700 bg-slate-800 text-amber-300/75 hover:bg-slate-700 hover:text-amber-300')}>Dispatch Order</button>
@@ -2075,7 +2110,7 @@ function StewardReconciliationInner() {
               <th colSpan={4} className="bg-slate-900 border-b border-slate-800/70" />
             </tr>
             <tr>
-              <th rowSpan={2} style={stickyAdpHead} className="sticky left-0 z-30 bg-slate-900 border-b border-slate-700 px-1 py-1.5 align-bottom text-center">ADP</th>
+              <th rowSpan={2} style={stickyAdpHead} className="sticky left-0 z-30 bg-slate-900 border-b border-slate-700 px-1 py-1.5 align-bottom text-center" title="Select rows for batch actions"><input type="checkbox" checked={gridRows.length > 0 && gridRows.every((r) => adpDone.has(r.rowKey))} onChange={(e) => { if (e.target.checked) setAdpDone(new Set(gridRows.map((r) => r.rowKey))); else setAdpDone(new Set()) }} className="h-3.5 w-3.5 accent-cyan-400 cursor-pointer" /></th>
               <th rowSpan={2} style={stickyPosHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 ${showExtraRates ? "px-1.5" : "px-2"} py-2 align-bottom`}>Pos</th>
               <th rowSpan={2} style={stickyDateHead} className="sticky z-30 w-[74px] bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom">Date</th>
               <th rowSpan={2} style={stickyTechHead} className={`sticky z-30 bg-slate-900 border-b border-slate-700 px-1.5 py-1.5 align-bottom ${leftDividerCls}`}>Assigned Tech</th>
