@@ -60,6 +60,7 @@ import {
   type ShowAuditLogRecord,
 } from '@/lib/showAuditLog'
 import { HelpBubble } from '@/components/HelpBubble'
+import { formatDbError } from '@/lib/friendlyErrors'
 import { useUserPermissions } from '@/lib/useUserRole'
 import { resolveCallLinePay, type RateEngineOverrideRef } from '@/lib/rateSheetRules'
 import {
@@ -405,7 +406,7 @@ function ShowDispatchInner() {
     const nextVal = newStewardId || null
     const { error } = await supabase.from('shows').update({ owner_steward_id: nextVal }).eq('id', show.id)
     setSavingSteward(false)
-    if (error) { setErrBanner(`Steward update failed: ${error.message}`); return }
+    if (error) { setErrBanner(formatDbError(error, 'Could not update the assigned steward. Please try again.').message); return }
     const picked = stewardPickerOptions.find((x) => x.id === nextVal)
     if (picked) {
       crewByIdRef.current.set(picked.id, { id: picked.id, first_name: picked.first_name, last_name: picked.last_name } as never)
@@ -629,8 +630,8 @@ function ShowDispatchInner() {
       )
     }
 
-    if (sh.error) setErrBanner(`Show load error: ${sh.error.message}`)
-    if (lc.error) setErrBanner(`Labor calls load error: ${lc.error.message}`)
+    if (sh.error) setErrBanner(formatDbError(sh.error, 'Could not load show details. Please refresh and try again.').message)
+    if (lc.error) setErrBanner(formatDbError(lc.error, 'Could not load labor calls. Please refresh and try again.').message)
 
     const rawShow = (sh.data || null) as (ShowRecord & {
       venues?: VenueRecord | VenueRecord[] | null
@@ -850,7 +851,7 @@ function ShowDispatchInner() {
         ),
       ])
 
-      if (acRes.error) setErrBanner(`Conflict lookup error: ${acRes.error.message}`)
+      if (acRes.error) setErrBanner(formatDbError(acRes.error, 'Could not check schedule conflicts. Please try again.').message)
 
       const wlMap: Record<string, WishlistStatus> = {}
       for (const w of wlRes.data || []) {
@@ -1397,9 +1398,23 @@ function ShowDispatchInner() {
     )
     return result
   }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, dispatchSortMode, crewMap, resolvePositionLabel, defaultCallEndTime])
+  // Pre-indexed O(1) day map keyed by 'ALL' plus each 'YYYY-MM-DD' work date
+  const rowsByDayMap = useMemo<Map<string, DispatchDisplayRow[]>>(() => {
+    const m = new Map<string, DispatchDisplayRow[]>()
+    m.set('ALL', displayRows)
+    for (let i = 0; i < displayRows.length; i++) {
+      const r = displayRows[i]
+      const k = r._dayKey || 'UNSCHEDULED'
+      const b = m.get(k)
+      if (b) b.push(r)
+      else m.set(k, [r])
+    }
+    return m
+  }, [displayRows])
+
   const filteredDisplayRows = useMemo(() => {
     const q = callSearch.trim().toLowerCase()
-    if (!q) return displayRows
+    if (!q) return rowsByDayMap.get('ALL') ?? EMPTY_DISPLAY_ROWS
     return displayRows.filter((r) => {
       const pos = resolvePositionLabel(r)
       const asgs = '_activeAssignments' in r ? r._activeAssignments : r._slotAsg
@@ -1407,21 +1422,26 @@ function ShowDispatchInner() {
       const hay = `${pos} ${r.call_phase || ''} ${r._dayKey || ''} ${names}`.toLowerCase()
       return hay.includes(q)
     })
-  }, [displayRows, callSearch, resolvePositionLabel, crewMap])
+  }, [displayRows, rowsByDayMap, callSearch, resolvePositionLabel, crewMap])
 
-  const rowsByDayMemo = useMemo(() => {
+  const rowsByDayMemo = useMemo<Map<string, DispatchDisplayRow[]>>(() => {
+    if (!callSearch.trim()) return rowsByDayMap
     const m = new Map<string, DispatchDisplayRow[]>()
-    for (const r of filteredDisplayRows) {
+    m.set('ALL', filteredDisplayRows)
+    for (let i = 0; i < filteredDisplayRows.length; i++) {
+      const r = filteredDisplayRows[i]
       const k = r._dayKey || 'UNSCHEDULED'
-      const b = m.get(k); if (b) b.push(r); else m.set(k, [r])
+      const b = m.get(k)
+      if (b) b.push(r)
+      else m.set(k, [r])
     }
     return m
-  }, [filteredDisplayRows])
+  }, [callSearch, rowsByDayMap, filteredDisplayRows])
   const visibleDays = useMemo(() => {
     const q = callSearch.trim().toLowerCase()
     if (!q) return daysToRender
-    return daysToRender.filter((d) => (d === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(d) ?? [])).length > 0)
-  }, [daysToRender, callSearch, displayRows, rowsByDayMemo])
+    return daysToRender.filter((d) => (d === 'UNSCHEDULED' ? (rowsByDayMemo.get('ALL') ?? EMPTY_DISPLAY_ROWS) : (rowsByDayMemo.get(d) ?? EMPTY_DISPLAY_ROWS)).length > 0)
+  }, [daysToRender, callSearch, rowsByDayMemo])
   const dayLabelFmt = useMemo(() => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), [])
 
   const selectedCheckedEmpIds = useMemo(() => {
@@ -1513,7 +1533,7 @@ function ShowDispatchInner() {
         .update({ notes })
         .eq('id', assignmentId)
       if (error) {
-        setErrBanner(`Note update error: ${error.message}`)
+        setErrBanner(formatDbError(error, 'Could not save note changes. Please try again.').message)
         pushActionLog('Note Update Failed', error.message, 'error')
       } else {
         pushActionLog('Note Updated', 'Saved assignment note', 'info')
@@ -1551,7 +1571,7 @@ function ShowDispatchInner() {
     setAllAssignments((prev) => prev.map((x) => (String(x.id) === String(a.id) ? { ...x, ...patch } : x)))
     const { error } = await supabase.from('call_assignments').update(patch).eq('id', a.id)
     if (error) {
-      setErrBanner(`Status update error: ${error.message}`)
+      setErrBanner(formatDbError(error, 'Could not update assignment status. Please try again.').message)
       pushActionLog('Status Error', error.message, 'error')
       await load()
       return
@@ -1624,7 +1644,7 @@ function ShowDispatchInner() {
           .in('id', unconfirmedIds)
 
         if (error) {
-          setErrBanner(`Confirm all error: ${error.message}`)
+          setErrBanner(formatDbError(error, 'Could not confirm all assigned crew. Please try again.').message)
           pushActionLog('Confirm All Error', error.message, 'error')
           return
         }
@@ -1736,7 +1756,7 @@ function ShowDispatchInner() {
         ).then(() => setNotifsLoaded(false))
       }
       if (error) {
-        setErrBanner(`Row confirm error: ${error.message}`)
+        setErrBanner(formatDbError(error, 'Could not confirm this call row. Please try again.').message)
         pushActionLog('Confirm Row Error', error.message, 'error')
         return
       }
@@ -1800,7 +1820,7 @@ function ShowDispatchInner() {
     setAssignments((prev) => prev.map((x) => (x.id === a.id ? { ...x, ...patch } : x)))
     const { error } = await supabase.from('call_assignments').update(patch).eq('id', a.id)
     if (error) {
-      setErrBanner(`Reconfirm error: ${error.message}`)
+      setErrBanner(formatDbError(error, 'Could not update reconfirmation status. Please try again.').message)
       await load()
       return
     }
@@ -1828,7 +1848,7 @@ function ShowDispatchInner() {
     setAllAssignments((prev) => prev.filter((x) => x.id !== aid))
     const { error } = await supabase.from('call_assignments').delete().eq('id', aid)
     if (error) {
-      setErrBanner(`Remove assignment error: ${error.message}`)
+      setErrBanner(formatDbError(error, 'Could not remove this assignment. Please try again.').message)
       pushActionLog('Remove Failed', error.message, 'error')
       await load()
       return
@@ -1909,7 +1929,7 @@ function ShowDispatchInner() {
           .in('id', targetIds)
 
         if (callErr) {
-          setErrBanner(`Position update error: ${callErr.message}`)
+          setErrBanner(formatDbError(callErr, 'Could not update the call position. Please try again.').message)
           pushActionLog('Position Update Failed', callErr.message, 'error')
           void load()
           return
@@ -2171,7 +2191,7 @@ function ShowDispatchInner() {
         )
         const { error } = await supabase.from('call_assignments').update(patch).in('id', ids)
         if (error) {
-          setErrBanner(`Unconfirm error: ${error.message}`)
+          setErrBanner(formatDbError(error, 'Could not set assignment back to pending. Please try again.').message)
           pushActionLog('Unconfirm Error', error.message, 'error')
           await load()
           return
@@ -2197,7 +2217,7 @@ function ShowDispatchInner() {
         )
         const { error } = await supabase.from('call_assignments').update(patch).in('id', targetIds)
         if (error) {
-          setErrBanner(`Confirm error: ${error.message}`)
+          setErrBanner(formatDbError(error, 'Could not confirm this assignment. Please try again.').message)
           pushActionLog('Confirm Error', error.message, 'error')
           await load()
           return
@@ -2266,7 +2286,7 @@ function ShowDispatchInner() {
 
       const { error } = await supabase.from('call_assignments').update(patch).in('id', targetIds)
       if (error) {
-        setErrBanner(`Confirm error: ${error.message}`)
+        setErrBanner(formatDbError(error, 'Could not confirm this assignment. Please try again.').message)
         pushActionLog('Confirm Error', error.message, 'error')
         return
       }
@@ -2566,7 +2586,7 @@ function ShowDispatchInner() {
           'id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at'
         )
       if (error) {
-        setErrBanner(`Clone error: ${error.message}`)
+        setErrBanner(formatDbError(error, 'Could not clone the selected call(s). Please try again.').message)
         pushActionLog('Clone Failed', error.message, 'error')
         return
       }
@@ -2598,7 +2618,7 @@ function ShowDispatchInner() {
             .insert(asgRows)
             .select('id, call_id, employee_id, status, offered_at')
           if (asgErr) {
-            setErrBanner(`Cloned calls, but crew copy failed: ${asgErr.message}`)
+            setErrBanner(formatDbError(asgErr, 'Calls were cloned, but copying crew assignments failed. Please review and try again.').message)
           } else {
             insertedAsgRows = (newAsgs || []) as CallAssignmentRecord[]
             copiedCrewCount = insertedAsgRows.length
@@ -2669,7 +2689,7 @@ function ShowDispatchInner() {
     })
     const { error } = await supabase.from('labor_calls').delete().in('id', ids)
     if (error) {
-      setErrBanner(`Delete call error: ${error.message}`)
+      setErrBanner(formatDbError(error, 'Could not delete this labor call. Please try again.').message)
       pushActionLog('Delete Call Failed', error.message, 'error')
       await load()
       return
@@ -2695,7 +2715,7 @@ function ShowDispatchInner() {
         .in('id', timeEditTarget.callIds)
 
       if (callErr) {
-        setErrBanner(`Call time update failed: ${callErr.message}`)
+        setErrBanner(formatDbError(callErr, 'Could not update the call time. Please try again.').message)
         pushActionLog('Call Time Error', callErr.message, 'error')
         return
       }
@@ -2751,7 +2771,7 @@ function ShowDispatchInner() {
         )
         const firstErr = results.find((r) => r.error)?.error
         if (firstErr) {
-          setErrBanner(`Call updated, but reconfirmation flagging failed: ${firstErr.message}`)
+          setErrBanner(formatDbError(firstErr, 'Call time updated, but flagging crew for reconfirmation failed. Please try again.').message)
           pushActionLog('Reconfirm Flag Error', firstErr.message, 'error')
         } else {
           pushActionLog(
@@ -2825,7 +2845,7 @@ function ShowDispatchInner() {
         .select('id, show_id, call_id, employee_id, channel, notification_type, recipient_address, message_body, delivery_status, created_at, sent_by')
 
       if (notifErr) {
-        setErrBanner(`Notification log insert failed: ${notifErr.message}`)
+        setErrBanner(formatDbError(notifErr, 'Could not record notification log entries. Please try again.').message)
         pushActionLog('Batch Notify Error', notifErr.message, 'error')
         return
       }
@@ -2838,7 +2858,7 @@ function ShowDispatchInner() {
         .in('id', asgIds)
 
       if (updErr) {
-        setErrBanner(`Sent notifications, but failed updating assignment flags: ${updErr.message}`)
+        setErrBanner(formatDbError(updErr, 'Notifications were sent, but updating assignment flags failed. Please refresh.').message)
         pushActionLog('Reconfirm Flag Update Error', updErr.message, 'error')
         return
       }
@@ -2946,7 +2966,7 @@ function ShowDispatchInner() {
         .upsert(pendingInserts, { onConflict: 'call_id,employee_id' })
         .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
       if (error) {
-        setErrBanner(`Autofill error: ${error.message}`)
+        setErrBanner(formatDbError(error, 'Could not autofill open calls. Please try again.').message)
         pushActionLog('Autofill Error', error.message, 'error')
         return
       }
@@ -2992,18 +3012,24 @@ function ShowDispatchInner() {
 
   const handleJumpToDay = useCallback(
     (dayStr: string) => {
+      const t0 = performance.now()
       setDidAutoSelectDay(true)
+      setJumpDay(dayStr)
       if (!dayStr) {
-        setVisibleDaysCount(3)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      } else {
+        const el = document.getElementById(`day-${dayStr}`)
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
-      startDayTransition(() => {
-        setJumpDay(dayStr)
-      })
-      if (!dayStr) return
-      const el = document.getElementById(`day-${dayStr}`)
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      if (typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(() => {
+          console.info(
+            `[Dispatch Day Jump] day -> ${dayStr || 'ALL'} painted in ${(performance.now() - t0).toFixed(2)}ms`
+          )
+        })
+      }
     },
-    [startDayTransition]
+    []
   )
 
   const isDispatchLockedBySteward = false
@@ -4093,15 +4119,61 @@ function ShowDispatchInner() {
       <div className="space-y-4">
         <div className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/40 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur">
           <div className="relative flex items-center">
-            <input ref={callSearchRef} type="text" value={callSearch} onChange={(e) => setCallSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setCallSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, phase, or date across all days" className="w-60 rounded border border-cyan-700/60 bg-slate-900 px-2.5 py-1 pr-6 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
-            {callSearch && <button type="button" onClick={() => setCallSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
+            <input
+              ref={callSearchRef}
+              type="text"
+              value={callSearch}
+              onChange={(e) => setCallSearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { setCallSearch(''); e.currentTarget.blur() } }}
+              placeholder="Search here..."
+              title="Search crew, sen#, skill, phase, or date across all loaded rows (/ or Ctrl+F)"
+              className="w-60 rounded border border-cyan-700/60 bg-slate-900 pl-3 pr-9 py-1 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+            />
+            {callSearch ? (
+              <button type="button" onClick={() => setCallSearch('')} title="Clear search" aria-label="Clear search" className="absolute right-2.5 text-slate-400 hover:text-white">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <Search className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400" />
+            )}
           </div>
           {showDays.length > 0 && (
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-slate-300">
-                <span className="font-semibold text-cyan-300">Jump to Day:</span>
-                <select value={jumpDay || activeDay} onChange={(e) => { const v = e.target.value; if (!v) { setJumpDay(''); window.scrollTo({ top: 0, behavior: 'smooth' }) } else { handleJumpToDay(v) } }} className="h-7 rounded border border-cyan-600/60 bg-slate-900 px-2 font-mono text-xs text-cyan-100 focus:border-cyan-400 focus:outline-none">
-                  <option value="">All Days ({showDays.length}) — Top</option>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleJumpToDay('')}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold transition ${
+                  !(jumpDay || activeDay)
+                    ? 'bg-cyan-500 text-slate-950 shadow'
+                    : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200'
+                }`}
+              >
+                All Dates ({rowsByDayMemo.get('ALL')?.length ?? 0})
+              </button>
+              {showDays.map((d, idx) => {
+                const isSelected = (jumpDay || activeDay) === d
+                return (
+                  <a
+                    key={d}
+                    href={`#day-${d}`}
+                    onClick={(ev) => {
+                      ev.preventDefault()
+                      handleJumpToDay(d)
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold transition ${
+                      isSelected
+                        ? 'bg-amber-400 text-slate-950 font-bold shadow'
+                        : 'border border-slate-700 bg-slate-900 text-cyan-200 hover:border-cyan-400 hover:bg-slate-800'
+                    }`}
+                  >
+                    Day {idx + 1} &bull; {d.slice(5)} ({rowsByDayMemo.get(d)?.length ?? 0})
+                  </a>
+                )
+              })}
+              <label className="ml-1 flex items-center gap-1.5 text-xs text-slate-300">
+                <span className="font-semibold text-cyan-300">Jump:</span>
+                <select value={jumpDay || activeDay} onChange={(e) => { const v = e.target.value; handleJumpToDay(v) }} className="h-7 rounded border border-cyan-600/60 bg-slate-900 px-2 font-mono text-xs text-cyan-100 focus:border-cyan-400 focus:outline-none">
+                  <option value="">All Dates ({showDays.length})</option>
                   {showDays.map((d, idx) => (<option key={d} value={d}>Day {idx + 1} • {d}</option>))}
                 </select>
               </label>
@@ -4132,7 +4204,7 @@ function ShowDispatchInner() {
         )}
         {visibleDays.map((dayStr, idx) => {
           const dayIdx = showDays.indexOf(dayStr) >= 0 ? showDays.indexOf(dayStr) : idx
-          const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? EMPTY_DISPLAY_ROWS)
+          const dayRows = dayStr === 'UNSCHEDULED' ? (rowsByDayMemo.get('ALL') ?? EMPTY_DISPLAY_ROWS) : (rowsByDayMemo.get(dayStr) ?? EMPTY_DISPLAY_ROWS)
           const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : dayLabelFmt.format(new Date(dayStr + 'T12:00:00'))
           return (
             <div key={dayStr} className="space-y-2">

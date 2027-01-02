@@ -13,7 +13,7 @@ import { Suspense, useEffect, useLayoutEffect, useState, useCallback, useMemo, u
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { BookOpenCheck, FileText, ChevronDown, Download, History } from 'lucide-react'
+import { BookOpenCheck, FileText, ChevronDown, Download, History, Search, X } from 'lucide-react'
 const ShowActivityLogDrawer = dynamic(() => import('@/components/ShowActivityLogDrawer').then((m) => m.ShowActivityLogDrawer), { ssr: false })
 import {
   fetchShowAuditLogs,
@@ -24,6 +24,7 @@ import {
   type ShowAuditLogRecord,
 } from '@/lib/showAuditLog'
 import HelpTip from '@/components/HelpTip'
+import { HelpBubble } from '@/components/HelpBubble'
 const InfractionDrawer = dynamic(() => import('@/components/InfractionDrawer').then((m) => m.InfractionDrawer), { ssr: false })
 import { createClient } from '@supabase/supabase-js'
 import {
@@ -58,6 +59,7 @@ import type { Database } from '@/types/database'
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 const EMPTY_SPLITS: SplitShiftItem[] = []
 const EMPTY_ROW_FLAGS: StewardRowAnomaly[] = []
+const EMPTY_STEWARD_ROWS: StewardGridRow[] = []
 
 function LblEdit({
   k,
@@ -333,15 +335,21 @@ function StewardReconciliationInner() {
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriodBlock[]>(createDefaultPayrollPeriods)
   const periodsLoadedRef = useRef(false)
   const [dateFilter, setDateFilter] = useState<string>('ALL')
-  const [isStewardDatePending, setIsStewardDatePending] = useState(false)
+  const [isStewardDatePending] = useState(false)
   const applyDateFilter = useCallback((nextVal: string) => {
-    setIsStewardDatePending(true)
-    requestAnimationFrame(() => {
+    const t0 = performance.now()
+    setDateFilter(nextVal)
+    setStewardJumpDay(nextVal === 'ALL' ? '' : nextVal)
+    if (stewardScrollRef.current) {
+      stewardScrollRef.current.scrollTop = 0
+    }
+    if (typeof requestAnimationFrame !== 'undefined') {
       requestAnimationFrame(() => {
-        setDateFilter(nextVal)
-        setTimeout(() => setIsStewardDatePending(false), 50)
+        console.info(
+          `[Steward Day Switch] dateFilter -> ${nextVal} painted in ${(performance.now() - t0).toFixed(2)}ms`
+        )
       })
-    })
+    }
   }, [])
   const autoDayPickedRef = useRef(false)
   const [showArchived, setShowArchived] = useState(false)
@@ -763,6 +771,22 @@ function StewardReconciliationInner() {
   const posMap = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions])
   const posOptions = useMemo(() => positions.map((p) => <option key={p.id} value={p.id}>{p.position_title}</option>), [positions])
   const sortedCrew = useMemo(() => Array.from(new Map(crew.map((x) => [String(x.id), x])).values()).sort((a, b) => (a.last_name || '').localeCompare(b.last_name || '') || (a.first_name || '').localeCompare(b.first_name || '')), [crew])
+  const posOverridesMap = useMemo(() => {
+    const m = new Map<number, StewardPosOverrideRecord>()
+    for (const o of posOverrides) {
+      m.set(Number(o.position_id), o)
+    }
+    return m
+  }, [posOverrides])
+  const levelRatesMap = useMemo(() => {
+    const m = new Map<string, StewardLevelRateRecord>()
+    for (const r of levelRates) {
+      const cidKey = String(r.contract_id || r.rate_sheet_id || '')
+      const lvlNum = Number(r.level_number ?? r.level ?? 0)
+      if (cidKey && lvlNum > 0) m.set(`${cidKey}_${lvlNum}`, r)
+    }
+    return m
+  }, [levelRates])
   const resolvePosRate = useCallback((
     posId: string | number | null | undefined,
     fallbackLvl = 1,
@@ -770,7 +794,7 @@ function StewardReconciliationInner() {
   ) => {
     const pid = Number(posId || 0);
     const p = posMap.get(pid);
-    const ov = posOverrides.find((o) => Number(o.position_id) === pid);
+    const ov = posOverridesMap.get(pid);
     const hasExplicitLvl =
       explicitLevelOverride != null &&
       Number.isFinite(Number(explicitLevelOverride)) &&
@@ -779,36 +803,66 @@ function StewardReconciliationInner() {
     const lvl = hasExplicitLvl
       ? Math.round(Number(explicitLevelOverride))
       : Number(ov?.override_level || p?.level_number || fallbackLvl || 1);
-    const lr = levelRates.find((r) => String(r.contract_id || r.rate_sheet_id) === String(contractId) && Number(r.level_number ?? r.level) === lvl);
+    const lr = contractId ? levelRatesMap.get(`${String(contractId)}_${lvl}`) : undefined;
     const useOvHourly =
       ov?.override_hourly_rate != null &&
       (!hasExplicitLvl || Number(ov.override_level || 0) === lvl);
     const base = useOvHourly ? Number(ov!.override_hourly_rate) : Number(lr?.base_pay_rate ?? lr?.base_rate ?? 0);
     const showRate = Number(lr?.show_call_rate ?? lr?.sho_rate ?? 0);
     return { lvl, base, showRate, isOverride: Boolean(hasExplicitLvl || ov) };
-  }, [posMap, posOverrides, levelRates, contractId]);
-  const baseGridRows: StewardGridRow[] = useMemo(() => {
+  }, [posMap, posOverridesMap, levelRatesMap, contractId]);
+
+  // Pre-index all sorted rows & build O(1) rowsByDateMap keyed by 'ALL' + each 'YYYY-MM-DD'
+  const allSortedStewardRows: StewardGridRow[] = useMemo(() => {
+    const t0 = performance.now()
+    const inactiveSet = new Set(['DECLINED', 'DAY_OFF', 'PASSED', 'CANCELLED', 'WITHDRAWN', 'SKIPPED', 'DISMISSED', 'CALLED_OUT'])
+    const activeAsgByCall = new Map<string, StewardAssignmentRecord[]>()
+    for (let i = 0; i < assignments.length; i++) {
+      const a = assignments[i]
+      if (inactiveSet.has((a.status || '').toUpperCase())) continue
+      const cid = String(a.call_id)
+      const list = activeAsgByCall.get(cid)
+      if (list) list.push(a)
+      else activeAsgByCall.set(cid, [a])
+    }
+
+    const entriesByEmpDate = new Map<string, StewardTimeEntryRecord[]>()
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]
+      if (!e.employee_id) continue
+      const key = `${String(e.employee_id)}_${String(e.date_worked)}`
+      const list = entriesByEmpDate.get(key)
+      if (list) list.push(e)
+      else entriesByEmpDate.set(key, [e])
+    }
+
     const usedEntryIds = new Set<string>()
     const slotRows: StewardGridRow[] = calls.flatMap((c) => {
       const qty = Math.max(1, Number(c.headcount_needed) || 1)
-      const cAsg = assignments.filter(
-        (a) =>
-          a.call_id === c.id &&
-          !['DECLINED', 'DAY_OFF', 'PASSED', 'CANCELLED', 'WITHDRAWN', 'SKIPPED', 'DISMISSED', 'CALLED_OUT'].includes(
-            (a.status || '').toUpperCase()
-          )
-      )
+      const cAsg = activeAsgByCall.get(String(c.id)) ?? []
       const dateStr = c.call_start ? new Date(c.call_start).toLocaleDateString('en-CA') : (show?.start_date || '')
       return Array.from({ length: qty }, (_, idx): StewardGridRow => {
         const a = cAsg[idx] || null
         const empId = a?.employee_id || null
-        const existing = empId ? (entries.find((e) => String(e.employee_id || '') === String(empId) && String(e.date_worked) === dateStr && !usedEntryIds.has(String(e.id))) || null) : null
-        if (existing) usedEntryIds.add(String(existing.id))
+        let existing: StewardTimeEntryRecord | null = null
+        if (empId) {
+          const candidates = entriesByEmpDate.get(`${String(empId)}_${dateStr}`)
+          if (candidates) {
+            for (let k = 0; k < candidates.length; k++) {
+              const cand = candidates[k]
+              if (!usedEntryIds.has(String(cand.id))) {
+                existing = cand
+                usedEntryIds.add(String(cand.id))
+                break
+              }
+            }
+          }
+        }
         const activePosId = existing?.position_id ?? c.position_id ?? null
         const rowLevelOverride = existing?.level_number ?? c.resolved_level ?? null
         const resolved = resolvePosRate(activePosId, 1, rowLevelOverride)
         const lvl = resolved.lvl
-        const lr = levelRates.find((r) => String(r.contract_id || r.rate_sheet_id) === String(contractId) && Number(r.level_number ?? r.level) === lvl)
+        const lr = contractId ? levelRatesMap.get(`${String(contractId)}_${lvl}`) : undefined
         const resolvedTimes = resolveStewardRowTimes({
           savedStart: existing?.start_time,
           savedEnd: existing?.end_time,
@@ -872,15 +926,7 @@ function StewardReconciliationInner() {
     })
     const rawAll: StewardGridRow[] = [...slotRows, ...walkIns]
     const activePp = getActivePayrollPeriod(payrollPeriods)
-    const byDate = dateFilter === 'ALL' ? rawAll : rawAll.filter((r) => String(r.date_worked || '').slice(0, 10) === dateFilter)
-    const ppFiltered = !activePp ? byDate : byDate.filter((r) => isDateInPayrollPeriod(r.date_worked, activePp))
-    const q = gridSearch.trim().toLowerCase()
-    const all = !q ? ppFiltered : ppFiltered.filter((r) => {
-      const w = r.employee_id ? crewMap.get(String(r.employee_id)) : null
-      const skill = posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || ''
-      const hay = `${w?.last_name || ''} ${w?.first_name || ''} ${w?.first_name || ''} ${w?.last_name || ''} ${w?.sen_number ?? ''} ${skill} ${r.date_worked || ''} ${r.attendance_status || ''}`.toLowerCase()
-      return hay.includes(q)
-    })
+    const ppFiltered = !activePp ? rawAll : rawAll.filter((r) => isDateInPayrollPeriod(r.date_worked, activePp))
     const cmpLastName = (a: StewardGridRow, b: StewardGridRow) => {
       const wa = a.employee_id ? crewMap.get(String(a.employee_id)) : null
       const wb = b.employee_id ? crewMap.get(String(b.employee_id)) : null
@@ -913,19 +959,54 @@ function StewardReconciliationInner() {
       if (viewMode === 'AZ' || viewMode === 'SKILL') return cmpLastName(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || ''))
       return 0
     }
+    let sorted: StewardGridRow[] = ppFiltered
     if (groupBySkill) {
-      const skillOrder = Array.from(new Set(all.map(getSkillName)))
-      skillOrder.sort((a, b) => a.localeCompare(b))
-      return [...all].sort((a, b) => (skillOrder.indexOf(getSkillName(a)) - skillOrder.indexOf(getSkillName(b))) || innerSort(a, b))
+      const skillOrder = Array.from(new Set(ppFiltered.map(getSkillName))).sort((a, b) => a.localeCompare(b))
+      const skillRank = new Map<string, number>()
+      skillOrder.forEach((s, i) => skillRank.set(s, i))
+      sorted = [...ppFiltered].sort((a, b) => ((skillRank.get(getSkillName(a)) ?? 0) - (skillRank.get(getSkillName(b)) ?? 0)) || innerSort(a, b))
+    } else if (viewMode === 'SKILL') {
+      sorted = [...ppFiltered].sort((a, b) => getSkillName(a).localeCompare(getSkillName(b)) || cmpDispatchOrder(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || '')))
+    } else if (viewMode === 'DATE' || viewMode === 'AZ' || viewMode === 'SEN') {
+      sorted = [...ppFiltered].sort(innerSort)
     }
-    if (viewMode === 'SKILL') {
-      return [...all].sort((a, b) => getSkillName(a).localeCompare(getSkillName(b)) || cmpDispatchOrder(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || '')))
+    console.info(`[Steward Index] built ${sorted.length} sorted rows in ${(performance.now() - t0).toFixed(2)}ms`)
+    return sorted
+  }, [calls, assignments, entries, show, posMap, levelRatesMap, contractId, viewMode, dispatchSortMode, groupBySkill, payrollPeriods, crewMap, resolvePosRate])
+
+  const rowsByDateMap = useMemo<Map<string, StewardGridRow[]>>(() => {
+    const map = new Map<string, StewardGridRow[]>()
+    map.set('ALL', allSortedStewardRows)
+    for (let i = 0; i < allSortedStewardRows.length; i++) {
+      const row = allSortedStewardRows[i]
+      const dayKey = String(row.date_worked || '').slice(0, 10)
+      if (!dayKey) continue
+      const bucket = map.get(dayKey)
+      if (bucket) bucket.push(row)
+      else map.set(dayKey, [row])
     }
-    if (viewMode === 'DATE' || viewMode === 'AZ' || viewMode === 'SEN') {
-      return [...all].sort(innerSort)
+    return map
+  }, [allSortedStewardRows])
+
+  const showDates = useMemo(() => {
+    const keys: string[] = []
+    for (const k of rowsByDateMap.keys()) {
+      if (k !== 'ALL') keys.push(k)
     }
-    return all
-  }, [calls, assignments, entries, show, posMap, levelRates, contractId, viewMode, dispatchSortMode, groupBySkill, dateFilter, gridSearch, payrollPeriods, crewMap, resolvePosRate])
+    return keys.sort()
+  }, [rowsByDateMap])
+
+  const baseGridRows: StewardGridRow[] = useMemo(() => {
+    const scoped = rowsByDateMap.get(dateFilter) ?? EMPTY_STEWARD_ROWS
+    const q = gridSearch.trim().toLowerCase()
+    if (!q) return scoped
+    return scoped.filter((r) => {
+      const w = r.employee_id ? crewMap.get(String(r.employee_id)) : null
+      const skill = posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || ''
+      const hay = `${w?.last_name || ''} ${w?.first_name || ''} ${w?.first_name || ''} ${w?.last_name || ''} ${w?.sen_number ?? ''} ${skill} ${r.date_worked || ''} ${r.attendance_status || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [rowsByDateMap, dateFilter, gridSearch, crewMap, posMap])
 
   const gridRows: StewardGridRow[] = useMemo(() => {
     if (Object.keys(drafts).length === 0) return baseGridRows
@@ -1013,7 +1094,7 @@ function StewardReconciliationInner() {
     let savedRecord: StewardTimeEntryRecord | null = null
     if (row.entryId) {
       const { data: updData, error: updErr } = await supabase.from('steward_time_entries').update(normalizedPatch).eq('id', row.entryId).select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec').maybeSingle()
-      if (updErr) { await appAlert('Update error: ' + updErr.message, { title: 'Save Error' }); return false }
+      if (updErr) { const friendly = formatDbError(updErr, 'Could not save time entry changes. Please try again.'); await appAlert(friendly.message, { title: friendly.title }); return false }
       savedRecord = (updData as StewardTimeEntryRecord | null) || null
     } else {
       const { data: insData, error: insErr } = await supabase.from('steward_time_entries').insert({
@@ -1024,7 +1105,7 @@ function StewardReconciliationInner() {
         num_ext_shows: row.num_ext_shows ?? 0, special_rate: row.special_rate ?? 0, special_rate_hours: row.special_rate_hours ?? 0,
         ta_rate1: row.ta_rate1 ?? 0, ta_rate1_hours: row.ta_rate1_hours ?? 0, ta_rate_spec: row.ta_rate_spec ?? 0, sp_sho1_hours: row.sp_sho1_hours ?? 0, sp_sho1_rate: row.sp_sho1_rate ?? 0, sp_sho2_hours: row.sp_sho2_hours ?? 0, special_rate2: row.special_rate2 ?? 0, special_rate2_hours: row.special_rate2_hours ?? 0, ...normalizedPatch,
       }).select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec').single()
-      if (insErr) { await appAlert('Save error: ' + insErr.message, { title: 'Save Error' }); return false }
+      if (insErr) { const friendly = formatDbError(insErr, 'Could not save new time entry. Please try again.'); await appAlert(friendly.message, { title: friendly.title }); return false }
       savedRecord = (insData as StewardTimeEntryRecord | null) || null
     }
     const wRec = empId ? crewMap.get(String(empId)) : null
@@ -1096,7 +1177,7 @@ function StewardReconciliationInner() {
         headcount_needed: 1, base_pay_rate: base || 0, call_instructions: 'Added by Steward (Walk-In)',
         dispatch_status: 'published', current_wave_number: 1,
       }).select('id, show_id, position_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate').single();
-      if (callErr) { alert('Dispatch call error: ' + callErr.message); return; }
+      if (callErr) { const friendly = formatDbError(callErr, 'Could not create the walk-in labor call. Please try again.'); await appAlert(friendly.message, { title: friendly.title }); return; }
       targetCall = newCall;
     }
     if (targetCall?.id) {
@@ -1112,7 +1193,7 @@ function StewardReconciliationInner() {
         },
         { onConflict: 'call_id,employee_id' }
       );
-      if (asgErr) { alert('Dispatch assign error: ' + asgErr.message); return; }
+      if (asgErr) { const friendly = formatDbError(asgErr, 'Could not assign the walk-in technician. Please try again.'); await appAlert(friendly.message, { title: friendly.title }); return; }
     }
     const walkInStartHHMM = extractCallStartHHMM(targetCall) || null;
     const { error: entErr } = await supabase.from('steward_time_entries').insert({
@@ -1483,8 +1564,33 @@ function StewardReconciliationInner() {
       }
       return total
     },
-    overscan: 60,
+    overscan: 12,
   })
+  const dayStartIndexMap = useMemo(() => {
+    const m = new Map<string, number>()
+    for (let i = 0; i < baseGridRows.length; i++) {
+      const d = String(baseGridRows[i].date_worked || '').slice(0, 10)
+      if (d && !m.has(d)) m.set(d, i)
+    }
+    return m
+  }, [baseGridRows])
+
+  const handleJumpToDayHeader = useCallback((dayStr: string) => {
+    setStewardJumpDay(dayStr)
+    if (dateFilter !== 'ALL') {
+      applyDateFilter(dayStr)
+      return
+    }
+    const idx = dayStartIndexMap.get(dayStr)
+    if (idx != null) {
+      if (shouldVirtualizeSteward) {
+        stewardRowVirtualizer.scrollToIndex(idx, { align: 'start' })
+      } else {
+        const el = document.getElementById(`day-${dayStr}`)
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }
+  }, [dateFilter, applyDateFilter, dayStartIndexMap, shouldVirtualizeSteward, stewardRowVirtualizer])
   const groupStats = useMemo(() => {
     const map = new Map<string, { count: number; assigned: number; sub: number; vac: number; gross: number; lvl: number }>()
     if (!groupBySkill) return map
@@ -1517,8 +1623,13 @@ function StewardReconciliationInner() {
   }
 
   const onGridKey = useCallback((ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) => {
-    handleTableArrowKey(ev, 'cell', r, c)
-  }, [])
+    handleTableArrowKey(ev, 'cell', r, c, {
+      rowCount: baseGridRows.length,
+      scrollToRow: shouldVirtualizeSteward
+        ? (idx) => stewardRowVirtualizer.scrollToIndex(idx, { align: 'auto' })
+        : undefined,
+    })
+  }, [baseGridRows.length, shouldVirtualizeSteward, stewardRowVirtualizer])
 
   const handleToggleAdp = useCallback((rowKey: string) => {
     setAdpDone((prev) => {
@@ -1611,7 +1722,7 @@ function StewardReconciliationInner() {
     const next = { ...colLabels, [key]: val.trim() };
     setColLabels(next);
     const { error } = await supabase.from('shows').update({ report_col_labels: next }).eq('id', showId);
-    if (error) setSaveMsg('Column label save failed: ' + error.message);
+    if (error) setSaveMsg(formatDbError(error, 'Could not save column label. Please try again.').message);
   };
 
   const activePayrollPeriod = useMemo(
@@ -1623,7 +1734,7 @@ function StewardReconciliationInner() {
     setPayrollPeriods(nextPeriods);
     const patch = serializePayrollPeriodsPatch(nextPeriods);
     const { error } = await supabase.from('shows').update(patch).eq('id', showId);
-    if (error) setSaveMsg('Payroll block save failed: ' + error.message);
+    if (error) setSaveMsg(formatDbError(error, 'Could not save payroll block. Please try again.').message);
     else setSaveMsg('Saved Payroll Blocks');
   };
 
@@ -2066,7 +2177,7 @@ function StewardReconciliationInner() {
           const val = nextSeries || null
           setShow((prev) => (prev ? { ...prev, event_series: val } : prev))
           const { error } = await supabase.from('shows').update({ event_series: val }).eq('id', showId)
-          setSaveMsg(error ? 'Event Series save failed: ' + error.message : 'Saved Event Series')
+          setSaveMsg(error ? formatDbError(error, 'Could not save Event Series. Please try again.').message : 'Saved Event Series')
         }}
         onSelectExposureAlert={(alert) => {
           const wRef = crewMap.get(String(alert.employeeId))
@@ -2119,11 +2230,26 @@ function StewardReconciliationInner() {
           </div>
           <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
             <div className="relative flex items-center">
-              <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, or date across all rows" className="w-48 rounded border border-cyan-700/60 bg-slate-900 px-2 py-1 pr-6 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
-              {gridSearch && <button type="button" onClick={() => setGridSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
+              <input
+                ref={gridSearchRef}
+                type="text"
+                value={gridSearch}
+                onChange={(e) => setGridSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }}
+                placeholder="Search here..."
+                title="Search crew, sen#, skill, or date across all loaded rows (/ or Ctrl+F)"
+                className="w-52 rounded border border-cyan-700/60 bg-slate-900 pl-3 pr-9 py-1 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              {gridSearch ? (
+                <button type="button" onClick={() => setGridSearch('')} title="Clear search" aria-label="Clear search" className="absolute right-2.5 text-slate-400 hover:text-white">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <Search className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400" />
+              )}
             </div>
             <span className="font-bold text-slate-400">Date:</span>
-            <select value={dateFilter} title="Filter grid rows by scheduled show date" onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
+            <select value={dateFilter} title="Filter grid rows by scheduled show date" onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates ({allSortedStewardRows.length})</option>{showDates.map((d) => <option key={d} value={d}>{d} ({rowsByDateMap.get(d)?.length ?? 0})</option>)}</select>
             <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
             <button type="button" title="Reset date filter to show all dates" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
           </div>
@@ -2142,6 +2268,42 @@ function StewardReconciliationInner() {
             </div>
           )}
         </div>
+      {activeTab === 'GRID' && showDates.length > 1 && (
+        <div className="sticky top-0 z-20 flex flex-wrap items-center gap-1.5 border-x border-b border-slate-800 bg-slate-950/95 px-3 py-1.5 backdrop-blur">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Jump to Day:</span>
+          <button
+            type="button"
+            onClick={() => applyDateFilter('ALL')}
+            className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold transition ${
+              dateFilter === 'ALL'
+                ? 'bg-cyan-500 text-slate-950 shadow'
+                : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200'
+            }`}
+          >
+            All Dates ({allSortedStewardRows.length})
+          </button>
+          {showDates.map((d, idx) => {
+            const isActive = dateFilter === d || (dateFilter === 'ALL' && stewardJumpDay === d)
+            return (
+              <a
+                key={d}
+                href={`#day-${d}`}
+                onClick={(ev) => {
+                  ev.preventDefault()
+                  handleJumpToDayHeader(d)
+                }}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold transition ${
+                  isActive
+                    ? 'bg-amber-400 text-slate-950 font-bold shadow'
+                    : 'border border-slate-700 bg-slate-900 text-cyan-200 hover:border-cyan-400 hover:bg-slate-800'
+                }`}
+              >
+                Day {idx + 1} &bull; {d.slice(5)} ({rowsByDateMap.get(d)?.length ?? 0})
+              </a>
+            )
+          })}
+        </div>
+      )}
       {activeTab === 'ABI' ? (
         <AbiQuickEntryView
           show={show}
@@ -2192,7 +2354,7 @@ function StewardReconciliationInner() {
               <th rowSpan={2} style={showExtraRates ? { width: 60, minWidth: 60 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-emerald-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Show Call Rate">Rate Sheet show call amount.</HelpTip><span>Sho$</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-purple-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Extended Show Hours">Extended Show Hours at 1.5x base rate.</HelpTip><span>Ext#</span></div></th>
               {showExtraRates && (<>
-              <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-teal-300 bg-teal-950/50 border-x border-t border-teal-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho1" def="SpSho1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 1 (# &amp; $) &mdash; Multi-Skill Split Shows">Use for multi-skill split show calls or custom show deals. On a 2- or 3-skill split day, SpSho1 $ auto-fills from the split skill rate when blank (keeping # blank for manual count). Click the name to rename for reports.</HelpTip></div></th>
+              <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-teal-300 bg-teal-950/50 border-x border-t border-teal-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho1" def="SpSho1" colLabels={colLabels} onSave={saveColLabel} /><HelpBubble title="Special Show 1 (# & $) — Multi-Skill Split Shows" text="Use for multi-skill split show calls or custom show deals. On a 2- or 3-skill split day, SpSho1 $ automatically fills from the split skill show rate when blank or $0 (keeping SpSho1 # blank so you enter the count manually), and standard Sho is highlighted in amber when a split sub-row uses a different skill rate. Click the label to rename for reports." /></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-sky-300 bg-sky-950/50 border-x border-t border-sky-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho2" def="SpSho2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 2 (# & $)">Second pair for any custom show call deal not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-violet-300 bg-violet-950/50 border-x border-t border-violet-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec1" def="SpRate1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 1 ($ & Hrs)">Use for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-fuchsia-300 bg-fuchsia-950/50 border-x border-t border-fuchsia-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec2" def="SpRate2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 2 ($ & Hrs)">Second pair for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
@@ -2257,10 +2419,10 @@ function StewardReconciliationInner() {
                 return (<React.Fragment key={e.rowKey}>
                   {isNewDayBoundary && (
                     <tr id={`day-${curDateStr}`} data-row-part-for={rIdx} className="scroll-mt-12 bg-cyan-900 select-none">
-                      <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-cyan-900 border-y-2 border-cyan-400/75 px-3 py-1.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white ${leftDividerCls}`}>
+                      <td colSpan={4} style={{ position: 'sticky', left: 0, top: showExtraRates ? 84 : 64, zIndex: 25 }} className={`bg-cyan-900 border-y-2 border-cyan-400/75 px-3 py-1.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white ${leftDividerCls}`}>
                         &#128197; {new Date(curDateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ({curDateStr})
                       </td>
-                      <td colSpan={showExtraRates ? 29 : 18} className="bg-cyan-900 border-y-2 border-cyan-400/75" />
+                      <td colSpan={showExtraRates ? 29 : 18} style={{ position: 'sticky', top: showExtraRates ? 84 : 64, zIndex: 21 }} className="bg-cyan-900 border-y-2 border-cyan-400/75" />
                     </tr>
                   )}
                   {showGroupHdr && st && (

@@ -498,10 +498,14 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
           const baseNumeric =
             Number(baseRow[fld] ?? 0) ||
             (fld === 'sp_sho1_rate' ? autoSpSho1Rate : fld === 'sp_sho2_rate' ? autoSpSho2Rate : 0)
-          const rawVal = hasDraftFld ? (rowDraft?.[fld] ?? '') : (baseNumeric === 0 ? '' : baseNumeric)
+          const draftRaw = hasDraftFld ? rowDraft?.[fld] : undefined
+          const rawVal = hasDraftFld
+            ? (draftRaw === 0 || draftRaw === '0' ? '' : (draftRaw ?? ''))
+            : (baseNumeric === 0 ? '' : baseNumeric)
           const strVal = String(rawVal)
           const isRateFld = (fld.includes('rate') || fld === 'ta_rate_spec') && !fld.endsWith('_hours')
           const isHourFld = ['st_hours', 'ot_hours', 'dt_hours', 'hdr_hours', 'special_rate_hours', 'special_rate2_hours', 'ta_rate1_hours'].includes(fld)
+          const isShoAmber = fld === 'num_show_calls' && hasSplitRateDiff
           const dotIdx = strVal.indexOf('.')
           const hasDec = (isRateFld || isHourFld) && dotIdx >= 0
           const isCoreHourCol = fld === 'st_hours' || fld === 'ot_hours' || fld === 'dt_hours'
@@ -539,10 +543,22 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
                     onUpdateDraftField(e.rowKey, fld, ev.target.value.replace(/^0+(?=\d)/, ''))
                   }}
                   disabled={!e.employee_id}
-                  title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : !e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : ''}
+                  title={
+                    isShoAmber
+                      ? 'Split shift uses a different skill show rate — verify Sho# vs SpSho1'
+                      : fld === 'ta_rate1'
+                        ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules'
+                        : !e.employee_id
+                          ? 'Assign tech in Dispatch or add as Walk-In first'
+                          : ''
+                  }
                   onBlur={(ev) => {
                     const val = Number(ev.target.value || 0)
-                    if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'
+                    if (val === 0) {
+                      onDeleteDraftField(e.rowKey, fld)
+                    } else if (String(val).includes('.')) {
+                      ev.currentTarget.style.color = 'transparent'
+                    }
                     const extraPatch: StewardRowDraftPatch = { [fld]: val }
                     if (
                       fld === 'sp_sho1_hours' &&
@@ -567,7 +583,7 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
                     }
                   }}
                   style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
-                  className={`${showExtraRates ? (isRateFld ? 'px-0.5 py-0.5 text-[11px] font-semibold text-amber-200' : 'px-0 py-0.5 text-[10px]') : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`}
+                  className={`${showExtraRates ? (isRateFld ? 'px-0.5 py-0.5 text-[11px] font-semibold text-amber-200' : 'px-0 py-0.5 text-[10px]') : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none ${isShoAmber ? 'border-amber-400 ring-1 ring-amber-400/70 bg-amber-950/50 text-amber-200 font-bold' : 'border-slate-700/80 bg-slate-900/90'} disabled:cursor-not-allowed disabled:opacity-35`}
                 />
               </div>
             </td>

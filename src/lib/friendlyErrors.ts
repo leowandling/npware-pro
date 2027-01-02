@@ -70,12 +70,24 @@ export function formatDbError(
 
   let cleanMsg = errObj.message || fallback
   cleanMsg = cleanMsg.replace(/^[0-9A-Z]{5}:\s*/, '')
+  const lowerClean = cleanMsg.toLowerCase()
   if (
-    cleanMsg.includes('violates unique constraint') ||
-    cleanMsg.includes('violates check constraint') ||
-    cleanMsg.includes('violates foreign key constraint')
+    lowerClean.includes('violates ') ||
+    lowerClean.includes('relation "') ||
+    lowerClean.includes('column "') ||
+    lowerClean.includes('syntax error') ||
+    lowerClean.includes('invalid input syntax') ||
+    lowerClean.includes('null value in column') ||
+    lowerClean.includes('pgrst') ||
+    lowerClean.includes('postgrest') ||
+    lowerClean.includes('postgres') ||
+    lowerClean.includes('supabase') ||
+    lowerClean.includes('jwt') ||
+    lowerClean.includes('schema cache') ||
+    lowerClean.includes('operator does not exist') ||
+    lowerClean.includes('sql')
   ) {
-    cleanMsg = 'The database rejected this change due to a conflict or validation rule. Please review your entries.'
+    cleanMsg = fallback
   }
 
   return {

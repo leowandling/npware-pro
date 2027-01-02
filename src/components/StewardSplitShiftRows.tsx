@@ -147,7 +147,7 @@ export function StewardSplitShiftRows({
         const mealsDisplay =
           draft.meals !== undefined
             ? draft.meals
-            : split.meals == null
+            : split.meals == null || Number(split.meals) === 0
               ? ''
               : String(split.meals)
 
@@ -157,7 +157,11 @@ export function StewardSplitShiftRows({
         ) => {
           // If moving Up on the first split sub-row, focus corresponding main row input
           if (ev.key === 'ArrowUp' && sIdx === 0) {
-            const mainCol = colIdx === 1 ? 0 : colIdx === 2 ? 1 : colIdx === 3 ? 5 : 0
+            const mainCol =
+              colIdx === 1 ? 0 :
+              colIdx === 2 ? 1 :
+              colIdx >= 3 && colIdx <= 11 ? colIdx - 1 :
+              0
             const mainEl = document.getElementById(`cell-${mainRowIdx}-${mainCol}`)
             if (mainEl) {
               ev.preventDefault()
@@ -375,20 +379,21 @@ export function StewardSplitShiftRows({
               ${resolvedBaseRate.toFixed(2)}
             </td>
 
-                        {/* 8, 9, 10. Editable ST, OT, DT Hours on Split Shift */}
+            {/* 8, 9, 10. Editable ST, OT, DT Hours on Split Shift */}
             {([
-              { key: 'st', fld: 'st_hours', label: 'ST' },
-              { key: 'ot', fld: 'ot_hours', label: 'OT' },
-              { key: 'dt', fld: 'dt_hours', label: 'DT' },
-            ] as const).map(({ key, fld, label }) => {
-              const disp = draft[key] !== undefined ? draft[key]! : String(split[fld] ?? 0)
+              { key: 'st', fld: 'st_hours', label: 'ST', navCol: 3 },
+              { key: 'ot', fld: 'ot_hours', label: 'OT', navCol: 4 },
+              { key: 'dt', fld: 'dt_hours', label: 'DT', navCol: 5 },
+            ] as const).map(({ key, fld, label, navCol }) => {
+              const numVal = Number(split[fld] ?? 0)
+              const disp = draft[key] !== undefined ? draft[key]! : (numVal === 0 ? '' : String(numVal))
               return (
                 <td key={fld} style={showExtraRates ? { width: 28, minWidth: 28, maxWidth: 28 } : { width: 40, minWidth: 40, maxWidth: 40 }} className="border-b border-cyan-900/30 px-0.5 py-1 text-center">
-                  <input type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label} hours`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
+                  <input id={`${prefix}-${sIdx}-${navCol}`} type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onKeyDown={(ev) => handleSubRowKey(ev, navCol)} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label} hours`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
                 </td>
               )
             })}
-            {/* 11. # Meals Input (number, default 0, never auto-populated) */}
+            {/* 11. # Meals Input (blank when zero, never auto-populated) */}
             <td
               style={
                 showExtraRates
@@ -401,13 +406,12 @@ export function StewardSplitShiftRows({
             >
               <div className="relative inline-flex items-center justify-center">
                 <input
-                  id={`${prefix}-${sIdx}-3`}
+                  id={`${prefix}-${sIdx}-6`}
                   type="text"
                   inputMode="decimal"
-                  placeholder="0"
                   value={mealsDisplay}
                   onFocus={(ev) => ev.currentTarget.select()}
-                  onKeyDown={(ev) => handleSubRowKey(ev, 3)}
+                  onKeyDown={(ev) => handleSubRowKey(ev, 6)}
                   onChange={(ev) => {
                     const nextStr = ev.target.value
                     if (nextStr !== '' && !/^\d*\.?\d*$/.test(nextStr)) return
@@ -440,21 +444,22 @@ export function StewardSplitShiftRows({
               </div>
             </td>
 
-                                    {([
-              { key: 'hdr', fld: 'hdr_hours', label: 'HDR' },
-              { key: 'mp', fld: 'mp_hours', label: 'MP' },
-              { key: 'sho', fld: 'num_show_calls', label: 'Sho#' },
-              { key: 'sho_rate', fld: 'show_call_rate', label: 'Sho$' },
-              { key: 'ext', fld: 'num_ext_shows', label: 'Ext#' },
-            ] as const).map(({ key, fld, label }) => {
+            {([
+              { key: 'hdr', fld: 'hdr_hours', label: 'HDR', navCol: 7 },
+              { key: 'mp', fld: 'mp_hours', label: 'MP', navCol: 8 },
+              { key: 'sho', fld: 'num_show_calls', label: 'Sho#', navCol: 9 },
+              { key: 'sho_rate', fld: 'show_call_rate', label: 'Sho$', navCol: 10 },
+              { key: 'ext', fld: 'num_ext_shows', label: 'Ext#', navCol: 11 },
+            ] as const).map(({ key, fld, label, navCol }) => {
               if (fld === 'show_call_rate') {
                 const sr = Number(split.show_call_rate ?? resolved.showRate ?? 0)
-                return <td key={fld} title="Locked to Rate Sheet for split skill" className="border-b border-cyan-900/30 px-1 py-1 text-center"><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border border-emerald-500/30 bg-emerald-950/30 font-mono text-emerald-300/90 select-none ${showExtraRates ? 'py-0.5 text-[11px] font-semibold' : 'py-1 text-xs'}`}>{sr}</span></td>
+                return <td key={fld} title="Locked to Rate Sheet for split skill" className="border-b border-cyan-900/30 px-1 py-1 text-center"><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border border-emerald-500/30 bg-emerald-950/30 font-mono text-emerald-300/90 select-none ${showExtraRates ? 'py-0.5 text-[11px] font-semibold' : 'py-1 text-xs'}`}>{sr > 0 ? sr : ''}</span></td>
               }
-              const disp = draft[key] !== undefined ? draft[key]! : String(split[fld] ?? 0)
+              const numVal = Number(split[fld] ?? 0)
+              const disp = draft[key] !== undefined ? draft[key]! : (numVal === 0 ? '' : String(numVal))
               return (
                 <td key={fld} className="border-b border-cyan-900/30 px-1 py-1 text-center">
-                  <input type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label}`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
+                  <input id={`${prefix}-${sIdx}-${navCol}`} type="text" inputMode="decimal" value={disp} onFocus={(ev) => ev.currentTarget.select()} onKeyDown={(ev) => handleSubRowKey(ev, navCol)} onChange={(ev) => { const v = ev.target.value; if (v === '' || /^\d*\.?\d*$/.test(v)) setDrafts((p) => ({ ...p, [splitKey]: { ...(p[splitKey] || {}), [key]: v } })) }} onBlur={(ev) => { const n = Number(ev.target.value.trim() || 0); setDrafts((p) => { const nx = { ...p }; if (nx[splitKey]) { delete nx[splitKey][key]; if (!Object.keys(nx[splitKey]).length) delete nx[splitKey] } return nx }); if (Number.isFinite(n) && n >= 0 && n !== Number(split[fld] ?? 0)) onUpdateSplit(rowKey, sIdx, { [fld]: n }) }} title={`Split shift ${label}`} style={{ width: showExtraRates ? 22 : 34, minWidth: showExtraRates ? 22 : 34, maxWidth: showExtraRates ? 22 : 34 }} className={`${showExtraRates ? 'px-0 py-0.5 text-[10px]' : 'w-[34px] px-0.5 py-1 text-xs'} !min-w-0 rounded border border-slate-700/80 bg-slate-900/90 text-center font-mono text-slate-100 focus:border-cyan-400 focus:outline-none`} />
                 </td>
               )
             })}

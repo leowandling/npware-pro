@@ -252,7 +252,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
   const [scrollMargin, setScrollMargin] = useState(0)
   const isInitiallyNear =
     props.dayIdx === 0 || (Boolean(props.jumpDay) && props.jumpDay === props.dayStr)
-  const [isNearViewport, setIsNearViewport] = useState(true)
+  const [isNearViewport, setIsNearViewport] = useState(isInitiallyNear)
 
   useEffect(() => {
     if (props.jumpDay && props.jumpDay === props.dayStr) {
@@ -278,7 +278,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
     return () => observer.disconnect()
   }, [])
 
-  const shouldVirt = false
+  const shouldVirt = isNearViewport && props.dayRows.length > 15
   useEffect(() => {
     if (!shouldVirt || !tableWrapRef.current) return
     let rafId = 0
@@ -297,12 +297,12 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
       if (rafId) cancelAnimationFrame(rafId)
       window.removeEventListener('resize', scheduleMeasure)
     }
-  }, [shouldVirt, props.dayIdx, props.fillMode])
+  }, [shouldVirt, props.dayIdx, props.fillMode, props.dayRows.length])
 
   const rowVirt = useWindowVirtualizer({
     count: shouldVirt ? props.dayRows.length : 0,
     estimateSize: () => 46,
-    overscan: 10,
+    overscan: 12,
     scrollMargin,
   })
   const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
@@ -334,8 +334,8 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
 
 
   return (
-    <section ref={sectionRef} id={`day-${dayStr}`} className="scroll-mt-16 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
+    <section ref={sectionRef} id={`day-${dayStr}`} className="scroll-mt-20 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
+      <div className="sticky top-[52px] z-20 flex flex-wrap items-center justify-between gap-2 rounded-t-lg border-b border-slate-800 bg-slate-900/95 px-3.5 py-2.5 backdrop-blur">
         <div className="flex items-center gap-2">
           <span className="rounded bg-cyan-500 px-2 py-0.5 font-mono font-bold text-slate-950">Day {dayIdx + 1}</span>
           <span className="font-bold text-white">{dayLabel}</span>
@@ -414,13 +414,20 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
               const vItems = shouldVirt ? rowVirt.getVirtualItems() : []
               const padTop = shouldVirt && vItems.length > 0 ? Math.max(0, vItems[0].start - scrollMargin) : 0
               const padBot = shouldVirt && vItems.length > 0 ? Math.max(0, rowVirt.getTotalSize() - (vItems[vItems.length - 1].end - scrollMargin)) : 0
-              const rowsToDraw = shouldVirt ? vItems.map((vi) => dayRows[vi.index]).filter(Boolean) : dayRows
               return (
                 <>
                   {padTop > 0 && <tr><td colSpan={8} style={{ height: padTop }} /></tr>}
-                  {rowsToDraw.map((c) => (
-                    <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} isStewardLocked={props.isStewardLocked} posMap={props.posMap} activePositions={props.activePositions} positionOptions={positionOptions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
-                  ))}
+                  {shouldVirt
+                    ? vItems.map((vi) => {
+                        const c = dayRows[vi.index]
+                        if (!c) return null
+                        return (
+                          <DispatchCallRow key={c._rowKey} c={c} dataIndex={vi.index} measureRef={rowVirt.measureElement} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} isStewardLocked={props.isStewardLocked} posMap={props.posMap} activePositions={props.activePositions} positionOptions={positionOptions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+                        )
+                      })
+                    : dayRows.map((c) => (
+                        <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} isStewardLocked={props.isStewardLocked} posMap={props.posMap} activePositions={props.activePositions} positionOptions={positionOptions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+                      ))}
                   {padBot > 0 && <tr><td colSpan={8} style={{ height: padBot }} /></tr>}
                 </>
               )
