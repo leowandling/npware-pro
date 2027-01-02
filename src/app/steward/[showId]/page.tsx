@@ -2055,11 +2055,11 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A]">
+      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500">
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
-              <th colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 40 }} className={`bg-slate-900 border-b border-slate-800/70 ${leftDividerCls}`}><div className="relative flex h-7 items-center"><div className="absolute left-1.5 top-1/2 -translate-y-1/2 whitespace-nowrap z-40"><form onSubmit={addWalkIn} className="inline-flex flex-nowrap items-center gap-1.5">
+              <th colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-slate-900 border-b border-slate-800/70 ${leftDividerCls}`}><div className="relative flex h-7 items-center"><div className="absolute left-1.5 top-1/2 -translate-y-1/2 whitespace-nowrap z-20"><form onSubmit={addWalkIn} className="inline-flex flex-nowrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
             <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 w-[220px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
             <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
@@ -2114,13 +2114,13 @@ function StewardReconciliationInner() {
             {showExtraRates && (
             <tr className="text-[10px]">
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-teal-200 bg-teal-950/50 border-l border-teal-500/30">#</th>
-              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-teal-200 bg-teal-950/50 border-r border-teal-500/30">$</th>
+              <th style={{ width: 44, minWidth: 44, maxWidth: 44 }} className="py-0.5 text-center text-teal-200 bg-teal-950/50 border-r border-teal-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-sky-200 bg-sky-950/50 border-l border-sky-500/30">#</th>
-              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-sky-200 bg-sky-950/50 border-r border-sky-500/30">$</th>
+              <th style={{ width: 44, minWidth: 44, maxWidth: 44 }} className="py-0.5 text-center text-sky-200 bg-sky-950/50 border-r border-sky-500/30">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-violet-200 bg-violet-950/50 border-l border-slate-700">Hrs</th>
-              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-violet-200 bg-violet-950/50 border-r border-slate-700">$</th>
+              <th style={{ width: 44, minWidth: 44, maxWidth: 44 }} className="py-0.5 text-center text-violet-200 bg-violet-950/50 border-r border-slate-700">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-l border-fuchsia-500/30">Hrs</th>
-              <th style={{ width: 52, minWidth: 52 }} className="py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-r border-fuchsia-500/30">$</th>
+              <th style={{ width: 44, minWidth: 44, maxWidth: 44 }} className="py-0.5 text-center text-fuchsia-200 bg-fuchsia-950/50 border-r border-fuchsia-500/30">$</th>
               <th style={{ width: 48, minWidth: 48 }} className="py-0.5 text-center text-amber-200 bg-amber-950/40 border-l border-slate-700">$</th>
               <th style={{ width: 24, minWidth: 24 }} className="px-0 py-0.5 text-center text-amber-200 bg-amber-950/40">Hrs</th>
               <th style={{ width: 48, minWidth: 48 }} className="py-0.5 text-center text-amber-200 bg-amber-950/40 border-r border-slate-700">Spec</th>

@@ -509,9 +509,9 @@ export const StewardGridRowItem = memo(function StewardGridRowItem(props: Stewar
           const dotIdx = strVal.indexOf('.')
           const hasDec = (isRateFld || isHourFld) && dotIdx >= 0
           const isCoreHourCol = fld === 'st_hours' || fld === 'ot_hours' || fld === 'dt_hours'
-          const boxW = showExtraRates ? (isRateFld ? 50 : (isHourFld && (isHalfHrContract || dotIdx >= 0) ? 34 : 22)) : 34
+          const boxW = showExtraRates ? (isRateFld ? 40 : (isHourFld && (isHalfHrContract || dotIdx >= 0) ? 34 : 22)) : 34
           const cellStyle = showExtraRates
-            ? { width: isRateFld ? 54 : 28, minWidth: isRateFld ? 54 : 28, ...(isCoreHourCol ? { maxWidth: 28 } : {}) }
+            ? { width: isRateFld ? 44 : 28, minWidth: isRateFld ? 44 : 28, maxWidth: isRateFld ? 44 : 28 }
             : isCoreHourCol
               ? { width: 40, minWidth: 40, maxWidth: 40 }
               : undefined
