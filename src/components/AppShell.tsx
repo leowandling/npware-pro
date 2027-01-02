@@ -382,6 +382,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   async function handleSignOut() {
     try { await supabase.auth.signOut({ scope: 'local' }) } catch {}
+    await fetch('/api/auth/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', credentials: 'same-origin' }).catch(() => {})
     const host = window.location.hostname
     const domains = ['', `; Domain=${host}`, host.endsWith('npware.com') ? '; Domain=.npware.com' : '']
     const names = new Set(['npware_sb_token', 'sb-access-token', 'sb-refresh-token'])

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useSearchParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient(
@@ -10,7 +9,6 @@ const supabase = createClient(
 )
 
 export default function LoginPage() {
-  const searchParams = useSearchParams()
   const [mode, setMode] = useState<'signin' | 'forgot'>('signin')
   const [channel, setChannel] = useState<'email' | 'sms'>('email')
 
@@ -24,11 +22,22 @@ export default function LoginPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
-  function finishAuthRedirect(token: string | undefined, fallback: string) {
+  async function finishAuthRedirect(token: string | undefined, fallback: string) {
     if (token) {
       const sec = window.location.protocol === 'https:' ? '; Secure' : ''
       document.cookie = `npware_sb_token=${encodeURIComponent(token)}; Path=/; Max-Age=604800; SameSite=Lax${sec}`
+      await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: token }),
+        credentials: 'same-origin',
+      }).catch(() => {})
     }
+    const qs = new URLSearchParams(window.location.search)
+    const raw = qs.get('redirect') || qs.get('next') || ''
+    const safeRedir = raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
+    window.location.assign(safeRedir)
+  }
     const qs = new URLSearchParams(window.location.search)
     const raw = qs.get('redirect') || qs.get('next') || ''
     const safeRedir = raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
@@ -49,7 +58,7 @@ export default function LoginPage() {
       return
     }
 
-    finishAuthRedirect(data.session?.access_token, '/')
+    await finishAuthRedirect(data.session?.access_token, '/')
   }
 
   async function handleForgotEmail(e: React.FormEvent) {
@@ -107,7 +116,7 @@ export default function LoginPage() {
       return
     }
 
-    finishAuthRedirect(data.session?.access_token, '/auth/reset-password')
+    await finishAuthRedirect(data.session?.access_token, '/auth/reset-password')
   }
 
   return (
