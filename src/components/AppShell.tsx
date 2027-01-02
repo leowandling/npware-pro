@@ -330,7 +330,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener('storage', handleStorageChange)
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      syncCbaAuthCookie(nextSession?.access_token || null)
+      syncCbaAuthCookie(nextSession?.access_token || null); setAuthTokenCookie(nextSession?.access_token)
       void checkRole()
     })
     return () => {
@@ -615,6 +615,14 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       </div>
     </div>
   )
+}
+
+function setAuthTokenCookie(token: string | null | undefined) {
+  if (typeof document === 'undefined') return
+  const sec = window.location.protocol === 'https:' ? '; Secure' : ''
+  if (token && token.trim()) {
+    document.cookie = `npware_sb_token=${encodeURIComponent(token.trim())}; Path=/; Max-Age=604800; SameSite=Lax${sec}`
+  }
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
