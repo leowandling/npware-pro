@@ -38,11 +38,6 @@ export default function LoginPage() {
     const safeRedir = raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
     window.location.assign(safeRedir)
   }
-    const qs = new URLSearchParams(window.location.search)
-    const raw = qs.get('redirect') || qs.get('next') || ''
-    const safeRedir = raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
-    window.location.assign(safeRedir)
-  }
 
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault()
