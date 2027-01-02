@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { appToast } from '@/components/AppDialogHost'
 
@@ -8,6 +8,35 @@ const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
+
+async function optimizeEmployerLogo(file: File): Promise<string> {
+  if (file.size > 5 * 1024 * 1024) throw new Error('Logo image must be under 5 MB.')
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('Failed to read image file.'))
+    reader.readAsDataURL(file)
+  })
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const maxDim = 512
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
+      const w = Math.max(1, Math.round(img.width * scale))
+      const h = Math.max(1, Math.round(img.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { resolve(rawUrl); return }
+      ctx.clearRect(0, 0, w, h)
+      ctx.drawImage(img, 0, 0, w, h)
+      resolve(canvas.toDataURL('image/png'))
+    }
+    img.onerror = () => reject(new Error('Unsupported or corrupted image file.'))
+    img.src = rawUrl
+  })
+}
 
 export interface EmployerEditorRecord {
   id?: string | number | null
@@ -56,6 +85,8 @@ export function EmployerEditorForm({
     logo_url: String(initialEmployer?.logo_url || (initialEmployer?.format_memory_json as Record<string, unknown> | undefined)?.logo_url || ''),
     notes: String(initialEmployer?.notes || ''),
   })
+  const logoInputRef = useRef<HTMLInputElement | null>(null)
+  const [uploadingLogo, setUploadingLogo] = useState(false)
   const [saving, setSaving] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
 
@@ -248,6 +279,11 @@ export function EmployerEditorForm({
               placeholder="Paste Logo URL or base64 data:image/..."
               className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none disabled:opacity-60"
             />
+            {canEdit && (<>
+              <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={async (ev) => { const file = ev.target.files?.[0]; ev.target.value = ''; if (!file) return; setUploadingLogo(true); setErrMsg(null); try { const dataUrl = await optimizeEmployerLogo(file); setF((prev) => ({ ...prev, logo_url: dataUrl })); appToast('Employer logo ready — click Save Employer to apply.') } catch (err) { setErrMsg(err instanceof Error ? err.message : 'Logo upload failed.') } finally { setUploadingLogo(false) } }} />
+              <button type="button" disabled={uploadingLogo} onClick={() => logoInputRef.current?.click()} className="shrink-0 rounded border border-cyan-500/60 bg-cyan-950/60 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 disabled:opacity-40">{uploadingLogo ? 'Loading...' : 'Upload Logo'}</button>
+              {f.logo_url && (<button type="button" onClick={() => setF((prev) => ({ ...prev, logo_url: '' }))} className="shrink-0 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-rose-900/70 hover:text-white">Remove</button>)}
+            </>)}
           </div>
         </div>
 

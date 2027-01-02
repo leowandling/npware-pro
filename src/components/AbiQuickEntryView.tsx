@@ -14,7 +14,7 @@ interface AbiQuickEntryViewProps {
   activePeriod: PayrollPeriodBlock | null
   rows: AbiQuickEntryRow[]
   onOpenTechHistory?: (employeeId: string) => void
-  onWarnBeforeExport?: () => boolean
+  onWarnBeforeExport?: () => boolean | Promise<boolean>
 }
 
 const ABI_CHECKED_EVENT = 'npware-abi-checked-change'
@@ -112,8 +112,8 @@ export default function AbiQuickEntryView({
 
   const enteredCount = rows.filter((r) => checkedIds.has(r.employeeId)).length
 
-  function handleExportAbiCsv() {
-    if (onWarnBeforeExport && !onWarnBeforeExport()) return
+  async function handleExportAbiCsv() {
+    if (onWarnBeforeExport && !(await onWarnBeforeExport())) return
     const csv = buildAbiBatchCsv({
       show,
       employerName,

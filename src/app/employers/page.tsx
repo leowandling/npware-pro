@@ -1,6 +1,6 @@
 'use client'
 import { ContactLinker } from '@/components/ContactLinker'
-import { useEffect, useState, useCallback } from 'react'
+import { useRef, useEffect, useState, useCallback } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import type { TableRow } from '@/lib/supabase'
 
@@ -20,11 +20,42 @@ interface EmployerForm {
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
 const EMPTY: EmployerForm = { legal_name: '', contact_first_name: '', contact_last_name: '', business_phone: '', email: '', payroll_portal_name: '', abi_company_code: '', calendar_color: '#06b6d4', logo_url: '', notes: '' }
 
+async function optimizeEmpLogo(file: File): Promise<string> {
+  if (file.size > 5 * 1024 * 1024) throw new Error('Logo image must be under 5 MB.')
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('Failed to read image file.'))
+    reader.readAsDataURL(file)
+  })
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const scale = Math.min(1, 512 / Math.max(img.width || 1, img.height || 1))
+      const w = Math.max(1, Math.round(img.width * scale))
+      const h = Math.max(1, Math.round(img.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { resolve(rawUrl); return }
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, w, h)
+      ctx.drawImage(img, 0, 0, w, h)
+      resolve(canvas.toDataURL('image/jpeg', 0.92))
+    }
+    img.onerror = () => reject(new Error('Unsupported or corrupted image file.'))
+    img.src = rawUrl
+  })
+}
+
 export default function EmployersPage() {
   const [rows, setRows] = useState<TableRow<'employers'>[]>([])
   const [search, setSearch] = useState('')
   const [form, setForm] = useState<EmployerForm>({ ...EMPTY })
   const [editId, setEditId] = useState<string | null>(null)
+  const logoInputRef = useRef<HTMLInputElement | null>(null)
+  const [uploadingLogo, setUploadingLogo] = useState(false)
   const load = useCallback(async () => { const { data } = await sb.from('employers').select('*').order('legal_name'); setRows(data || []) }, [])
   useEffect(() => {
     let active = true
@@ -91,7 +122,7 @@ export default function EmployersPage() {
             ) : (
               <div className="h-8 w-8 rounded-full border border-cyan-400 bg-slate-900 flex items-center justify-center font-bold text-[10px] text-cyan-300 shrink-0" title="NP Logo / Monogram Fallback">NP</div>
             )}
-            <input value={form.logo_url} onChange={(e) => setForm({ ...form, logo_url: e.target.value })} placeholder="Logo URL (or data:image/...)" className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white" />
+            <input value={form.logo_url} onChange={(e) => setForm({ ...form, logo_url: e.target.value })} placeholder="Logo URL (or upload)" className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white" /><input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={async (ev) => { const file = ev.target.files?.[0]; ev.target.value = ''; if (!file) return; setUploadingLogo(true); try { const dataUrl = await optimizeEmpLogo(file); setForm((prev) => ({ ...prev, logo_url: dataUrl })) } finally { setUploadingLogo(false) } }} /><button type="button" disabled={uploadingLogo} onClick={() => logoInputRef.current?.click()} className="shrink-0 rounded border border-cyan-500/60 bg-cyan-950/60 px-2 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900 disabled:opacity-40">{uploadingLogo ? '...' : 'Upload'}</button>{form.logo_url && <button type="button" onClick={() => setForm((prev) => ({ ...prev, logo_url: '' }))} className="shrink-0 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-rose-900/70">Clear</button>}
           </div>
           <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Billing / Dispatch Notes" className="md:col-span-2 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white" />
           <div className="flex items-center gap-2"><input type="color" value={form.calendar_color} onChange={(e) => setForm({ ...form, calendar_color: e.target.value })} className="h-8 w-10 cursor-pointer rounded border border-slate-700 bg-slate-900" /><button type="submit" className="flex-1 rounded bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950">{editId ? 'Save' : '+ Add Employer'}</button>{editId && <button type="button" onClick={() => { setEditId(null); setForm({ ...EMPTY }) }} className="rounded bg-slate-700 px-2.5 py-1.5 text-xs text-white">Cancel</button>}</div>

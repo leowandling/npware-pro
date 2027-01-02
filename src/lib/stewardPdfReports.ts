@@ -601,7 +601,7 @@ export function renderBenefitsInvoice(
 export function renderHoursSheet(
   doc: PdfDocument,
   data: StewardPdfData,
-  _logoImg?: PdfImageRef | null, opts?: { pagePerEmployee?: boolean }
+  logoImg?: PdfImageRef | null, opts?: { pagePerEmployee?: boolean }
 ) {
   const { org, show, rateSheet, employer, payrollCo, fmtSsn } = data; const computedRows = (data as unknown as { rows?: PayrollReportRow[]; computedRows?: PayrollReportRow[] }).rows || (data as unknown as { computedRows?: PayrollReportRow[] }).computedRows || []
   const margin = 24
@@ -713,9 +713,10 @@ export function renderHoursSheet(
   }
   const groups = Array.from(groupMap.values())
   const drawPageHeader = () => {
+    if (logoImg) { const sc = Math.min(34 / logoImg.width, 26 / logoImg.height); doc.drawImage(logoImg, margin, 14, logoImg.width * sc, logoImg.height * sc) }
     doc.setFont('Helvetica-Bold', 11)
     doc.setTextColor(0, 0, 0)
-    doc.text('TECH TIME REPORT', margin, 26)
+    doc.text('TECH TIME REPORT', logoImg ? margin + 40 : margin, 26)
     doc.text(orgName, pageW / 2, 26, { align: 'center' })
     doc.setFont('Helvetica', 8)
     doc.text(new Date().toLocaleDateString('en-US'), pageW - margin, 26, { align: 'right' })
