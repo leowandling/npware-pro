@@ -1868,7 +1868,7 @@ function StewardReconciliationInner() {
         {/* Row 1: Centered Job Title + Presence + Radars Directly Underneath */}
         <div className="flex flex-col items-start gap-1.5 text-left">
           <div className="flex flex-wrap items-center justify-start gap-2">
-            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-600 px-2.5 text-xs font-semibold text-white shadow transition hover:bg-cyan-500">&larr; Back to Dispatch</Link>
+            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-600 px-2.5 text-xs font-semibold text-white shadow transition hover:bg-cyan-500">&larr; Dispatch</Link>
             <h1 className="text-base font-bold tracking-tight text-white">
               {String(show.project_name || '').replace(/^=+\s*|\s*=+$/g, '')}{' '}
               <span className="text-xs font-normal text-slate-400">&bull; Steward &amp; Payroll Grid</span>
