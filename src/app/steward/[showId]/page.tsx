@@ -719,10 +719,8 @@ function StewardReconciliationInner() {
   const activeContract = useMemo(() => contracts.find((c) => String(c.id) === String(contractId)), [contracts, contractId])
   const governingMasterCbaId = show?.master_contract_id || activeContract?.parent_contract_id || null
   const canShowStewardCba =
-    Boolean(governingMasterCbaId) &&
-    cbaAccess.loaded &&
-    cbaAccess.canViewAnyCba &&
-    cbaAccess.canAccessContract(governingMasterCbaId)
+    Boolean(governingMasterCbaId || contractId) &&
+    (!governingMasterCbaId || !cbaAccess.loaded || cbaAccess.canAccessContract(governingMasterCbaId) || isDispatcherOrAdmin)
 
   useEffect(() => {
     const parentId = governingMasterCbaId
