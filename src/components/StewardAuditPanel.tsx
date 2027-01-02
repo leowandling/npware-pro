@@ -169,7 +169,7 @@ export function StewardAuditPanel({
                 }}
                 placeholder="Event Series tag (multi-venue)..."
                 title="Optional shared Event Series tag to link multi-venue shows under Matching / Similar Event Names for 6th/7th-day tracking"
-                className="w-40 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                className="w-56 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
               />
             </div>
           </div>
