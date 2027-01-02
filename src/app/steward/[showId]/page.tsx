@@ -1702,25 +1702,29 @@ function StewardReconciliationInner() {
     const entryIds = picked.map((r) => r.entryId).filter(Boolean).map(String)
     const empDates = picked.filter((r) => r.employee_id && r.date_worked).map((r) => ({ emp: String(r.employee_id), dt: String(r.date_worked).slice(0, 10) }))
     const explicitCallIds = new Set(picked.map((r) => String(r.callId || (r as unknown as { call_id?: string }).call_id || '')).filter(Boolean))
-    const { data: showCallsRows } = await supabase.from('show_calls').select('id, call_date, crew_needed').eq('show_id', showId)
+    const { data: laborCallsRows } = await supabase.from('labor_calls').select('id, call_start, headcount_needed').eq('show_id', showId).is('cancelled_at', null)
     const targetCallIds = new Set<string>(explicitCallIds)
-    for (const sc of showCallsRows || []) {
-      const scDate = String(sc.call_date || '').slice(0, 10)
-      if (empDates.some((ed) => ed.dt === scDate)) targetCallIds.add(String(sc.id))
+    for (const lc of laborCallsRows || []) {
+      const lcDate = String(lc.call_start || '').slice(0, 10)
+      if (empDates.some((ed) => ed.dt === lcDate)) targetCallIds.add(String(lc.id))
     }
     const callIdList = Array.from(targetCallIds)
     for (const ed of empDates) {
       await supabase.from('steward_time_entries').delete().eq('show_id', showId).eq('employee_id', ed.emp).eq('date_worked', ed.dt)
-      if (callIdList.length) await supabase.from('call_assignments').delete().in('show_call_id', callIdList).eq('employee_id', ed.emp)
+      if (callIdList.length) await supabase.from('call_assignments').delete().in('call_id', callIdList).eq('employee_id', ed.emp)
     }
     if (entryIds.length) await supabase.from('steward_time_entries').delete().in('id', entryIds)
-    if (explicitCallIds.size) await supabase.from('call_assignments').delete().in('show_call_id', Array.from(explicitCallIds))
+    if (explicitCallIds.size) await supabase.from('call_assignments').delete().in('call_id', Array.from(explicitCallIds))
+    const deletedCallIds = new Set<string>()
     for (const cid of callIdList) {
-      const { count } = await supabase.from('call_assignments').select('id', { count: 'exact', head: true }).eq('show_call_id', cid)
-      if ((count ?? 0) === 0) await supabase.from('show_calls').delete().eq('id', cid)
+      const { count } = await supabase.from('call_assignments').select('id', { count: 'exact', head: true }).eq('call_id', cid)
+      if ((count ?? 0) === 0) {
+        await supabase.from('labor_calls').delete().eq('id', cid)
+        deletedCallIds.add(cid)
+      }
     }
     setEntries((prev) => prev.filter((x) => !entryIds.includes(String(x.id)) && !empDates.some((ed) => String(x.employee_id) === ed.emp && String(x.date_worked || '').slice(0, 10) === ed.dt)))
-    setCalls((prev) => prev.filter((c) => !explicitCallIds.has(String(c.id))))
+    setCalls((prev) => prev.filter((c) => !deletedCallIds.has(String(c.id)) && !explicitCallIds.has(String(c.id))))
     setAdpDone(new Set())
     const auditCtx = stewardAuditCtxRef.current
     recordShowAuditLog(supabase, { actorUserId: auditCtx.actorUserId, actorCrewId: auditCtx.actorCrewId, actorName: auditCtx.actorName, action: 'Steward Cascade Row Delete', entityType: 'steward_payroll', entityId: showId, showId, showName: auditCtx.showName, summary: `Cascade-deleted ${picked.length} selected steward row(s) & linked dispatch entries`, tone: 'warning' })
