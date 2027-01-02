@@ -1839,12 +1839,12 @@ function StewardReconciliationInner() {
               <div className="h-6 w-64 rounded bg-slate-700" />
             </div>
             <div className="flex gap-2">
-              <div className="h-8 w-40 rounded bg-slate-800" />
-              <div className="h-8 w-28 rounded bg-slate-800" />
-              <div className="h-8 w-24 rounded bg-slate-800" />
+              <div className="h-7 w-40 rounded bg-slate-800" />
+              <div className="h-7 w-28 rounded bg-slate-800" />
+              <div className="h-7 w-24 rounded bg-slate-800" />
             </div>
           </div>
-          <div className="h-8 w-full rounded bg-slate-900" />
+          <div className="h-7 w-full rounded bg-slate-900" />
         </div>
         <div className="rounded-lg border border-slate-800 bg-[#0F172A] p-4 space-y-2">
           {Array.from({ length: 8 }).map((_, idx) => (
@@ -1864,11 +1864,11 @@ function StewardReconciliationInner() {
 
   return (
     <div className="min-w-0 max-w-full space-y-3 text-xs text-white">
-      <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-3 space-y-2.5">
+      <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-2.5 space-y-1.5">
         {/* Row 1: Centered Job Title + Presence + Radars Directly Underneath */}
-        <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-cyan-600 px-3 text-xs font-semibold text-white shadow transition hover:bg-cyan-500">&larr; Back to Dispatch</Link>
+        <div className="flex flex-col items-start gap-1.5 text-left">
+          <div className="flex flex-wrap items-center justify-start gap-2">
+            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-600 px-2.5 text-xs font-semibold text-white shadow transition hover:bg-cyan-500">&larr; Back to Dispatch</Link>
             <h1 className="text-base font-bold tracking-tight text-white">
               {String(show.project_name || '').replace(/^=+\s*|\s*=+$/g, '')}{' '}
               <span className="text-xs font-normal text-slate-400">&bull; Steward &amp; Payroll Grid</span>
@@ -1895,7 +1895,7 @@ function StewardReconciliationInner() {
           </div>
         </div>
         {/* Row 2: Centralized Rate Sheet, PARA Dates & Uniform h-8 Action Buttons */}
-        <div className="flex flex-wrap items-center justify-center gap-2 border-t border-slate-800 pt-2.5">
+        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
           <select value={contractId || ''} onChange={async (e) => {
             const cid = e.target.value || null
             setShow((prev) => prev ? { ...prev, contract_id: cid, rate_sheet_id: cid } : prev)
@@ -1933,43 +1933,43 @@ function StewardReconciliationInner() {
             const auditCtx = stewardAuditCtxRef.current
             recordShowAuditLog(supabase, { actorUserId: auditCtx.actorUserId, actorCrewId: auditCtx.actorCrewId, actorName: auditCtx.actorName, action: 'Steward Rate Sheet Updated', entityType: 'steward_payroll', entityId: cid, showId, showName: auditCtx.showName, summary: `Switched Rate Sheet to ${pickedContract?.contract_name || pickedContract?.name || cid}`, tone: 'info' })
             setSaveMsg('Rates updated!')
-          }} className="h-8 rounded-md border border-cyan-500/50 bg-slate-900 px-3 text-xs font-semibold text-cyan-200"><option value="">Select Rate Sheet...</option>{visibleContracts.map((ct) => <option key={ct.id} value={ct.id}>{ct.contract_name || ct.name}</option>)}</select>
-          {isContractExpired && <span className="inline-flex h-8 items-center rounded-md border border-amber-500 bg-amber-950/80 px-2.5 text-[11px] font-semibold text-amber-200">! Expired ({String(activeContract?.contract_end_date || '').slice(0, 10)})</span>}
-          {zeroRateCount > 0 && <span className="inline-flex h-8 items-center rounded-md border border-rose-500 bg-rose-950/80 px-2.5 text-[11px] font-semibold text-rose-200">! {zeroRateCount} at $0.00</span>}
+          }} className="h-7 rounded-md border border-cyan-500/50 bg-slate-900 px-2.5 text-xs font-semibold text-cyan-200"><option value="">Select Rate Sheet...</option>{visibleContracts.map((ct) => <option key={ct.id} value={ct.id}>{ct.contract_name || ct.name}</option>)}</select>
+          {isContractExpired && <span className="inline-flex h-7 items-center rounded-md border border-amber-500 bg-amber-950/80 px-2.5 text-[11px] font-semibold text-amber-200">! Expired ({String(activeContract?.contract_end_date || '').slice(0, 10)})</span>}
+          {zeroRateCount > 0 && <span className="inline-flex h-7 items-center rounded-md border border-rose-500 bg-rose-950/80 px-2.5 text-[11px] font-semibold text-rose-200">! {zeroRateCount} at $0.00</span>}
           {activeContract && (
-            <span className={`inline-flex h-8 items-center rounded-md border px-2.5 font-mono text-[11px] ${(!pct(activeContract.dues_rate) && !activeContract.parsing_rules?.exempt_dues_rate) ? 'border-rose-500 bg-rose-950/70 text-rose-200 font-bold' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>
+            <span className={`inline-flex h-7 items-center rounded-md border px-2.5 font-mono text-[11px] ${(!pct(activeContract.dues_rate) && !activeContract.parsing_rules?.exempt_dues_rate) ? 'border-rose-500 bg-rose-950/70 text-rose-200 font-bold' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>
               Vac {(pct(activeContract.vac_plan_rate)*100).toFixed(1)}% &middot; Flex {(pct(activeContract.flex_plan_rate)*100).toFixed(1)}% &middot; 401k {(pct(activeContract.ret_plan_rate)*100).toFixed(1)}% &middot; Dues {(pct(activeContract.dues_rate)*100).toFixed(1)}%
             </span>
           )}
-          <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs font-semibold text-slate-300"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Expired</label>
-          <div className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs">
+          <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs font-semibold text-slate-300"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Expired</label>
+          <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs">
             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
             <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by Start Date (PARA)" />
             <span className="text-slate-500 font-bold">&ndash;</span>
             <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by End Date (PARA)" />
           </div>
           {canShowStewardCba && (
-            <button type="button" onClick={() => setCbaDrawerOpen(true)} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-cyan-400 px-3 text-xs font-semibold text-slate-950 shadow transition hover:bg-cyan-300" title="Ask a typed or spoken question about this show's linked Master CBA & Rate Sheet rules">
+            <button type="button" onClick={() => setCbaDrawerOpen(true)} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-400 px-2.5 text-xs font-semibold text-slate-950 shadow transition hover:bg-cyan-300" title="Ask a typed or spoken question about this show's linked Master CBA & Rate Sheet rules">
               <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
               <span>Ask CBA</span>
             </button>
           )}
-          <button type="button" onClick={openActivityLogDrawer} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-950/70 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-900 hover:text-white" title="Inspect who assigned, confirmed, cleared, or edited hours on this show">
+          <button type="button" onClick={openActivityLogDrawer} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-amber-500/50 bg-amber-950/70 px-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-900 hover:text-white" title="Inspect who assigned, confirmed, cleared, or edited hours on this show">
             <History className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span>Activity Log</span>
           </button>
           <div className="relative inline-block" ref={pdfMenuRef}>
-            <div className="inline-flex h-8 rounded-md shadow-sm">
-              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-l-md bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
+            <div className="inline-flex h-7 rounded-md shadow-sm">
+              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-l-md bg-rose-600 px-2.5 text-xs font-semibold text-white transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
                 <FileText className="h-3.5 w-3.5" />
                 <span>PDF Packet</span>
               </button>
-              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-8 items-center justify-center rounded-r-md border-l border-white/40 bg-rose-800/90 px-2 text-xs font-semibold text-white transition hover:bg-rose-900" title="Choose individual PDF reports to open or download" aria-expanded={pdfMenuOpen}>
+              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-7 items-center justify-center rounded-r-md border-l border-white/40 bg-rose-800/90 px-1.5 text-xs font-semibold text-white transition hover:bg-rose-900" title="Choose individual PDF reports to open or download" aria-expanded={pdfMenuOpen}>
                 <ChevronDown className="h-3.5 w-3.5 text-white" />
               </button>
             </div>
             {pdfMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-left text-slate-200">
+              <div className="absolute left-0 top-full mt-1 w-64 rounded-lg border border-slate-700 bg-[#1E293B] py-1 shadow-2xl z-50 text-left text-slate-200">
                 <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-700">Steward PDF Reports (PARA Scoped)</div>
                 <a href={`/api/reports/steward-packet/pdf?showId=${showId}&type=packet${userPerms.canViewFullSsn && showFullSsnInPdf ? '&reveal_ssn=true' : ''}${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`} target="_blank" rel="noopener noreferrer" onClick={() => setPdfMenuOpen(false)} className="flex items-center justify-between px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-slate-700 hover:text-white transition"><span>1. Combined 3-in-1 Packet</span><Download className="h-3.5 w-3.5 opacity-60" /></a>
                 <a href={`/api/reports/steward-packet/pdf?showId=${showId}&type=cover${pdfDateFrom ? `&startDate=${pdfDateFrom}` : ''}${pdfDateTo ? `&endDate=${pdfDateTo}` : ''}${contractId ? `&rateId=${contractId}` : ''}`} target="_blank" rel="noopener noreferrer" onClick={() => setPdfMenuOpen(false)} className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 hover:text-white transition"><span>2. Tech Cover Sheet</span><Download className="h-3.5 w-3.5 opacity-60" /></a>
@@ -1985,15 +1985,15 @@ function StewardReconciliationInner() {
               </div>
             )}
           </div>
-          <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-emerald-500 px-3 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400">Export CSV</button>
-          <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-emerald-400/70 bg-emerald-950/70 px-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A-Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
-          <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/85 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
+          <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-emerald-500 px-2.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400">Export CSV</button>
+          <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-emerald-400/70 bg-emerald-950/70 px-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A-Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
+          <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/85 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
         </div>
         {/* Row 3: Centralized Payroll Blocks & Walk-In Controls */}
-        <div className="flex flex-wrap items-center justify-center gap-2 border-t border-slate-800 pt-2">
+        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300">Payroll Blocks:<HelpTip title="Payroll Period Blocks">Check a Payroll Block to filter Grid totals, Vacation, Benefits, and ABI Quick-Entry strictly to that date range and Event/ABI ID. Uncheck to view all show dates.</HelpTip></span>
           {payrollPeriods.map((pp) => (
-            <div key={pp.id} className={'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs ' + (pp.active ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow' : 'border-slate-700 bg-slate-950/70 text-slate-300')}>
+            <div key={pp.id} className={'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs ' + (pp.active ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow' : 'border-slate-700 bg-slate-950/70 text-slate-300')}>
               <label className="flex cursor-pointer select-none items-center gap-1 font-semibold">
                 <input type="checkbox" checked={pp.active} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, active: e.target.checked } : { ...x, active: false }); void persistPayrollPeriods(next) }} />
                 <span>Payroll {pp.id}</span>
@@ -2005,39 +2005,39 @@ function StewardReconciliationInner() {
               {pp.id > 2 && <button type="button" onClick={() => { const next = payrollPeriods.filter((x) => x.id !== pp.id).map((x, idx) => ({ ...x, id: idx + 1 })); void persistPayrollPeriods(next) }} className="inline-flex h-5 w-5 items-center justify-center rounded bg-rose-950/70 text-xs font-bold text-rose-300 hover:bg-rose-800">&times;</button>}
             </div>
           ))}
-          <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-cyan-300 hover:bg-slate-700">+ Add Payroll</button>
-          <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-center gap-1.5 border-l border-slate-800 pl-2">
+          <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700">+ Add Payroll</button>
+          <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 border-l border-slate-800 pl-2">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
-            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-8 min-w-[190px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
-            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-8 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
-            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-8 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
-            <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500">+ Add Row</button>
+            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 min-w-[190px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
+            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
+            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
+            <button type="submit" className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500">+ Add Row</button>
           </form>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-2 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
         <div className="inline-flex items-center gap-1.5">
-          <button type="button" onClick={() => setActiveTab('GRID')} className={'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition ' + (activeTab === 'GRID' ? 'bg-cyan-500 text-slate-950 shadow' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Steward Grid</button>
-          <button type="button" onClick={() => setActiveTab('ABI')} className={'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition ' + (activeTab === 'ABI' ? 'bg-emerald-400 text-slate-950 shadow' : 'border border-slate-700 bg-slate-950 text-emerald-300 hover:text-emerald-200')}>ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})</button>
+          <button type="button" onClick={() => setActiveTab('GRID')} className={'inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition ' + (activeTab === 'GRID' ? 'bg-cyan-500 text-slate-950 shadow' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Steward Grid</button>
+          <button type="button" onClick={() => setActiveTab('ABI')} className={'inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition ' + (activeTab === 'ABI' ? 'bg-emerald-400 text-slate-950 shadow' : 'border border-slate-700 bg-slate-950 text-emerald-300 hover:text-emerald-200')}>ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})</button>
           <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker A-Z with copy-ready totals for ABI payroll entry.</HelpTip>
         </div>
         <div className="relative flex items-center">
-          <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here..." className="h-8 w-48 rounded-md border border-cyan-700/60 bg-slate-950 pl-3 pr-8 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
+          <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here..." className="h-7 w-48 rounded-md border border-cyan-700/60 bg-slate-950 pl-3 pr-8 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
           {gridSearch ? <button type="button" onClick={() => setGridSearch('')} aria-label="Clear search" className="absolute right-2 text-slate-400 hover:text-white"><X className="h-3.5 w-3.5" /></button> : <Search className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400" />}
         </div>
         <div className="inline-flex items-center gap-1.5">
           <span className="text-xs font-semibold text-slate-400">Date:</span>
-          <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="h-8 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs font-semibold text-cyan-200"><option value="ALL">All Dates ({allSortedStewardRows.length})</option>{showDates.map((d) => <option key={d} value={d}>{d} ({rowsByDateMap.get(d)?.length ?? 0})</option>)}</select>
-          <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} className="h-8 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs text-white [color-scheme:dark]" />
-          <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="inline-flex h-8 items-center justify-center rounded-md border border-slate-700 bg-slate-800 px-3 text-xs font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
+          <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs font-semibold text-cyan-200"><option value="ALL">All Dates ({allSortedStewardRows.length})</option>{showDates.map((d) => <option key={d} value={d}>{d} ({rowsByDateMap.get(d)?.length ?? 0})</option>)}</select>
+          <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} className="h-7 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs text-white [color-scheme:dark]" />
+          <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="inline-flex h-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
         </div>
         {activeTab === 'GRID' && (
-          <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
-            <button type="button" onClick={() => setViewMode('SEN')} className={'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-semibold transition ' + (viewMode === 'SEN' ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Dispatch Order</button>
-            <button type="button" onClick={() => setViewMode('AZ')} className={'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-semibold transition ' + (viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Last Name (A&ndash;Z)</button>
-            <button type="button" onClick={() => setViewMode('SKILL')} className={'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-semibold transition ' + (viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>By Skill (A&ndash;Z)</button>
-            <button type="button" onClick={() => setViewMode('DATE')} className={'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-semibold transition ' + (viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>By Date</button>
-            <button type="button" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={'inline-flex h-8 items-center justify-center rounded-md border px-3 text-xs font-semibold transition ' + (groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500')}>{groupBySkill ? '\u25BE Grouped by Skill' : '\u25B8 Group by Skill'}</button>
+          <div className="inline-flex flex-wrap items-center justify-start gap-1.5">
+            <button type="button" onClick={() => setViewMode('SEN')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'SEN' ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Dispatch Order</button>
+            <button type="button" onClick={() => setViewMode('AZ')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>Last Name (A&ndash;Z)</button>
+            <button type="button" onClick={() => setViewMode('SKILL')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>By Skill (A&ndash;Z)</button>
+            <button type="button" onClick={() => setViewMode('DATE')} className={'inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-semibold transition ' + (viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:text-white')}>By Date</button>
+            <button type="button" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={'inline-flex h-7 items-center justify-center rounded-md border px-2.5 text-xs font-semibold transition ' + (groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500')}>{groupBySkill ? '\u25BE Grouped by Skill' : '\u25B8 Group by Skill'}</button>
             <HelpTip title="Grid Sorting & Department Grouping">Dispatch Order sorts by Union Seniority (#Sen) ascending with overhires at the bottom. Use Last Name, By Skill, or By Date to re-order rows, and toggle Group by Skill to collapse or expand departments.</HelpTip>
           </div>
         )}
@@ -2062,7 +2062,7 @@ function StewardReconciliationInner() {
               <th colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 30 }} className={`bg-slate-900 border-b border-slate-800/70 ${leftDividerCls}`} />
               <th colSpan={7} className="bg-slate-900 border-b border-slate-800/70" />
               <th colSpan={5} className="bg-slate-900 border-b border-slate-800/70 px-1 pt-1.5 pb-1 text-center">
-                <div className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                <div className="inline-flex items-center justify-start gap-1.5 whitespace-nowrap">
                   <button type="button" onClick={() => setShowExtraRatesOverride(!showExtraRates)} className={`rounded border px-2.5 py-1 text-[11px] font-bold transition ${showExtraRates ? 'border-amber-400 bg-amber-400 text-slate-950 shadow' : 'border-teal-500/60 bg-teal-950/70 text-teal-200 hover:border-teal-400'}`}>
                     {showExtraRates ? '\u25BE Hide SpSho / SpRate / TA' : `+ SpSho / SpRate / TA${extraRowsCount > 0 ? ` (${extraRowsCount})` : ''}`}
                   </button>
