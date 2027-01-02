@@ -606,10 +606,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             <span className="hidden text-slate-400 lg:inline">Monthly SMS Sent: 0 X 0.009=$0.00</span>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-3 text-slate-300">
-            <Link href="/crew/merge" className="hover:text-white">
-              Employee Merger
-            </Link>
-                        <Link href="/profile" className="hover:text-white">
+            <Link href="/profile" className="hover:text-white">
               My Profile
             </Link>
             <button
