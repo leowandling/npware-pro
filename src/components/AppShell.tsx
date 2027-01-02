@@ -492,6 +492,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             </div>
           ))}
         </nav>
+        <div className="shrink-0 border-t border-slate-800 p-2">
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="flex w-full items-center justify-center gap-1.5 rounded border border-rose-500/40 bg-rose-950/40 px-2 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-900/60 hover:text-white"
+            title="Sign out of NPware Pro"
+          >
+            <span>🚪</span>
+            {!collapsed && <span>Sign Out</span>}
+          </button>
+        </div>
       </aside>
 
       {/* Collapsed Rail Hover Tooltip (Fixed so overflow-y-auto never clips it) */}
