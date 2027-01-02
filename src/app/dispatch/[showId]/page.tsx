@@ -2860,7 +2860,7 @@ function ShowDispatchInner() {
     [startDayTransition]
   )
 
-  const isDispatchLockedBySteward = Boolean(derivedStewardName) && !userPerms.isAdmin
+  const isDispatchLockedBySteward = false
   const handleChangeFillMode = useCallback((m: 'INDIVIDUAL' | 'GROUPED') => {
     const t0 = performance.now()
     startDayTransition(() => {

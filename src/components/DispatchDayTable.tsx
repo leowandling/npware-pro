@@ -252,7 +252,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
   const [scrollMargin, setScrollMargin] = useState(0)
   const isInitiallyNear =
     props.dayIdx === 0 || (Boolean(props.jumpDay) && props.jumpDay === props.dayStr)
-  const [isNearViewport, setIsNearViewport] = useState(isInitiallyNear)
+  const [isNearViewport, setIsNearViewport] = useState(true)
 
   useEffect(() => {
     if (props.jumpDay && props.jumpDay === props.dayStr) {
@@ -270,7 +270,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
       (entries) => {
         const entry = entries[0]
         if (!entry) return
-        setIsNearViewport(entry.isIntersecting)
+        if (entry.isIntersecting) setIsNearViewport(true)
       },
       { rootMargin: '900px 0px' }
     )
@@ -278,7 +278,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
     return () => observer.disconnect()
   }, [])
 
-  const shouldVirt = isNearViewport && props.dayRows.length > 25
+  const shouldVirt = false
   useEffect(() => {
     if (!shouldVirt || !tableWrapRef.current) return
     let rafId = 0
