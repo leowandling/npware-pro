@@ -575,7 +575,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area (Expands cleanly into reclaimed sidebar width) */}
       <div className="flex min-w-0 max-w-full flex-1 flex-col">
-        <header className="relative z-20 flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#18202C] px-3 py-1.5 text-xs sm:px-4">
+        <header className="sticky top-0 z-30 flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#18202C] px-3 py-1.5 text-xs sm:px-4">
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
