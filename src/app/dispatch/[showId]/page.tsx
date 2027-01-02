@@ -330,6 +330,22 @@ function ShowDispatchInner() {
   const [msgDateFilter, setMsgDateFilter] = useState('')
   const [msgSortBy, setMsgSortBy] = useState<'seniority' | 'lastName' | 'status'>('seniority')
   const [msgSearch, setMsgSearch] = useState('')
+  const [callSearch, setCallSearch] = useState('')
+  const callSearchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const el = ev.target as HTMLElement | null
+      const inField = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+      if (((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') || (!inField && ev.key === '/')) {
+        if (!callSearchRef.current) return
+        ev.preventDefault()
+        callSearchRef.current.focus()
+        callSearchRef.current.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(new Set())
   const [actionShelfCollapsed, setActionShelfCollapsed] = useState(true)
 
@@ -1005,10 +1021,7 @@ function ShowDispatchInner() {
     return ''
   }, [jumpDay, didAutoSelectDay, showDays, getPreferredShowDay])
 
-  const daysToRender = useMemo(
-    () => (activeDay ? [activeDay] : showDays.length ? showDays : ['UNSCHEDULED']),
-    [activeDay, showDays]
-  )
+  const daysToRender = useMemo(() => (showDays.length ? showDays : ['UNSCHEDULED']), [showDays])
 
   useEffect(() => {
     if (!didAutoSelectDay && showDays.length > 0 && !jumpDay) {
@@ -1044,14 +1057,7 @@ function ShowDispatchInner() {
     return () => observer.disconnect()
   }, [activeDay, visibleDaysCount, daysToRender.length, startDayTransition])
 
-  const visibleDays = useMemo(() => {
-    if (!activeDay && daysToRender.length > 3) {
-      return daysToRender.slice(0, visibleDaysCount)
-    }
-    return daysToRender
-  }, [activeDay, daysToRender, visibleDaysCount])
-
-  const hasMoreDays = !activeDay && daysToRender.length > 3 && visibleDaysCount < daysToRender.length
+  const hasMoreDays = false
 
   const displayRows: DisplayDispatchRow[] = useMemo(() => {
     if (fillMode === 'GROUPED') {
@@ -1087,17 +1093,33 @@ function ShowDispatchInner() {
         _groupedCalls: [c],
         _groupedCallIds: [String(c.id)],
       }))
-    })
+        })
   }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, resolvePositionLabel, defaultCallEndTime])
+  const filteredDisplayRows = useMemo(() => {
+    const q = callSearch.trim().toLowerCase()
+    if (!q) return displayRows
+    return displayRows.filter((r) => {
+      const pos = resolvePositionLabel(r)
+      const asgs = '_activeAssignments' in r ? r._activeAssignments : r._slotAsg
+      const names = asgs.map((a) => { const w = crewMap.get(String(a.employee_id)); return `${w?.last_name || ''} ${w?.first_name || ''} ${w?.first_name || ''} ${w?.last_name || ''} ${w?.sen_number ?? ''}` }).join(' ')
+      const hay = `${pos} ${r.call_phase || ''} ${r._dayKey || ''} ${names}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [displayRows, callSearch, resolvePositionLabel, crewMap])
 
   const rowsByDayMemo = useMemo(() => {
     const m = new Map<string, DispatchDisplayRow[]>()
-    for (const r of displayRows) {
+    for (const r of filteredDisplayRows) {
       const k = r._dayKey || 'UNSCHEDULED'
       const b = m.get(k); if (b) b.push(r); else m.set(k, [r])
     }
     return m
-  }, [displayRows])
+  }, [filteredDisplayRows])
+  const visibleDays = useMemo(() => {
+    const q = callSearch.trim().toLowerCase()
+    if (!q) return daysToRender
+    return daysToRender.filter((d) => (d === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(d) ?? [])).length > 0)
+  }, [daysToRender, callSearch, displayRows, rowsByDayMemo])
   const dayLabelFmt = useMemo(() => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), [])
 
   const selectedCheckedEmpIds = useMemo(() => {
@@ -2599,7 +2621,7 @@ function ShowDispatchInner() {
         setJumpDay(dayStr)
       })
       if (!dayStr) return
-      const el = document.getElementById(`dispatch-day-${dayStr}`)
+      const el = document.getElementById(`day-${dayStr}`)
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     },
     [startDayTransition]
@@ -3640,6 +3662,19 @@ function ShowDispatchInner() {
 
       {/* Day Sections */}
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/95 px-3 py-2">
+          <div className="relative flex items-center">
+            <input ref={callSearchRef} type="text" value={callSearch} onChange={(e) => setCallSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setCallSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, phase, notes, or date across all days" className="w-60 rounded border border-cyan-700/60 bg-slate-950 px-2.5 py-1 pr-6 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
+            {callSearch && <button type="button" onClick={() => setCallSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
+          </div>
+          {showDays.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {showDays.map((d, idx) => (
+                <button key={d} type="button" onClick={() => handleJumpToDay(d)} title={`Jump to Day ${idx + 1} (${d})`} className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold transition ${(jumpDay || activeDay) === d ? 'border-cyan-400 bg-cyan-500 text-slate-950' : 'border-cyan-700/50 bg-cyan-950/50 text-cyan-200 hover:bg-cyan-800/60'}`}>Day {idx + 1}</button>
+              ))}
+            </div>
+          )}
+        </div>
         {calls.length === 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-dashed border-emerald-500/50 bg-emerald-950/20 p-4 shadow-lg">
             <div className="space-y-1">

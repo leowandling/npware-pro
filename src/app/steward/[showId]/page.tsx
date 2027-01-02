@@ -329,6 +329,21 @@ function StewardReconciliationInner() {
   }, [])
   const autoDayPickedRef = useRef(false)
   const [showArchived, setShowArchived] = useState(false)
+  const [gridSearch, setGridSearch] = useState('')
+  const gridSearchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement | null
+      const inField = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') || (!inField && ev.key === '/')) {
+        ev.preventDefault()
+        gridSearchRef.current?.focus()
+        gridSearchRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const [adpDone, setAdpDone] = useState<Set<string>>(new Set())
   const [drafts, setDrafts] = useState<Record<string, StewardDraftPatch>>({})
   const [splitShifts, setSplitShifts] = useState<SplitShiftItem[]>([])
@@ -757,7 +772,14 @@ function StewardReconciliationInner() {
     const rawAll: StewardGridRow[] = [...slotRows, ...walkIns].map((r) => ({ ...r, ...(drafts[r.rowKey] || {}) } as StewardGridRow))
     const activePp = getActivePayrollPeriod(payrollPeriods)
     const byDate = dateFilter === 'ALL' ? rawAll : rawAll.filter((r) => String(r.date_worked || '').slice(0, 10) === dateFilter)
-    const all = !activePp ? byDate : byDate.filter((r) => isDateInPayrollPeriod(r.date_worked, activePp))
+    const ppFiltered = !activePp ? byDate : byDate.filter((r) => isDateInPayrollPeriod(r.date_worked, activePp))
+    const q = gridSearch.trim().toLowerCase()
+    const all = !q ? ppFiltered : ppFiltered.filter((r) => {
+      const w = r.employee_id ? crewMap.get(String(r.employee_id)) : null
+      const skill = posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || ''
+      const hay = `${w?.last_name || ''} ${w?.first_name || ''} ${w?.first_name || ''} ${w?.last_name || ''} ${w?.sen_number ?? ''} ${skill} ${r.date_worked || ''} ${r.attendance_status || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
     const cmpLastName = (a: StewardGridRow, b: StewardGridRow) => {
       const wa = a.employee_id ? crewMap.get(String(a.employee_id)) : null
       const wb = b.employee_id ? crewMap.get(String(b.employee_id)) : null
@@ -782,7 +804,7 @@ function StewardReconciliationInner() {
       return [...all].sort(innerSort)
     }
     return all
-  }, [calls, assignments, entries, show, posMap, levelRates, contractId, viewMode, groupBySkill, dateFilter, payrollPeriods, crewMap, drafts, resolvePosRate])
+  }, [calls, assignments, entries, show, posMap, levelRates, contractId, viewMode, groupBySkill, dateFilter, gridSearch, payrollPeriods, crewMap, drafts, resolvePosRate])
 
   const extraRowsCount = useMemo(() => gridRows.filter((e) => Number(e.sp_sho1_hours || 0) || Number(e.sp_sho1_rate || 0) || Number(e.sp_sho2_hours || 0) || Number(e.sp_sho2_rate || 0) || Number(e.special_rate || 0) || Number(e.special_rate_hours || 0) || Number(e.special_rate2 || 0) || Number(e.special_rate2_hours || 0) || Number(e.ta_rate1 || 0) || Number(e.ta_rate1_hours || 0) || Number(e.ta_rate_spec || 0)).length, [gridRows])
   const showExtraRates = showExtraRatesOverride ?? extraRowsCount > 0
@@ -1288,20 +1310,25 @@ function StewardReconciliationInner() {
     return map
   }, [groupBySkill, gridRows, posMap, calcRow])
 
+  function getSplitShowMeta(row: StewardGridRow) {
+    const rowSplits = splitsByRowKey[row.rowKey] || []
+    const mainSho = Number(row.show_call_rate || 0)
+    const distinctDiffRates: number[] = []
+    for (const sp of rowSplits) {
+      const spPos = resolvePosRate(sp.position_id, 1)
+      const spSho = Number(sp.show_call_rate ?? spPos.showRate ?? 0)
+      if (spSho > 0 && spSho !== mainSho && !distinctDiffRates.includes(spSho)) {
+        distinctDiffRates.push(spSho)
+      }
+    }
+    return {
+      hasSplitRateDiff: distinctDiffRates.length > 0,
+      autoSpSho1Rate: distinctDiffRates[0] ?? 0,
+      autoSpSho2Rate: distinctDiffRates[1] ?? 0,
+    }
+  }
+
   function onGridKey(ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) {
-    // Index 9 is read-only show_call_rate (<span>), so jump cleanly between 8 (Sho#) and 10 (Ext#)
-    if (ev.key === 'ArrowLeft' && c === 10) {
-      ev.preventDefault()
-      const el = document.getElementById(`cell-${r}-8`) as HTMLInputElement | null
-      if (el) { el.focus(); el.select() }
-      return
-    }
-    if (ev.key === 'ArrowRight' && c === 8) {
-      ev.preventDefault()
-      const el = document.getElementById(`cell-${r}-10`) as HTMLInputElement | null
-      if (el) { el.focus(); el.select() }
-      return
-    }
     handleTableArrowKey(ev, 'cell', r, c)
   }
 
@@ -1772,7 +1799,21 @@ function StewardReconciliationInner() {
               ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
             </button>
           </div>
-          <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
+          <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
+            <div className="relative flex items-center">
+              <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, or date across all rows" className="w-48 rounded border border-cyan-700/60 bg-slate-900 px-2 py-1 pr-6 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
+              {gridSearch && <button type="button" onClick={() => setGridSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
+            </div>
+            {(() => {
+              const showDays = Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort()
+              return showDays.length > 1 ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  {showDays.map((d, idx) => (
+                    <button key={d} type="button" onClick={() => { if (dateFilter !== 'ALL') applyDateFilter('ALL'); setTimeout(() => { const rowIdx = gridRows.findIndex((r) => String(r.date_worked || '').slice(0, 10) === d); if (shouldVirtualizeSteward && rowIdx >= 0) { stewardRowVirtualizer.scrollToIndex(rowIdx, { align: 'start', behavior: 'smooth' }) } else { document.getElementById(`day-${d}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) } }, 40) }} title={`Jump to Day ${idx + 1} (${d})`} className="rounded border border-cyan-700/50 bg-cyan-950/50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-200 hover:bg-cyan-800/60">Day {idx + 1}</button>
+                  ))}
+                </div>
+              ) : null
+            })()}
             <span className="font-bold text-slate-400">Date:</span>
             <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
             <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
@@ -1842,7 +1883,7 @@ function StewardReconciliationInner() {
               <th rowSpan={2} style={showExtraRates ? { width: 60, minWidth: 60 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-emerald-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Show Call Rate">Rate Sheet show call amount.</HelpTip><span>Sho$</span></div></th>
               <th rowSpan={2} style={showExtraRates ? { width: 24, minWidth: 24 } : undefined} className="bg-slate-900 border-b border-slate-700 px-0 py-1.5 align-bottom text-center text-purple-300"><div className="flex flex-col items-center gap-1 leading-none"><HelpTip title="Extended Show Hours">Extended Show Hours at 1.5x base rate.</HelpTip><span>Ext#</span></div></th>
               {showExtraRates && (<>
-              <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-teal-300 bg-teal-950/50 border-x border-t border-teal-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho1" def="SpSho1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 1 (# & $)">Use for any custom show call deal not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
+              <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-teal-300 bg-teal-950/50 border-x border-t border-teal-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho1" def="SpSho1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 1 (# &amp; $) &mdash; Multi-Skill Split Shows">Use for multi-skill split show calls or custom show deals. On a 2- or 3-skill split day, SpSho1 $ auto-fills from the split skill rate when blank (keeping # blank for manual count). Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-sky-300 bg-sky-950/50 border-x border-t border-sky-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="sp_sho2" def="SpSho2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Show 2 (# & $)">Second pair for any custom show call deal not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-violet-300 bg-violet-950/50 border-x border-t border-violet-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec1" def="SpRate1" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 1 ($ & Hrs)">Use for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
               <th colSpan={2} className="px-0.5 pt-1 pb-0.5 text-center text-fuchsia-300 bg-fuchsia-950/50 border-x border-t border-fuchsia-500/30"><div className="inline-flex items-center justify-center gap-0.5"><LblEdit k="spec2" def="SpRate2" colLabels={colLabels} onSave={saveColLabel} /><HelpTip title="Special Rate 2 ($ & Hrs)">Second pair for any custom hourly rate not on the Rate Sheet. Click the name to rename for reports.</HelpTip></div></th>
@@ -1904,7 +1945,7 @@ function StewardReconciliationInner() {
                   <td colSpan={3} className="bg-slate-800 border-y border-cyan-500/30" />
                 </tr>
               )}
-              {!isCollapsed && (<tr className={`group ${solidRowBg} ${!w ? 'text-slate-400' : ''}`}>
+              {!isCollapsed && (<tr id={rIdx === 0 || String(gridRows[rIdx - 1]?.date_worked || "").slice(0, 10) !== String(e.date_worked || "").slice(0, 10) ? `day-${String(e.date_worked || "").slice(0, 10)}` : undefined} className={`scroll-mt-12 group ${solidRowBg} ${!w ? 'text-slate-400' : ''}`}>
               <td style={stickyAdpCell} className={`sticky left-0 z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 px-1 py-1 text-center`}><input type="checkbox" checked={isAdp} onChange={() => { const n = new Set(adpDone); if (isAdp) n.delete(e.rowKey); else n.add(e.rowKey); setAdpDone(n) }} /></td>
               <td style={stickyPosCell} className={`sticky z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${showExtraRates ? "px-1.5 py-1" : "px-2 py-1.5"} whitespace-nowrap overflow-hidden`}><select title={posMap.get(Number(e.position_id))?.position_title || e.archived_position_title || "Archived"} value={e.position_id || ''} onChange={(ev) => { const pid = Number(ev.target.value); const { lvl, base, showRate } = resolvePosRate(pid, e.level_number || 1); const patch = { position_id: pid || null, level_number: lvl, base_rate: base || e.base_rate, show_call_rate: showRate || e.show_call_rate }; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), ...patch } })); saveRowPatch(e, patch) }} className={`mr-1 truncate rounded bg-slate-800 text-cyan-200 ${showExtraRates ? "w-[70px] px-1 py-0.5 text-[11px]" : "w-[108px] max-w-[108px] px-1.5 py-1 text-xs font-semibold"}`}><option value="">{e.archived_position_title || "Archived"}</option>{posOptions}</select><select aria-label="Steward Row Pay Level Override" title="Pay Level (1–30) — change to override this row's rate from the active Rate Sheet" value={Number(e.level_number || 1)} disabled={!e.employee_id} onChange={(ev) => { const nextLvl = Number(ev.target.value); const { base, showRate } = resolvePosRate(e.position_id, nextLvl, nextLvl); const patch = { level_number: nextLvl, base_rate: base, show_call_rate: showRate }; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), ...patch } })); void saveRowPatch(e, patch) }} className={`mr-1 inline-block rounded border border-amber-500/40 bg-amber-950/60 font-mono font-bold text-amber-300 [color-scheme:dark] disabled:opacity-50 ${showExtraRates ? "px-0.5 py-0.5 text-[9px]" : "px-1 py-0.5 text-[11px]"}`}>{Array.from({ length: 30 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>L{n}</option>)}</select><span className="font-mono text-[9px] text-slate-400">{e.slotLabel}</span>{e.asgStatus === 'WALK-IN' && e.entryId && <button type="button" title="Remove Walk-In row" onClick={async () => { const hasHrs = (Number(e.st_hours||0)+Number(e.ot_hours||0)+Number(e.dt_hours||0)+Number(e.hdr_hours||0)+Number(e.num_show_calls||0)) > 0; if (hasHrs && !window.confirm('Delete this Walk-In row with entered hours?')) return; await supabase.from('steward_time_entries').delete().eq('id', e.entryId); load(); }} className="ml-1 rounded bg-rose-950/80 border border-rose-500/40 px-1 text-[9px] font-bold text-rose-300 hover:bg-rose-800">&times;</button>}</td>
               <td style={stickyDateCell} title={String(e.date_worked || '').slice(0, 10)} className={`sticky z-20 w-[74px] ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 font-mono text-xs whitespace-nowrap ${showExtraRates ? "px-1 py-1" : "px-1.5 py-1.5 font-medium"}`}>{formatCompactDateMMDDYY(e.date_worked)}</td>
@@ -2080,7 +2121,7 @@ function StewardReconciliationInner() {
               {((['st_hours', 'ot_hours', 'dt_hours', 'meals', 'hdr_hours', 'mp_hours', 'num_show_calls', 'show_call_rate', 'num_ext_shows', ...(showExtraRates ? (['sp_sho1_hours', 'sp_sho1_rate', 'sp_sho2_hours', 'sp_sho2_rate', 'special_rate_hours', 'special_rate', 'special_rate2_hours', 'special_rate2', 'ta_rate1', 'ta_rate1_hours', 'ta_rate_spec'] as const) : [])] as const)).map((fld, mIdx) => {
                 const cIdx = mIdx + 2;
                 const grpBg = fld.startsWith('sp_sho1') ? 'bg-teal-950/25' : fld.startsWith('sp_sho2') ? 'bg-sky-950/25' : (fld === 'special_rate' || fld === 'special_rate_hours') ? 'bg-violet-950/25' : fld.startsWith('special_rate2') ? 'bg-fuchsia-950/25' : fld.startsWith('ta_') ? 'bg-amber-950/20' : '';
-                if (fld === 'show_call_rate') return (<td key={fld} title="Locked to Rate Sheet (use SpSho1 / SpSho2 for custom show rates)" className={`border-b border-slate-700/80 ${showExtraRates ? "px-0 py-0.5" : "px-1 py-1.5"} text-center`}><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border border-emerald-500/30 bg-emerald-950/30 font-mono text-emerald-300/90 select-none ${showExtraRates ? "py-0.5 text-[11px] font-semibold" : "py-1 text-xs"}`}>{Number(e.show_call_rate || 0)}</span></td>);
+                if (fld === 'show_call_rate') { const { hasSplitRateDiff } = getSplitShowMeta(e); const shoAmt = Number(e.show_call_rate || 0); return (<td key={fld} title={hasSplitRateDiff ? "Split shift uses a different skill show rate — verify Sho# vs SpSho1" : "Locked to Rate Sheet (use SpSho1 / SpSho2 for custom show rates)"} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0 py-0.5" : "px-1 py-1.5"} text-center`}><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border font-mono select-none ${hasSplitRateDiff ? "border-amber-400 ring-1 ring-amber-400/70 bg-amber-950/50 text-amber-200 font-bold" : "border-emerald-500/30 bg-emerald-950/30 text-emerald-300/90"} ${showExtraRates ? "py-0.5 text-[11px] font-semibold" : "py-1 text-xs"}`}>{shoAmt > 0 ? shoAmt : ""}</span></td>); }
                 if (fld === 'meals') {
                   const hasDraftMeals = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'meals');
                   const mealsDisplay = hasDraftMeals ? (drafts[e.rowKey]?.meals ?? '') : (e.meals == null ? '' : String(e.meals));
@@ -2122,7 +2163,7 @@ function StewardReconciliationInner() {
                     </td>
                   );
                 }
-                const rawVal = drafts[e.rowKey]?.[fld] ?? e[fld] ?? 0;
+                const { autoSpSho1Rate, autoSpSho2Rate } = getSplitShowMeta(e); const hasDraftFld = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, fld); const baseNumeric = Number(e[fld] ?? 0) || (fld === 'sp_sho1_rate' ? autoSpSho1Rate : fld === 'sp_sho2_rate' ? autoSpSho2Rate : 0); const rawVal = hasDraftFld ? (drafts[e.rowKey]?.[fld] ?? '') : (baseNumeric === 0 ? '' : baseNumeric);
                 const strVal = String(rawVal);
                 const isRateFld = (fld.includes('rate') || fld === 'ta_rate_spec') && !fld.endsWith('_hours'); const isHalfHrContract = Number(activeContract?.parsing_rules?.hour_increment || 1) === 0.5; const isHourFld = ['st_hours', 'ot_hours', 'dt_hours', 'hdr_hours', 'special_rate_hours', 'special_rate2_hours', 'ta_rate1_hours'].includes(fld);
                 const dotIdx = strVal.indexOf('.');
@@ -2134,7 +2175,7 @@ function StewardReconciliationInner() {
                   : isCoreHourCol
                     ? { width: 40, minWidth: 40, maxWidth: 40 }
                     : undefined;
-                return (<td key={fld} style={cellStyle} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1 text-center" : isCoreHourCol ? "px-0.5 py-1.5 text-center" : "px-1 py-1.5 text-center"} ${grpBg}`}><div className="relative inline-flex items-center justify-center">{hasDec && (<div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[11px] tracking-tight"><span className="font-bold text-amber-200">{strVal.slice(0, dotIdx)}</span><span className="font-semibold text-cyan-300">{strVal.slice(dotIdx)}</span></div>)}<input {...gridCellProps('cell', rIdx, cIdx)} type="text" inputMode="decimal" step={fld === 'mp_hours' || fld === 'num_show_calls' || fld === 'num_ext_shows' || fld === 'sp_sho1_hours' || fld === 'sp_sho2_hours' ? '1' : String(Number(activeContract?.parsing_rules?.hour_increment || 1))} min="0" value={rawVal} onFocus={(ev) => { ev.currentTarget.style.color = ''; ev.currentTarget.select(); }} onMouseUp={(ev) => ev.preventDefault()} onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)} onChange={(ev) => { ev.currentTarget.style.color = ''; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value.replace(/^0+(?=\d)/, '') } })); }} disabled={!e.employee_id} title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : (!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : '')} onBlur={(ev) => { const val = Number(ev.target.value || 0); if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'; if (val !== Number(e[fld] ?? 0)) saveRowPatch(e, { [fld]: val }, true); }} style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }} className={`${showExtraRates ? (isRateFld ? "px-0.5 py-0.5 text-[11px] font-semibold text-amber-200" : "px-0 py-0.5 text-[10px]") : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`} /></div></td>);
+                return (<td key={fld} style={cellStyle} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1 text-center" : isCoreHourCol ? "px-0.5 py-1.5 text-center" : "px-1 py-1.5 text-center"} ${grpBg}`}><div className="relative inline-flex items-center justify-center">{hasDec && (<div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[11px] tracking-tight"><span className="font-bold text-amber-200">{strVal.slice(0, dotIdx)}</span><span className="font-semibold text-cyan-300">{strVal.slice(dotIdx)}</span></div>)}<input {...gridCellProps('cell', rIdx, cIdx)} type="text" inputMode="decimal" step={fld === 'mp_hours' || fld === 'num_show_calls' || fld === 'num_ext_shows' || fld === 'sp_sho1_hours' || fld === 'sp_sho2_hours' ? '1' : String(Number(activeContract?.parsing_rules?.hour_increment || 1))} min="0" value={rawVal} onFocus={(ev) => { ev.currentTarget.style.color = ''; ev.currentTarget.select(); }} onMouseUp={(ev) => ev.preventDefault()} onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)} onChange={(ev) => { ev.currentTarget.style.color = ''; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value.replace(/^0+(?=\d)/, '') } })); }} disabled={!e.employee_id} title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : (!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : '')} onBlur={(ev) => { const val = Number(ev.target.value || 0); if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'; const extraPatch: StewardDraftPatch = { [fld]: val }; if (fld === 'sp_sho1_hours' && val > 0 && Number(e.sp_sho1_rate ?? 0) === 0 && autoSpSho1Rate > 0 && !Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'sp_sho1_rate')) extraPatch.sp_sho1_rate = autoSpSho1Rate; if (fld === 'sp_sho2_hours' && val > 0 && Number(e.sp_sho2_rate ?? 0) === 0 && autoSpSho2Rate > 0 && !Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'sp_sho2_rate')) extraPatch.sp_sho2_rate = autoSpSho2Rate; if (val !== Number(e[fld] ?? 0) || Object.keys(extraPatch).length > 1) saveRowPatch(e, extraPatch, true); }} style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }} className={`${showExtraRates ? (isRateFld ? "px-0.5 py-0.5 text-[11px] font-semibold text-amber-200" : "px-0 py-0.5 text-[10px]") : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`} /></div></td>);
               })}
               <td style={stickySubTotCell} className={`sticky right-[76px] z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${rightDividerCls} px-2 py-1 text-right font-mono font-bold text-emerald-300 ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.sub.toFixed(2)}</td>
               <td style={stickyVacCell} className={`sticky right-0 z-20 bg-[#0b2538] group-hover:bg-[#0f334d] border-b border-slate-700/80 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-[13px]"} font-bold text-cyan-300 tracking-tight`}>${c.vac.toFixed(2)}</td>

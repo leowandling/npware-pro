@@ -2,10 +2,11 @@ import type React from 'react';
 
 export type GridCellElement = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 
-/**
- * Excel-style arrow key + Enter navigation for editable tables.
- * Usage: <input {...gridCellProps('my-grid', rowIdx, colIdx)} />
- */
+function isFocusableCell(el: HTMLElement | null): el is GridCellElement {
+  if (!el) return false;
+  return !(el as HTMLInputElement).disabled && el.offsetParent !== null;
+}
+
 export function handleTableArrowKey(
   ev: React.KeyboardEvent<GridCellElement>,
   prefix: string,
@@ -13,35 +14,35 @@ export function handleTableArrowKey(
   col: number
 ) {
   const el = ev.currentTarget;
-  const isTextInput =
+  const inp = el as HTMLInputElement;
+  const isTextLike =
     el.tagName === 'INPUT' &&
-    !['checkbox', 'radio', 'number', 'date', 'time'].includes((el as HTMLInputElement).type);
+    !['checkbox', 'radio', 'number', 'date', 'time'].includes(inp.type) &&
+    inp.selectionStart !== null;
 
-  let next: [number, number] | null = null;
-
+  let dRow = 0;
+  let dCol = 0;
   if (ev.key === 'ArrowDown' || (ev.key === 'Enter' && el.tagName === 'INPUT')) {
-    next = [row + 1, col];
+    dRow = 1;
   } else if (ev.key === 'ArrowUp') {
-    next = [row - 1, col];
+    dRow = -1;
   } else if (ev.key === 'ArrowRight') {
-    const inp = el as HTMLInputElement;
-    if (!isTextInput || inp.selectionStart === inp.value.length) {
-      next = [row, col + 1];
-    }
+    if (!isTextLike || inp.selectionStart === inp.value.length) dCol = 1;
   } else if (ev.key === 'ArrowLeft') {
-    const inp = el as HTMLInputElement;
-    if (!isTextInput || inp.selectionStart === 0) {
-      next = [row, col - 1];
-    }
+    if (!isTextLike || inp.selectionStart === 0) dCol = -1;
   }
 
-  if (!next) return;
-  const target = document.getElementById(`${prefix}-${next[0]}-${next[1]}`) as GridCellElement | null;
-  if (target) {
-    ev.preventDefault();
-    target.focus();
-    if (target.tagName === 'INPUT') {
-      (target as HTMLInputElement).select();
+  if (dRow === 0 && dCol === 0) return;
+
+  for (let step = 1; step <= 15; step++) {
+    const candidate = document.getElementById(`${prefix}-${row + dRow * step}-${col + dCol * step}`);
+    if (isFocusableCell(candidate)) {
+      ev.preventDefault();
+      candidate.focus();
+      if (candidate.tagName === 'INPUT') {
+        try { (candidate as HTMLInputElement).select(); } catch {}
+      }
+      return;
     }
   }
 }
@@ -49,6 +50,11 @@ export function handleTableArrowKey(
 export function gridCellProps(prefix: string, row: number, col: number) {
   return {
     id: `${prefix}-${row}-${col}`,
+    onFocus: (ev: React.FocusEvent<GridCellElement>) => {
+      if (ev.currentTarget.tagName === 'INPUT') {
+        try { (ev.currentTarget as HTMLInputElement).select(); } catch {}
+      }
+    },
     onKeyDown: (ev: React.KeyboardEvent<GridCellElement>) => handleTableArrowKey(ev, prefix, row, col),
   };
 }

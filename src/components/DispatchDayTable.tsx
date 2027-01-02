@@ -1,6 +1,7 @@
 'use client'
 
-import React, { memo } from 'react'
+import React, { memo, useRef } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { CheckCircle2, Clock, MessageSquare, Pencil } from 'lucide-react'
 import {
   type CallAssignmentRecord,
@@ -240,6 +241,14 @@ const DispatchCallRow = memo(function DispatchCallRow(props: DispatchCallRowProp
   )
 })
 export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDayTableProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const shouldVirt = props.dayRows.length > 60
+  const rowVirt = useVirtualizer({
+    count: shouldVirt ? props.dayRows.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 44,
+    overscan: 12,
+  })
   const { dayStr, dayIdx, dayLabel, dayRows, fillMode, busyAction, afSelectedKeys } = props
 
   let maxEmpLen = 0; for (const r of dayRows) { const rowObj = r as { _activeAssignments?: CallAssignmentRecord[]; _slotAsg?: CallAssignmentRecord[] }; const asgs = Array.isArray(rowObj._activeAssignments) ? rowObj._activeAssignments : (Array.isArray(rowObj._slotAsg) ? rowObj._slotAsg : []); for (const a of asgs) { const cw = props.crewMap.get(String(a.employee_id)); const nm = cw ? `${cw.last_name}, ` : 'Tech'; if (nm.length > maxEmpLen) maxEmpLen = nm.length } }; const dayEmpNameMinCh = Math.max(14, maxEmpLen + 5)
@@ -251,7 +260,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
 
 
   return (
-    <section id={`dispatch-day-${dayStr}`} className="scroll-mt-4 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
+    <section id={`day-${dayStr}`} className="scroll-mt-4 rounded-lg border border-slate-700 bg-[#0F172A] shadow-lg">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="rounded bg-cyan-500 px-2 py-0.5 font-mono font-bold text-slate-950">Day {dayIdx + 1}</span>
@@ -296,7 +305,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
           )}
         </div>
       </div>
-      <div className="overflow-x-auto">
+      <div ref={scrollRef} className={shouldVirt ? "max-h-[70vh] overflow-auto" : "overflow-x-auto"}>
         <table className="w-full text-left">
           <thead className="sticky top-0 z-10 bg-slate-900 text-slate-400">
             <tr>
@@ -322,11 +331,21 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
                   No calls scheduled for this day
                 </td>
               </tr>
-            ) : (
-              dayRows.map((c) => (
-                <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
-              ))
-            )}
+            ) : (() => {
+              const vItems = shouldVirt ? rowVirt.getVirtualItems() : []
+              const padTop = shouldVirt && vItems.length > 0 ? vItems[0].start : 0
+              const padBot = shouldVirt && vItems.length > 0 ? Math.max(0, rowVirt.getTotalSize() - vItems[vItems.length - 1].end) : 0
+              const rowsToDraw = shouldVirt ? vItems.map((vi) => dayRows[vi.index]).filter(Boolean) : dayRows
+              return (
+                <>
+                  {padTop > 0 && <tr><td colSpan={8} style={{ height: padTop }} /></tr>}
+                  {rowsToDraw.map((c) => (
+                    <DispatchCallRow key={c._rowKey} c={c} fillMode={fillMode} busyAction={busyAction} changingPosRowKey={props.changingPosRowKey} defaultCallEndTime={props.defaultCallEndTime} isAfChecked={afSelectedKeys.has(c._rowKey)} posMap={props.posMap} activePositions={props.activePositions} crewMap={props.crewMap} resolvePositionLabel={props.resolvePositionLabel} empNameMinCh={dayEmpNameMinCh} onToggleAfRow={props.onToggleAfRow} onOpenTimeEdit={props.onOpenTimeEdit} onChangeCallPosition={props.onChangeCallPosition} onSelectEmployee={props.onSelectEmployee} onSetAsgStatus={props.onSetAsgStatus} onMarkReconfirmed={props.onMarkReconfirmed} onOpenBatchNotify={props.onOpenBatchNotify} onRemoveAssignment={props.onRemoveAssignment} onOpenAssignDrawer={props.onOpenAssignDrawer} onAutofillSingleRow={props.onAutofillSingleRow} onConfirmRow={props.onConfirmRow} onCloneRow={props.onCloneRow} onDeleteRow={props.onDeleteRow} />
+                  ))}
+                  {padBot > 0 && <tr><td colSpan={8} style={{ height: padBot }} /></tr>}
+                </>
+              )
+            })()}
           </tbody>
         </table>
       </div>
