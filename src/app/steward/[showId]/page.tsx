@@ -2007,17 +2007,12 @@ function StewardReconciliationInner() {
           <button type="button" onClick={commitAllPayroll} disabled={saving} className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md border bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 ${Object.keys(drafts).length ? 'border-rose-400 text-rose-300 animate-pulse' : savedFlash ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-rose-300'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
-        <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 justify-end">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
-            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 w-[175px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
-            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
-            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
-            <button type="submit" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">+ Add Row</button>
-          </form>
+      <div className="flex flex-col items-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+        <div className="flex flex-wrap items-center justify-start gap-1.5 w-full">
+        
         <div className="inline-flex items-center gap-1.5">
           {activeTab === 'GRID' ? (<button type="button" disabled={adpDone.size === 0} onClick={() => void handleCascadeDeleteSelected()} title="Check one or more row boxes on the left, then click Delete Row to cascade-delete after confirmation" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-rose-300 transition hover:bg-slate-700 disabled:opacity-40">Delete Row{adpDone.size > 0 ? ` (${adpDone.size})` : ''}</button>) : (<button type="button" onClick={() => setActiveTab('GRID')} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">&larr; Back to Grid</button>)}
-          <button type="button" onClick={() => setActiveTab('ABI')} className={'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 ' + (activeTab === 'ABI' ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-emerald-300')}>ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})</button>
+          
           <HelpTip title="Delete Row & ABI Quick-Entry">Check one or more row boxes on the left and click Delete Row to remove them after confirmation. ABI Quick-Entry rolls up each worker A-Z for fast ABI entry.</HelpTip>
         </div>
         <div className="relative flex items-center">
@@ -2040,6 +2035,14 @@ function StewardReconciliationInner() {
             <HelpTip title="Grid Sorting & Department Grouping">Dispatch Order sorts by Union Seniority (#Sen) ascending with overhires at the bottom. Use Last Name, By Skill, or By Date to re-order rows, and toggle Group by Skill to collapse or expand departments.</HelpTip>
           </div>
         )}
+        </div>
+        <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 justify-end">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
+            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 w-[175px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
+            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
+            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
+            <button type="submit" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">+ Add Row</button>
+          </form>
       </div>
       {activeTab === 'ABI' ? (
         <AbiQuickEntryView
