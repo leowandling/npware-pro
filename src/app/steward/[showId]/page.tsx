@@ -1914,7 +1914,7 @@ function StewardReconciliationInner() {
             <StewardAuditPanel audit={prePayrollAudit} exposure={exposureRadar} eventSeries={String(show.event_series || '')} onSaveEventSeries={async (nextSeries) => { const val = nextSeries || null; setShow((prev) => (prev ? { ...prev, event_series: val } : prev)); const { error } = await supabase.from('shows').update({ event_series: val }).eq('id', showId); setSaveMsg(error ? formatDbError(error, 'Could not save Event Series. Please try again.').message : 'Saved Event Series') }} onSelectExposureAlert={(alert) => { const wRef = crewMap.get(String(alert.employeeId)); const employee: StewardCrewRecord = wRef || { id: String(alert.employeeId), last_name: alert.employeeName, first_name: '' }; setQuickViewState({ employee, anchorDate: alert.dateWorked, streakBanner: { kind: alert.kind, streak: alert.streak, targetDate: alert.dateWorked } }) }} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
+        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1">
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300">Payroll Blocks:<HelpTip title="Payroll Period Blocks">Check a Payroll Block to filter Grid totals, Vacation, Benefits, and ABI Quick-Entry strictly to that date range and Event/ABI ID. Uncheck to view all show dates.</HelpTip></span>
           {payrollPeriods.map((pp) => (
             <div key={pp.id} className={'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs ' + (pp.active ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow' : 'border-slate-700 bg-slate-950/70 text-slate-300')}>
@@ -1929,7 +1929,7 @@ function StewardReconciliationInner() {
           <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">+ Add Payroll</button>
           
         </div>
-        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
+        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1">
                     <select value={contractId || ''} onChange={async (e) => {
             const cid = e.target.value || null
             setShow((prev) => prev ? { ...prev, contract_id: cid, rate_sheet_id: cid } : prev)
@@ -2011,7 +2011,7 @@ function StewardReconciliationInner() {
           <button type="button" onClick={commitAllPayroll} disabled={saving} className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md border bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 ${Object.keys(drafts).length ? 'border-rose-400 text-rose-300 animate-pulse' : savedFlash ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-rose-300'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
         </div>
       </div>
-      <div className="flex flex-col items-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
+      <div className="flex flex-col items-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-2.5 py-1.5">
         <div className="flex flex-wrap items-center justify-start gap-1.5 w-full">
         
         <div className="inline-flex items-center gap-1.5">
@@ -2055,7 +2055,7 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500">
+      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-105px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500 [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-slate-950 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-cyan-700/60 hover:[&::-webkit-scrollbar-thumb]:bg-cyan-500">
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
