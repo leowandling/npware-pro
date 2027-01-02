@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient(
@@ -10,7 +10,7 @@ const supabase = createClient(
 )
 
 export default function LoginPage() {
-  const router = useRouter()
+  const searchParams = useSearchParams()
   const [mode, setMode] = useState<'signin' | 'forgot'>('signin')
   const [channel, setChannel] = useState<'email' | 'sms'>('email')
 
@@ -24,13 +24,24 @@ export default function LoginPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
+  function finishAuthRedirect(token: string | undefined, fallback: string) {
+    if (token) {
+      const sec = window.location.protocol === 'https:' ? '; Secure' : ''
+      document.cookie = `npware_sb_token=${encodeURIComponent(token)}; Path=/; Max-Age=604800; SameSite=Lax${sec}`
+    }
+    const qs = new URLSearchParams(window.location.search)
+    const raw = qs.get('redirect') || qs.get('next') || ''
+    const safeRedir = raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
+    window.location.assign(safeRedir)
+  }
+
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true)
     setErrorMsg(null)
     setSuccessMsg(null)
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
     setLoading(false)
 
     if (error) {
@@ -38,8 +49,7 @@ export default function LoginPage() {
       return
     }
 
-    router.push('/')
-    router.refresh()
+    finishAuthRedirect(data.session?.access_token, '/')
   }
 
   async function handleForgotEmail(e: React.FormEvent) {
@@ -85,7 +95,7 @@ export default function LoginPage() {
     setErrorMsg(null)
     setSuccessMsg(null)
 
-    const { error } = await supabase.auth.verifyOtp({
+    const { data, error } = await supabase.auth.verifyOtp({
       phone,
       token: otpToken,
       type: 'sms',
@@ -97,8 +107,7 @@ export default function LoginPage() {
       return
     }
 
-    router.push('/auth/reset-password')
-    router.refresh()
+    finishAuthRedirect(data.session?.access_token, '/auth/reset-password')
   }
 
   return (

@@ -380,6 +380,14 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       </div>
     )
 
+  async function handleSignOut() {
+    try { await supabase.auth.signOut() } catch {}
+    document.cookie = 'npware_sb_token=; Path=/; Max-Age=0; SameSite=Lax'
+    document.cookie = 'npware_sb_token=; Path=/; Max-Age=0; SameSite=Lax; Secure'
+    document.cookie = 'sb-access-token=; Path=/; Max-Age=0; SameSite=Lax'
+    window.location.assign('/login')
+  }
+
   return (
     <div className="flex min-h-screen w-full max-w-full bg-[#111827] text-slate-100">
       {/* Desktop Ultra-Slim Collapsible Sidebar */}
@@ -577,9 +585,16 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             <Link href="/crew/merge" className="hover:text-white">
               Employee Merger
             </Link>
-            <Link href="/profile" className="hover:text-white">
+                        <Link href="/profile" className="hover:text-white">
               My Profile
             </Link>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs font-medium text-slate-200 hover:border-rose-500/60 hover:bg-rose-950/50 hover:text-rose-200"
+            >
+              Sign Out
+            </button>
           </div>
         </header>
         <main className="min-w-0 max-w-full flex-1 overflow-x-hidden p-3">{children}</main>
