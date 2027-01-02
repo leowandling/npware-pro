@@ -306,7 +306,7 @@ function ShowDispatchInner() {
     const url = new URL(window.location.href)
     if (jumpDay) url.searchParams.set('day', jumpDay)
     else url.searchParams.delete('day')
-    if (fillMode !== 'INDIVIDUAL') url.searchParams.set('mode', fillMode)
+    if (fillMode !== 'GROUPED') url.searchParams.set('mode', fillMode)
     else url.searchParams.delete('mode')
     if (groupMode !== 'DISPATCH') url.searchParams.set('group', groupMode)
     else url.searchParams.delete('group')

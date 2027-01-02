@@ -327,7 +327,7 @@ function StewardReconciliationInner() {
   const [dispatchSortMode, setDispatchSortMode] = useState<DispatchSortMode>('SENIORITY')
   const [activeTab, setActiveTab] = useState<'GRID' | 'ABI'>('GRID')
   const [viewMode, setViewMode] = useState<'POSITION' | 'SEN' | 'SKILL' | 'DATE' | 'AZ'>('AZ')
-  const [groupBySkill, setGroupBySkill] = useState(false)
+  const [groupBySkill, setGroupBySkill] = useState(true)
   const [showExtraRatesOverride, setShowExtraRatesOverride] = useState<boolean | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriodBlock[]>(createDefaultPayrollPeriods)
