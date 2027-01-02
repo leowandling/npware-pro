@@ -575,7 +575,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area (Expands cleanly into reclaimed sidebar width) */}
       <div className="flex min-w-0 max-w-full flex-1 flex-col">
-        <header className="flex h-11 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#18202C] px-3 text-xs sm:px-4">
+        <header className="relative z-20 flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#18202C] px-3 py-1.5 text-xs sm:px-4">
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -594,7 +594,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             </span>
             <span className="hidden text-slate-400 lg:inline">Monthly SMS Sent: 0 X 0.009=$0.00</span>
           </div>
-          <div className="flex items-center gap-3 text-slate-300">
+          <div className="ml-auto flex shrink-0 items-center gap-3 text-slate-300">
             <Link href="/crew/merge" className="hover:text-white">
               Employee Merger
             </Link>
