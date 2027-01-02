@@ -1887,38 +1887,42 @@ function StewardReconciliationInner() {
   return (
     <div className="min-w-0 max-w-full space-y-3 text-xs text-white">
       <div className="rounded-lg border border-slate-800 bg-[#1E293B] p-2.5 space-y-1.5">
-        {/* Row 1: Centered Job Title + Presence + Radars Directly Underneath */}
         <div className="flex flex-col items-start gap-1.5 text-left">
-          <div className="flex flex-wrap items-center justify-start gap-2">
-            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-600 px-2.5 text-xs font-semibold text-white shadow transition hover:bg-cyan-500">&larr; Dispatch</Link>
-            <h1 className="text-base font-bold tracking-tight text-white">
-              {String(show.project_name || '').replace(/^=+\s*|\s*=+$/g, '')}{' '}
-              <span className="text-xs font-normal text-slate-400">&bull; Steward &amp; Payroll Grid</span>
-            </h1>
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Link href={`/dispatch/${showId}`} prefetch={true} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">&larr; Dispatch</Link>
+            <h1 className="text-base font-bold tracking-tight text-white">{String(show.project_name || '').replace(/^=+\s*|\s*=+$/g, '')}{' '}<span className="text-xs font-normal text-slate-400">&bull; Steward &amp; Payroll Grid</span></h1>
             <ShowPresenceBadges showId={showId} view="steward" />
+            <button type="button" onClick={openActivityLogDrawer} className="ml-auto inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-amber-300 transition hover:bg-slate-700" title="Inspect who assigned, confirmed, cleared, or edited hours on this show">
+              <History className="h-3.5 w-3.5 shrink-0 text-amber-300" /><span>Activity Log</span>
+            </button>
           </div>
           <div className="w-full">
-            <StewardAuditPanel
-              audit={prePayrollAudit}
-              exposure={exposureRadar}
-              eventSeries={String(show.event_series || '')}
-              onSaveEventSeries={async (nextSeries) => {
-                const val = nextSeries || null
-                setShow((prev) => (prev ? { ...prev, event_series: val } : prev))
-                const { error } = await supabase.from('shows').update({ event_series: val }).eq('id', showId)
-                setSaveMsg(error ? formatDbError(error, 'Could not save Event Series. Please try again.').message : 'Saved Event Series')
-              }}
-              onSelectExposureAlert={(alert) => {
-                const wRef = crewMap.get(String(alert.employeeId))
-                const employee: StewardCrewRecord = wRef || { id: String(alert.employeeId), last_name: alert.employeeName, first_name: '' }
-                setQuickViewState({ employee, anchorDate: alert.dateWorked, streakBanner: { kind: alert.kind, streak: alert.streak, targetDate: alert.dateWorked } })
-              }}
-            />
+            <StewardAuditPanel audit={prePayrollAudit} exposure={exposureRadar} eventSeries={String(show.event_series || '')} onSaveEventSeries={async (nextSeries) => { const val = nextSeries || null; setShow((prev) => (prev ? { ...prev, event_series: val } : prev)); const { error } = await supabase.from('shows').update({ event_series: val }).eq('id', showId); setSaveMsg(error ? formatDbError(error, 'Could not save Event Series. Please try again.').message : 'Saved Event Series') }} onSelectExposureAlert={(alert) => { const wRef = crewMap.get(String(alert.employeeId)); const employee: StewardCrewRecord = wRef || { id: String(alert.employeeId), last_name: alert.employeeName, first_name: '' }; setQuickViewState({ employee, anchorDate: alert.dateWorked, streakBanner: { kind: alert.kind, streak: alert.streak, targetDate: alert.dateWorked } }) }} />
           </div>
         </div>
-        {/* Row 2: Centralized Rate Sheet, PARA Dates & Uniform h-8 Action Buttons */}
         <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
-          <select value={contractId || ''} onChange={async (e) => {
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300">Payroll Blocks:<HelpTip title="Payroll Period Blocks">Check a Payroll Block to filter Grid totals, Vacation, Benefits, and ABI Quick-Entry strictly to that date range and Event/ABI ID. Uncheck to view all show dates.</HelpTip></span>
+          {payrollPeriods.map((pp) => (
+            <div key={pp.id} className={'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs ' + (pp.active ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow' : 'border-slate-700 bg-slate-950/70 text-slate-300')}>
+              <label className="flex cursor-pointer select-none items-center gap-1 font-semibold"><input type="checkbox" checked={pp.active} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, active: e.target.checked } : { ...x, active: false }); void persistPayrollPeriods(next) }} /><span>Payroll {pp.id}</span></label>
+              <input type="date" value={pp.start} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, start: e.target.value } : x); void persistPayrollPeriods(next) }} className="h-6 rounded border border-slate-700 bg-slate-900 px-1.5 text-[11px] text-white [color-scheme:dark]" />
+              <span className="text-slate-500">&rarr;</span>
+              <input type="date" value={pp.end} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, end: e.target.value } : x); void persistPayrollPeriods(next) }} className="h-6 rounded border border-slate-700 bg-slate-900 px-1.5 text-[11px] text-white [color-scheme:dark]" />
+              <input type="text" value={pp.event_id} placeholder="Event / ABI ID" onChange={(e) => { setPayrollPeriods((prev) => prev.map((x) => (x.id === pp.id ? { ...x, event_id: e.target.value } : x))) }} onBlur={() => void persistPayrollPeriods(payrollPeriods)} className="h-6 w-24 rounded border border-slate-700 bg-slate-900 px-1.5 font-mono text-[11px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none" />
+              {pp.id > 2 && <button type="button" onClick={() => { const next = payrollPeriods.filter((x) => x.id !== pp.id).map((x, idx) => ({ ...x, id: idx + 1 })); void persistPayrollPeriods(next) }} className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-700 bg-slate-800 text-xs font-bold text-rose-300 hover:bg-slate-700">&times;</button>}
+            </div>
+          ))}
+          <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">+ Add Payroll</button>
+          <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 border-l border-slate-800 pl-2">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
+            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 min-w-[190px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
+            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
+            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
+            <button type="submit" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">+ Add Row</button>
+          </form>
+        </div>
+        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
+                    <select value={contractId || ''} onChange={async (e) => {
             const cid = e.target.value || null
             setShow((prev) => prev ? { ...prev, contract_id: cid, rate_sheet_id: cid } : prev)
             if (!cid) return
@@ -1958,37 +1962,18 @@ function StewardReconciliationInner() {
           }} className="h-7 rounded-md border border-cyan-500/50 bg-slate-900 px-2.5 text-xs font-semibold text-cyan-200"><option value="">Select Rate Sheet...</option>{visibleContracts.map((ct) => <option key={ct.id} value={ct.id}>{ct.contract_name || ct.name}</option>)}</select>
           {isContractExpired && <span className="inline-flex h-7 items-center rounded-md border border-amber-500 bg-amber-950/80 px-2.5 text-[11px] font-semibold text-amber-200">! Expired ({String(activeContract?.contract_end_date || '').slice(0, 10)})</span>}
           {zeroRateCount > 0 && <span className="inline-flex h-7 items-center rounded-md border border-rose-500 bg-rose-950/80 px-2.5 text-[11px] font-semibold text-rose-200">! {zeroRateCount} at $0.00</span>}
-          {activeContract && (
-            <span className={`inline-flex h-7 items-center rounded-md border px-2.5 font-mono text-[11px] ${(!pct(activeContract.dues_rate) && !activeContract.parsing_rules?.exempt_dues_rate) ? 'border-rose-500 bg-rose-950/70 text-rose-200 font-bold' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>
-              Vac {(pct(activeContract.vac_plan_rate)*100).toFixed(1)}% &middot; Flex {(pct(activeContract.flex_plan_rate)*100).toFixed(1)}% &middot; 401k {(pct(activeContract.ret_plan_rate)*100).toFixed(1)}% &middot; Dues {(pct(activeContract.dues_rate)*100).toFixed(1)}%
-            </span>
-          )}
+          {activeContract && <span className={`inline-flex h-7 items-center rounded-md border px-2.5 font-mono text-[11px] ${(!pct(activeContract.dues_rate) && !activeContract.parsing_rules?.exempt_dues_rate) ? 'border-rose-500 bg-rose-950/70 text-rose-200 font-bold' : 'border-slate-700 bg-slate-900 text-slate-300'}`}>Vac {(pct(activeContract.vac_plan_rate)*100).toFixed(1)}% &middot; Flex {(pct(activeContract.flex_plan_rate)*100).toFixed(1)}% &middot; 401k {(pct(activeContract.ret_plan_rate)*100).toFixed(1)}% &middot; Dues {(pct(activeContract.dues_rate)*100).toFixed(1)}%</span>}
           <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs font-semibold text-slate-300"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Expired</label>
+          {canShowStewardCba && <button type="button" onClick={() => setCbaDrawerOpen(true)} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700" title="Ask a typed or spoken question about this show's linked Master CBA & Rate Sheet rules"><BookOpenCheck className="h-3.5 w-3.5 shrink-0" /><span>Ask CBA</span></button>}
           <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs">
             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
-            <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by Start Date (PARA)" />
+            <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" />
             <span className="text-slate-500 font-bold">&ndash;</span>
-            <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by End Date (PARA)" />
+            <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" />
           </div>
-          {canShowStewardCba && (
-            <button type="button" onClick={() => setCbaDrawerOpen(true)} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-cyan-400 px-2.5 text-xs font-semibold text-slate-950 shadow transition hover:bg-cyan-300" title="Ask a typed or spoken question about this show's linked Master CBA & Rate Sheet rules">
-              <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>Ask CBA</span>
-            </button>
-          )}
-          <button type="button" onClick={openActivityLogDrawer} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-amber-500/50 bg-amber-950/70 px-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-900 hover:text-white" title="Inspect who assigned, confirmed, cleared, or edited hours on this show">
-            <History className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span>Activity Log</span>
-          </button>
-                    <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-2.5 text-xs">
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
-            <input type="date" value={pdfDateFrom} onChange={(e) => setPdfDateFrom(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by Start Date (PARA)" />
-            <span className="text-slate-500 font-bold">&ndash;</span>
-            <input type="date" value={pdfDateTo} onChange={(e) => setPdfDateTo(e.target.value)} className="h-6 rounded border border-slate-700 bg-slate-800 px-1.5 text-xs text-slate-100 [color-scheme:dark]" title="Filter PDF reports by End Date (PARA)" />
-          </div>
-          <div className="relative inline-block" ref={pdfMenuRef}>
+                    <div className="relative inline-block" ref={pdfMenuRef}>
             <div className="inline-flex h-7 rounded-md shadow-sm">
-              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-l-md bg-rose-600 px-2.5 text-xs font-semibold text-white transition hover:bg-rose-500" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
+              <button type="button" onClick={() => setPdfMenuOpen((prev) => !prev)} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-l-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-rose-300 transition hover:bg-slate-700" title="Open reports menu to choose a PDF report" aria-expanded={pdfMenuOpen}>
                 <FileText className="h-3.5 w-3.5" />
                 <span>PDF Packet</span>
               </button>
@@ -2013,41 +1998,16 @@ function StewardReconciliationInner() {
               </div>
             )}
           </div>
-          <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-emerald-500 px-2.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400">Export CSV</button>
-          <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-emerald-400/70 bg-emerald-950/70 px-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A-Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
-          <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors ${saving ? 'border-slate-700 bg-slate-800 text-rose-300 cursor-wait' : Object.keys(drafts).length ? 'border-rose-400 bg-slate-800 text-rose-300 ring-1 ring-rose-400/60 animate-pulse' : savedFlash ? 'border-emerald-500/50 bg-slate-800 text-emerald-300' : 'border-slate-700 bg-slate-800 text-rose-300 hover:bg-slate-700'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
-        </div>
-        {/* Row 3: Centralized Payroll Blocks & Walk-In Controls */}
-        <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-slate-800 pt-1.5">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300">Payroll Blocks:<HelpTip title="Payroll Period Blocks">Check a Payroll Block to filter Grid totals, Vacation, Benefits, and ABI Quick-Entry strictly to that date range and Event/ABI ID. Uncheck to view all show dates.</HelpTip></span>
-          {payrollPeriods.map((pp) => (
-            <div key={pp.id} className={'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs ' + (pp.active ? 'border-cyan-400 bg-cyan-950/60 text-cyan-100 shadow' : 'border-slate-700 bg-slate-950/70 text-slate-300')}>
-              <label className="flex cursor-pointer select-none items-center gap-1 font-semibold">
-                <input type="checkbox" checked={pp.active} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, active: e.target.checked } : { ...x, active: false }); void persistPayrollPeriods(next) }} />
-                <span>Payroll {pp.id}</span>
-              </label>
-              <input type="date" value={pp.start} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, start: e.target.value } : x); void persistPayrollPeriods(next) }} className="h-6 rounded border border-slate-700 bg-slate-900 px-1.5 text-[11px] text-white [color-scheme:dark]" />
-              <span className="text-slate-500">&rarr;</span>
-              <input type="date" value={pp.end} onChange={(e) => { const next = payrollPeriods.map((x) => x.id === pp.id ? { ...x, end: e.target.value } : x); void persistPayrollPeriods(next) }} className="h-6 rounded border border-slate-700 bg-slate-900 px-1.5 text-[11px] text-white [color-scheme:dark]" />
-              <input type="text" value={pp.event_id} placeholder="Event / ABI ID" onChange={(e) => { setPayrollPeriods((prev) => prev.map((x) => (x.id === pp.id ? { ...x, event_id: e.target.value } : x))) }} onBlur={() => void persistPayrollPeriods(payrollPeriods)} className="h-6 w-24 rounded border border-slate-700 bg-slate-900 px-1.5 font-mono text-[11px] text-cyan-200 placeholder-slate-500 focus:border-cyan-400 focus:outline-none" />
-              {pp.id > 2 && <button type="button" onClick={() => { const next = payrollPeriods.filter((x) => x.id !== pp.id).map((x, idx) => ({ ...x, id: idx + 1 })); void persistPayrollPeriods(next) }} className="inline-flex h-5 w-5 items-center justify-center rounded bg-rose-950/70 text-xs font-bold text-rose-300 hover:bg-rose-800">&times;</button>}
-            </div>
-          ))}
-          <button type="button" onClick={() => { const next: PayrollPeriodBlock[] = [...payrollPeriods, { id: payrollPeriods.length + 1, start: '', end: '', event_id: '', active: false }]; void persistPayrollPeriods(next) }} className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700">+ Add Payroll</button>
-          <form onSubmit={addWalkIn} className="inline-flex flex-wrap items-center justify-start gap-1.5 border-l border-slate-800 pl-2">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">+ Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
-            <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="h-7 min-w-[190px] rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A-Z)...' : 'Click to load full crew (A-Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} ({w.sen_number != null ? '#' + w.sen_number : 'OH'})</option>)}</select>
-            <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
-            <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="h-7 rounded-md border border-slate-700 bg-slate-900 px-2.5 text-xs text-white [color-scheme:dark]" />
-            <button type="submit" className="inline-flex h-7 items-center justify-start gap-1.5 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500">+ Add Row</button>
-          </form>
+          <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700">Export CSV</button>
+          <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-slate-700 disabled:opacity-40">Sign Off &rarr; ABI</button>
+          <button type="button" onClick={commitAllPayroll} disabled={saving} className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md border bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 ${Object.keys(drafts).length ? 'border-rose-400 text-rose-300 animate-pulse' : savedFlash ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-rose-300'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-start gap-1.5 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
         <div className="inline-flex items-center gap-1.5">
-          <button type="button" onClick={() => setActiveTab('GRID')} className={'inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition ' + (activeTab === 'GRID' ? 'border-cyan-400 bg-slate-800 text-cyan-300 ring-1 ring-cyan-400/40' : 'border-slate-700 bg-slate-800 text-cyan-300/75 hover:bg-slate-700 hover:text-cyan-300')}>Steward Grid</button>
-          <button type="button" onClick={() => setActiveTab('ABI')} className={'inline-flex h-7 items-center justify-start gap-1.5 rounded-md px-2.5 text-xs font-semibold transition ' + (activeTab === 'ABI' ? 'border-emerald-400 bg-slate-800 text-emerald-300 ring-1 ring-emerald-400/40' : 'border-slate-700 bg-slate-800 text-emerald-300/75 hover:bg-slate-700 hover:text-emerald-300')}>ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})</button>
-          <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker A-Z with copy-ready totals for ABI payroll entry.</HelpTip>
+          {activeTab === 'GRID' ? (<button type="button" disabled={adpDone.size === 0} onClick={() => void handleCascadeDeleteSelected()} title="Check one or more row boxes on the left, then click Delete Row to cascade-delete after confirmation" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-rose-300 transition hover:bg-slate-700 disabled:opacity-40">Delete Row{adpDone.size > 0 ? ` (${adpDone.size})` : ''}</button>) : (<button type="button" onClick={() => setActiveTab('GRID')} className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-slate-700">&larr; Back to Grid</button>)}
+          <button type="button" onClick={() => setActiveTab('ABI')} className={'inline-flex h-7 items-center justify-center gap-1.5 rounded-md border bg-slate-800 px-2.5 text-xs font-semibold transition hover:bg-slate-700 ' + (activeTab === 'ABI' ? 'border-emerald-400 text-emerald-300' : 'border-slate-700 text-emerald-300')}>ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})</button>
+          <HelpTip title="Delete Row & ABI Quick-Entry">Check one or more row boxes on the left and click Delete Row to remove them after confirmation. ABI Quick-Entry rolls up each worker A-Z for fast ABI entry.</HelpTip>
         </div>
         <div className="relative flex items-center">
           <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here..." className="h-7 w-48 rounded-md border border-cyan-700/60 bg-slate-950 pl-3 pr-8 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
