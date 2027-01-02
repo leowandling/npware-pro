@@ -2795,7 +2795,7 @@ function ShowDispatchInner() {
 
   const isDispatchLockedBySteward = Boolean(derivedStewardName) && !userPerms.isAdmin
   const handleChangeFillMode = useCallback((m: 'INDIVIDUAL' | 'GROUPED') => {
-    startTransition(() => {
+    startDayTransition(() => {
       setFillMode(m)
       setAfSelectedKeys(new Set())
     })
