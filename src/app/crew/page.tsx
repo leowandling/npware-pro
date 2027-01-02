@@ -1,11 +1,12 @@
 'use client'
 import { fetchAllCrew } from '@/lib/fetchCrew'
-import { useEffect, useState, useCallback, useMemo } from 'react'
-import { createClient } from '@supabase/supabase-js'
+import { useEffect, useState, useCallback, useMemo, startTransition } from 'react'
+import { createClient } from '@/lib/Supabase/client'
 import { EmployeeCard } from '@/components/EmployeeCard'
 import type { EmployeeEditorRecord } from '@/components/EmployeeEditor'
 import { InfractionDrawer } from '@/components/InfractionDrawer'
 import { fetchAllEmployeeSkills, type NormalizedEmployeeSkill } from '@/lib/fetchSkills'
+import { getSwrCached, invalidateSwrCache, readSwrSync, SWR_KEYS } from '@/lib/swrCache'
 import { useSkillEditPermission } from '@/lib/useSkillEditPermission'
 import { useCanManageSkills } from '@/lib/useUserRole'
 import type { TableRow } from '@/lib/supabase'
@@ -17,7 +18,7 @@ type StatusLevel = 'ALL' | 'MEMBER' | 'WR' | '911' | 'INACTIVE'
 type SortBy = 'NAME' | 'SEN' | 'MEMBER'
 type ShowSummary = Pick<TableRow<'shows'>, 'id' | 'job_number' | 'project_name'>
 
-const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
+const supabase = createClient()
 const PAGE_SIZE = 30
 
 const STANDARD_TIERS = [
@@ -30,9 +31,9 @@ const STANDARD_TIERS = [
 ]
 
 export default function EmployeesPage() {
-  const [crew, setCrew] = useState<TableRow<'crew_members'>[]>([])
-  const [skills, setSkills] = useState<TableRow<'skills'>[]>([])
-  const [empSkills, setEmpSkills] = useState<NormalizedEmployeeSkill[]>([])
+  const [crew, setCrew] = useState<TableRow<'crew_members'>[]>(() => readSwrSync<TableRow<'crew_members'>[]>(SWR_KEYS.CREW) || [])
+  const [skills, setSkills] = useState<TableRow<'skills'>[]>(() => readSwrSync<TableRow<'skills'>[]>(SWR_KEYS.SKILLS) || [])
+  const [empSkills, setEmpSkills] = useState<NormalizedEmployeeSkill[]>(() => readSwrSync<NormalizedEmployeeSkill[]>(SWR_KEYS.EMPLOYEE_SKILLS) || [])
   const [statusLevel, setStatusLevel] = useState<StatusLevel>('ALL')
   const [sortBy, setSortBy] = useState<SortBy>('NAME')
   const [skillFilter, setSkillFilter] = useState('')
@@ -61,14 +62,29 @@ export default function EmployeesPage() {
   const [formSuccess, setFormSuccess] = useState<string | null>(null)
   const [savingWorker, setSavingWorker] = useState(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     const [cr, sk, es, sh] = await Promise.all([
-      fetchAllCrew<TableRow<'crew_members'>>(supabase).then((data) => ({ data })),
-      supabase.from('skills').select('*').neq('active', false).order('skill_name'),
-      fetchAllEmployeeSkills(supabase).then((data) => ({ data })),
+      getSwrCached<TableRow<'crew_members'>[]>(
+        SWR_KEYS.CREW,
+        () => fetchAllCrew<TableRow<'crew_members'>>(supabase),
+        { forceRefresh, onRevalidate: (fresh) => setCrew(fresh) }
+      ),
+      getSwrCached<TableRow<'skills'>[]>(
+        SWR_KEYS.SKILLS,
+        async () => {
+          const { data } = await supabase.from('skills').select('*').neq('active', false).order('skill_name')
+          return (data || []) as TableRow<'skills'>[]
+        },
+        { forceRefresh, onRevalidate: (fresh) => setSkills(fresh) }
+      ),
+      getSwrCached<NormalizedEmployeeSkill[]>(
+        SWR_KEYS.EMPLOYEE_SKILLS,
+        () => fetchAllEmployeeSkills(supabase),
+        { forceRefresh, onRevalidate: (fresh) => setEmpSkills(fresh) }
+      ),
       supabase.from('shows').select('id, job_number, project_name').order('start_date', { ascending: false }).limit(200),
     ])
-    setCrew(cr.data || []); setSkills((sk.data || []) as TableRow<'skills'>[]); setEmpSkills(es.data || []); setShows((sh.data || []) as ShowSummary[])
+    setCrew(cr || []); setSkills(sk || []); setEmpSkills(es || []); setShows((sh.data || []) as ShowSummary[])
   }, [])
 
   useEffect(() => {
@@ -89,16 +105,31 @@ export default function EmployeesPage() {
   }, [load])
 
   const skillNameMap = useMemo(() => new Map(skills.map((s) => [String(s.id), s.skill_name || s.skill_code])), [skills])
-  const empSkillIdsMap = useMemo(() => {
-    const m = new Map<string, string[]>()
-    empSkills.forEach((es) => { const k = String(es.employee_id); const arr = m.get(k) || []; arr.push(String(es.skill_id)); m.set(k, arr) })
-    return m
+  const { skillToEmpMap, empToSkillMap, empSkillIdsMap } = useMemo(() => {
+    const s2e = new Map<string, Set<string>>()
+    const e2s = new Map<string, Set<string>>()
+    const arrMap = new Map<string, string[]>()
+    for (const es of empSkills) {
+      const eid = String(es.employee_id)
+      const sid = String(es.skill_id)
+      let empSet = s2e.get(sid)
+      if (!empSet) { empSet = new Set<string>(); s2e.set(sid, empSet) }
+      empSet.add(eid)
+      let skSet = e2s.get(eid)
+      if (!skSet) { skSet = new Set<string>(); e2s.set(eid, skSet) }
+      skSet.add(sid)
+      const arr = arrMap.get(eid)
+      if (arr) arr.push(sid)
+      else arrMap.set(eid, [sid])
+    }
+    return { skillToEmpMap: s2e, empToSkillMap: e2s, empSkillIdsMap: arrMap }
   }, [empSkills])
+  void empToSkillMap
 
   async function toggleNotify(emp: EmployeeEditorRecord) {
     const next = emp.notify_enabled === false
     setCrew((prev) => prev.map((c) => (String(c.id) === String(emp.id) ? { ...c, notify_enabled: next } : c)))
-    const { error } = await supabase.from('crew_members').update({ notify_enabled: next }).eq('id', emp.id)
+    const { error } = await supabase.from('crew_members').update({ notify_enabled: next }).eq('id', String(emp.id))
     if (error) {
       const friendly = formatDbError(error)
       await appAlert(friendly.message, { title: friendly.title })
@@ -108,7 +139,7 @@ export default function EmployeesPage() {
 
   async function toggleActive(emp: EmployeeEditorRecord) {
     if (!confirm(`${emp.active === false ? 'Reactivate' : 'Deactivate'} ${emp.last_name}, ${emp.first_name}?`)) return
-    const { error } = await supabase.from('crew_members').update({ active: emp.active === false }).eq('id', emp.id)
+    const { error } = await supabase.from('crew_members').update({ active: emp.active === false }).eq('id', String(emp.id))
     if (error) {
       const friendly = formatDbError(error)
       await appAlert(friendly.message, { title: friendly.title })
@@ -215,24 +246,27 @@ export default function EmployeesPage() {
     setNSsn('')
     setSelectedSkillIds(new Set())
     setAdding(false)
-    load()
+    await Promise.all([invalidateSwrCache(SWR_KEYS.CREW), invalidateSwrCache(SWR_KEYS.EMPLOYEE_SKILLS)])
+    load(true)
     setTimeout(() => setFormSuccess(null), 4000)
   }
 
   const filtered = useMemo(() => {
+    const skillEmpSet = skillFilter ? skillToEmpMap.get(String(skillFilter)) : null
+    const q = search.trim().toLowerCase()
     return crew.filter((c) => {
       if (statusLevel === 'INACTIVE') { if (c.active !== false) return false } else if (c.active === false) return false
       if (statusLevel === 'MEMBER' && c.is_overhire) return false
       if (statusLevel === 'WR' && !c.is_overhire) return false
       if (statusLevel === '911' && !c.available_911) return false
-      if (skillFilter && !(empSkillIdsMap.get(String(c.id)) || []).includes(String(skillFilter))) return false
-      if (search.trim()) {
+      if (skillFilter && !skillEmpSet?.has(String(c.id))) return false
+      if (q) {
         const hay = `${c.full_name || ''} ${c.first_name || ''} ${c.last_name || ''} ${c.sen_number || ''} ${c.phone || ''} ${c.email || ''} ${c.cs_notes || ''} ${c.city || ''} ${c.postal_code || ''} ${c.certifications || ''}`.toLowerCase()
-        if (!hay.includes(search.toLowerCase())) return false
+        if (!hay.includes(q)) return false
       }
       return true
     }).sort((a, b) => sortBy === 'SEN' ? (a.sen_number ?? 99999) - (b.sen_number ?? 99999) : sortBy === 'MEMBER' ? Number(Boolean(a.is_overhire)) - Number(Boolean(b.is_overhire)) : (a.last_name || '').localeCompare(b.last_name || ''))
-  }, [crew, statusLevel, sortBy, skillFilter, empSkillIdsMap, search])
+  }, [crew, statusLevel, sortBy, skillFilter, skillToEmpMap, search])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -249,13 +283,13 @@ export default function EmployeesPage() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <select value={statusLevel} onChange={(e) => { setStatusLevel(e.target.value as StatusLevel); setPage(1) }} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white">
+            <select value={statusLevel} onChange={(e) => { const v = e.target.value as StatusLevel; startTransition(() => { setStatusLevel(v); setPage(1) }) }} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white">
               <option value="ALL">All Active</option><option value="MEMBER">Member List</option><option value="WR">WR List (Overhire)</option><option value="911">911 Opt-In Only</option><option value="INACTIVE">Inactive</option>
             </select>
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white">
+            <select value={sortBy} onChange={(e) => { const v = e.target.value as SortBy; startTransition(() => setSortBy(v)) }} className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white">
               <option value="NAME">Sort: Last, First</option><option value="SEN">Sort: Seniority #</option><option value="MEMBER">Sort: Members First</option>
             </select>
-            <select value={skillFilter} onChange={(e) => { setSkillFilter(e.target.value); setPage(1) }} className="max-w-[200px] rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-cyan-200">
+            <select value={skillFilter} onChange={(e) => { const v = e.target.value; startTransition(() => { setSkillFilter(v); setPage(1) }) }} className="max-w-[200px] rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-cyan-200">
               <option value="">All 250 Skills...</option>
               {skills.map((s) => <option key={s.id} value={String(s.id)}>{s.skill_name}</option>)}
             </select>

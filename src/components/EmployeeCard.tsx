@@ -84,10 +84,10 @@ export function EmployeeCard<T extends EmployeeEditorRecord>({ c, mySkillIds, sk
               <div className="text-[11px] font-semibold leading-snug whitespace-normal break-words text-amber-300">{activeNote || '—'}</div>
             )}
           </div>
-          {(canManage || canEditSkills) && <div className="flex shrink-0 flex-col gap-1">
-            <button type="button" onClick={() => setEditing(!editing)} className="rounded bg-cyan-600/30 px-2 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500 hover:text-slate-950">{canManage ? 'Edit' : 'Skills'}</button>
-            {canManage && <button type="button" onClick={() => onToggleActive(c)} className="rounded bg-rose-500/20 px-2 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500 hover:text-white">Archive</button>}
-          </div>}
+          <div className="flex shrink-0 flex-col gap-1">
+            <button type="button" onClick={() => setEditing(!editing)} className="rounded bg-cyan-600/30 px-2 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500 hover:text-slate-950">{canManage ? 'Edit' : canEditSkills ? 'Skills' : 'View'}</button>
+            {canManage && <button type="button" onClick={() => onToggleActive(c)} className="rounded bg-rose-500/20 px-2 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500 hover:text-white">{c.active === false ? 'Restore' : 'Archive'}</button>}
+          </div>
         </div>
       </div>
 
@@ -107,7 +107,7 @@ export function EmployeeCard<T extends EmployeeEditorRecord>({ c, mySkillIds, sk
         </div>
       )}
 
-      {(canManage || canEditSkills) && editing && <EmployeeEditor emp={c} allSkills={allSkills} assignedSkillIds={mySkillIds} canEdit={canManage} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onReload() }} />}
+      {editing && <EmployeeEditor emp={c} allSkills={allSkills} assignedSkillIds={mySkillIds} canEdit={canManage} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onReload() }} />}
     </div>
   )
 }

@@ -21,6 +21,7 @@ import {
   type OrgReportTemplateSource,
 } from '@/lib/reportTemplates'
 import type { Json, TableRow } from '@/lib/supabase'
+import { invalidateSwrCache, normalizeDispatchSortMode, SWR_KEYS, type DispatchSortMode } from '@/lib/swrCache'
 import Link from 'next/link'
 
 type VenueSummary = Pick<
@@ -297,24 +298,30 @@ export default function AdminRulesPage() {
     const finalHolidays =
       cleanHolidays.length > 0 ? cleanHolidays : [...DEFAULT_LOCAL_HOLIDAYS]
 
+    const dispatchSortMode: DispatchSortMode = normalizeDispatchSortMode(
+      (org as Record<string, unknown>).dispatch_sort_mode ?? orgRulesObj.dispatch_sort_mode
+    )
+
     const mergedRules = {
       ...globalSettings.default_rules_json,
       ...orgRulesObj,
       cover_sheet_certification_text: cleanCoverCert,
       cover_sheet_payment_instruction: cleanCoverPay,
       local_holidays: finalHolidays,
+      dispatch_sort_mode: dispatchSortMode,
     }
 
-    const updatedOrgPayload: TableRow<'org_settings'> = {
+    const updatedOrgPayload = {
       ...org,
       default_call_end_time: cleanEndTime,
       cover_sheet_certification_text: cleanCoverCert,
       cover_sheet_payment_instruction: cleanCoverPay,
       local_holidays: finalHolidays,
+      dispatch_sort_mode: dispatchSortMode,
       default_rules_json: mergedRules as unknown as NonNullable<Json>,
     }
 
-    let orgRes = await sb.from('org_settings').update(updatedOrgPayload).eq('id', org.id)
+    let orgRes = await sb.from('org_settings').update(updatedOrgPayload as TableRow<'org_settings'>).eq('id', org.id)
     if (
       orgRes.error &&
       /(42703|PGRST204|column .* does not exist|schema cache)/i.test(orgRes.error.message)
@@ -323,13 +330,15 @@ export default function AdminRulesPage() {
       delete fallbackOrgPayload.cover_sheet_certification_text
       delete fallbackOrgPayload.cover_sheet_payment_instruction
       delete fallbackOrgPayload.local_holidays
-      orgRes = await sb.from('org_settings').update(fallbackOrgPayload).eq('id', org.id)
+      delete fallbackOrgPayload.dispatch_sort_mode
+      orgRes = await sb.from('org_settings').update(fallbackOrgPayload as TableRow<'org_settings'>).eq('id', org.id)
     }
     if (orgRes.error) {
       setSavingOrg(false)
       setErrMsg(`Save org settings failed: ${orgRes.error.message}`)
       return
     }
+    void invalidateSwrCache(SWR_KEYS.ORG_SETTINGS)
     setHolidaysDraft(null)
 
     const gsPayload = {
@@ -607,6 +616,28 @@ export default function AdminRulesPage() {
                 value={org.test_job_prefix || ''}
                 onChange={(e) => setOrg({ ...org, test_job_prefix: e.target.value })}
               />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-300 flex items-center gap-1">
+                <span>Dispatch Order Mode</span>
+                <HelpTip title="Dispatch Order Mode">Choose whether Dispatch &amp; Steward &ldquo;Dispatch Order&rdquo; sorts crew by Union Seniority (#Sen) or by Call List / Referral List order (for locals without seniority numbers).</HelpTip>
+              </span>
+              <select
+                className="border border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark] p-1.5 w-full rounded"
+                value={normalizeDispatchSortMode(
+                  (org as Record<string, unknown>).dispatch_sort_mode ??
+                    asRulesObject(org.default_rules_json).dispatch_sort_mode
+                )}
+                onChange={(e) =>
+                  setOrg({
+                    ...org,
+                    dispatch_sort_mode: normalizeDispatchSortMode(e.target.value),
+                  } as TableRow<'org_settings'>)
+                }
+              >
+                <option value="SENIORITY">Seniority (#Sen Ascending)</option>
+                <option value="CALL_LIST">Call List / Referral List Order</option>
+              </select>
             </label>
           </div>
           <div className="flex flex-wrap gap-4 pt-1 text-slate-200">

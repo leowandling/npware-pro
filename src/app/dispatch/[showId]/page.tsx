@@ -42,6 +42,13 @@ import {
 } from '@/lib/contractPdfStorage'
 import { fetchSkillsForSkillIds } from '@/lib/fetchSkills'
 import { fetchAllCrew, fetchCrewByIds } from '@/lib/fetchCrew'
+import {
+  getSwrCached,
+  readSwrSync,
+  normalizeDispatchSortMode,
+  SWR_KEYS,
+  type DispatchSortMode,
+} from '@/lib/swrCache'
 const ContractAssistantDrawer = dynamic(() => import('@/components/ContractAssistantDrawer').then((m) => m.ContractAssistantDrawer), { ssr: false })
 const JobQuickPreviewModal = dynamic(() => import('@/components/JobQuickPreviewModal').then((m) => m.JobQuickPreviewModal), { ssr: false })
 import type { QuickPreviewShow } from '@/components/JobQuickPreviewModal'
@@ -160,6 +167,8 @@ interface OrgSettingsRecord {
   default_call_end_time?: string | null
   member_label?: string | null
   enable_all_hands_toggle?: boolean | null
+  dispatch_sort_mode?: DispatchSortMode | string | null
+  default_rules_json?: Record<string, unknown> | null
 }
 
 interface EmployerRecord {
@@ -208,31 +217,6 @@ function isConsolidatedGroup(row: DisplayDispatchRow): row is ConsolidatedCallGr
 
 const DISPATCH_CREW_COLS =
   'id, first_name, last_name, full_name, sen_number, is_overhire, roster_classification, home_local_code, phone, email, city, postal_code, cs_notes, active, notify_enabled, auth_user_id, available_911'
-
-async function getSessionCached<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.sessionStorage.getItem(key)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (parsed && (!Array.isArray(parsed) || parsed.length > 0)) return parsed as T
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  const fresh = await fetcher()
-  if (typeof window !== 'undefined') {
-    try {
-      if (fresh && (!Array.isArray(fresh) || fresh.length > 0)) {
-        window.sessionStorage.setItem(key, JSON.stringify(fresh))
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
-  return fresh
-}
 
 function ShowDispatchInner() {
   const { showId } = useParams() as { showId: string }
@@ -488,25 +472,43 @@ function ShowDispatchInner() {
     const rpcT0 = performance.now()
     const [bundleRes, skData, posData, orgData] = await Promise.all([
       supabase.rpc('get_dispatch_show_bundle', { p_show_id: showId }),
-      getSessionCached<SkillRecord[]>('np_dispatch_skills_v1', async () => {
-        const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
-        return (data || []) as SkillRecord[]
-      }),
-      getSessionCached<PositionRecord[]>('np_dispatch_positions_v3', async () => {
-        const { data } = await supabase
-          .from('positions')
-          .select('id, position_title, level_number, skill_id, is_active')
-          .order('position_title')
-        return (data || []) as PositionRecord[]
-      }),
-      getSessionCached<OrgSettingsRecord | null>('np_dispatch_org_v1', async () => {
-        const { data } = await supabase
-          .from('org_settings')
-          .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name')
-          .limit(1)
-          .maybeSingle()
-        return (data || null) as OrgSettingsRecord | null
-      }),
+      getSwrCached<SkillRecord[]>(
+        SWR_KEYS.SKILLS,
+        async () => {
+          const { data } = await supabase.from('skills').select('id, skill_name').order('skill_name')
+          return (data || []) as SkillRecord[]
+        },
+        { onRevalidate: (fresh) => setSkills(fresh) }
+      ),
+      getSwrCached<PositionRecord[]>(
+        SWR_KEYS.POSITIONS,
+        async () => {
+          const { data } = await supabase
+            .from('positions')
+            .select('id, position_title, level_number, skill_id, is_active')
+            .order('position_title')
+          return (data || []) as PositionRecord[]
+        },
+        { onRevalidate: (fresh) => setPositions(fresh) }
+      ),
+      getSwrCached<OrgSettingsRecord | null>(
+        SWR_KEYS.ORG_SETTINGS,
+        async () => {
+          const primary = await supabase
+            .from('org_settings')
+            .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name, dispatch_sort_mode, default_rules_json')
+            .limit(1)
+            .maybeSingle()
+          if (!primary.error) return (primary.data || null) as OrgSettingsRecord | null
+          const fallback = await supabase
+            .from('org_settings')
+            .select('default_call_end_time, member_label, enable_all_hands_toggle, org_name, default_rules_json')
+            .limit(1)
+            .maybeSingle()
+          return (fallback.data || null) as OrgSettingsRecord | null
+        },
+        { onRevalidate: (fresh) => setOrgSettings(fresh) }
+      ),
     ])
     const rpcElapsed = performance.now() - rpcT0
 
@@ -589,11 +591,22 @@ function ShowDispatchInner() {
     >
 
     const flatAsg: CallAssignmentRecord[] = []
+    const missingAssignedEmpIds: string[] = []
     for (const c of rawCalls) {
       for (const a of c.call_assignments || []) {
         const cm = Array.isArray(a.crew_members) ? a.crew_members[0] : a.crew_members
         if (cm?.id != null) crewByIdRef.current.set(String(cm.id), cm)
+        if (a.employee_id != null && (!cm || cm.sen_number === undefined)) {
+          missingAssignedEmpIds.push(String(a.employee_id))
+        }
         flatAsg.push(a)
+      }
+    }
+    if (missingAssignedEmpIds.length > 0) {
+      const uniqueMissing = Array.from(new Set(missingAssignedEmpIds))
+      const freshAssigned = await fetchCrewByIds<CrewMemberRecord>(supabase, uniqueMissing, DISPATCH_CREW_COLS)
+      for (const cm of freshAssigned) {
+        if (cm?.id != null) crewByIdRef.current.set(String(cm.id), cm)
       }
     }
 
@@ -683,7 +696,7 @@ function ShowDispatchInner() {
         .slice(0, 10)
 
       const histCutoff = new Date(Date.now() - 90 * 86400000).toISOString()
-      const [blkRes, unavRes, llRes, lmRes, acRes, wlRes, histCallsRes] = await Promise.all([
+      const [blkRes, unavRes, llRows, lmRows, acRes, wlRes, histCallsRes] = await Promise.all([
         supabase
           .from('employee_blackouts')
           .select('id, employee_id, start_at, end_at, reason')
@@ -693,11 +706,34 @@ function ShowDispatchInner() {
           .select('id, employee_id, unavailable_date, reason')
           .gte('unavailable_date', minD)
           .lte('unavailable_date', maxD),
-        supabase
-          .from('crew_label_lists')
-          .select('id, name, sort_priority')
-          .order('sort_priority'),
-        supabase.from('crew_label_members').select('list_id, employee_id'),
+        getSwrCached<LabelListRecord[]>(
+          SWR_KEYS.LABEL_LISTS,
+          async () => {
+            const { data } = await supabase
+              .from('crew_label_lists')
+              .select('id, name, sort_priority, is_default')
+              .order('sort_priority')
+            return (data || []) as LabelListRecord[]
+          },
+          { onRevalidate: (fresh) => setLabelLists(fresh) }
+        ),
+        getSwrCached<LabelMemberRecord[]>(
+          SWR_KEYS.LABEL_MEMBERS,
+          async () => {
+            const allM: LabelMemberRecord[] = []
+            for (let from = 0; ; from += 1000) {
+              const { data } = await supabase
+                .from('crew_label_members')
+                .select('list_id, employee_id')
+                .range(from, from + 999)
+              if (!data?.length) break
+              allM.push(...(data as LabelMemberRecord[]))
+              if (data.length < 1000) break
+            }
+            return allM
+          },
+          { onRevalidate: (fresh) => setLabelMembers(fresh) }
+        ),
         supabase
           .from('labor_calls')
           .select(
@@ -706,17 +742,24 @@ function ShowDispatchInner() {
           .is('cancelled_at', null)
           .gte('call_start', `${minD}T00:00:00`)
           .lte('call_start', `${maxD}T23:59:59`)
-          .limit(2000),
+          .limit(600),
         supabase
           .from('show_wishlists')
           .select('crew_id, status')
           .eq('show_id', showId),
-        supabase
-          .from('labor_calls')
-          .select('id, shows(venue_id, venues(venue_name)), call_assignments(employee_id, status)')
-          .is('cancelled_at', null)
-          .gte('call_start', histCutoff)
-          .limit(600),
+        getSwrCached<HistoricalCallRow[]>(
+          'np_swr_hist_venue_calls_v1',
+          async () => {
+            const { data } = await supabase
+              .from('labor_calls')
+              .select('id, shows(venue_id, venues(venue_name)), call_assignments(employee_id, status)')
+              .is('cancelled_at', null)
+              .gte('call_start', histCutoff)
+              .limit(200)
+            return (data || []) as HistoricalCallRow[]
+          },
+          { ttlMs: 10 * 60 * 1000 }
+        ),
       ])
 
       if (acRes.error) setErrBanner(`Conflict lookup error: ${acRes.error.message}`)
@@ -732,7 +775,7 @@ function ShowDispatchInner() {
       const vCounts: Record<string, number> = {}
       const vNamesByEmp: Record<string, Set<string>> = {}
       const activeVenueId = show?.venue_id ? String(show.venue_id) : ''
-      for (const hc of (histCallsRes.data || []) as HistoricalCallRow[]) {
+      for (const hc of (histCallsRes || []) as HistoricalCallRow[]) {
         const shRef = Array.isArray(hc.shows) ? hc.shows[0] : hc.shows
         const venRef = shRef?.venues ? (Array.isArray(shRef.venues) ? shRef.venues[0] : shRef.venues) : null
         const hVenueId = shRef?.venue_id ? String(shRef.venue_id) : ''
@@ -766,8 +809,8 @@ function ShowDispatchInner() {
 
       setBlackouts(blkRows)
       setUnavailabilities(unavRows)
-      setLabelLists((llRes.data || []) as LabelListRecord[])
-      setLabelMembers((lmRes.data || []) as LabelMemberRecord[])
+      setLabelLists(llRows)
+      setLabelMembers(lmRows)
       setAllShowCalls(nearbyCalls)
       setAllAssignments(nearbyAsg)
 
@@ -814,7 +857,10 @@ function ShowDispatchInner() {
             ? fetchSkillsForSkillIds(supabase, missingSkillIds)
             : Promise.resolve([]),
           needsFullCrew && !fullCrewLoadedRef.current
-            ? fetchAllCrew<CrewMemberRecord>(supabase, DISPATCH_CREW_COLS)
+            ? getSwrCached<CrewMemberRecord[]>(
+                SWR_KEYS.CREW,
+                () => fetchAllCrew<CrewMemberRecord>(supabase, DISPATCH_CREW_COLS)
+              )
             : Promise.resolve(null),
         ])
 
@@ -935,13 +981,34 @@ function ShowDispatchInner() {
         console.warn('[Dispatch Load] sessionStorage snapshot read error:', err)
       }
     }
+    // Synchronously hydrate cached crew, skills, and label lists from SWR/IndexedDB for 0ms drawer open
+    const cachedCrew = readSwrSync<CrewMemberRecord[]>(SWR_KEYS.CREW)
+    if (cachedCrew?.length) {
+      fullCrewLoadedRef.current = true
+      for (const cm of cachedCrew) crewByIdRef.current.set(String(cm.id), cm)
+      setCrew(Array.from(crewByIdRef.current.values()))
+    }
+    const cachedEmpSkills = readSwrSync<EmployeeSkillRecord[]>(SWR_KEYS.EMPLOYEE_SKILLS)
+    if (cachedEmpSkills?.length) {
+      for (const es of cachedEmpSkills) {
+        loadedSkillIdsRef.current.add(String(es.skill_id))
+        empSkillsByKeyRef.current.set(`${es.employee_id}:${es.skill_id}`, es)
+      }
+      setEmpSkills(Array.from(empSkillsByKeyRef.current.values()))
+    }
+    const cachedLists = readSwrSync<LabelListRecord[]>(SWR_KEYS.LABEL_LISTS)
+    if (cachedLists?.length) setLabelLists(cachedLists)
+    const cachedMembers = readSwrSync<LabelMemberRecord[]>(SWR_KEYS.LABEL_MEMBERS)
+    if (cachedMembers?.length) setLabelMembers(cachedMembers)
+
+    // Eagerly prefetch the CallAssignDrawer JS chunk so Turbopack/Next never stalls on first click
+    void import('@/components/CallAssignDrawer')
+
     const run = async () => {
       if (!active) return
       await load()
       if (active) {
-        warmTimer = setTimeout(() => {
-          if (active) void conflictWarmRef.current()
-        }, 180)
+        void conflictWarmRef.current()
       }
     }
     void run()
@@ -953,6 +1020,10 @@ function ShowDispatchInner() {
 
   const defaultCallEndTime = orgSettings?.default_call_end_time || '23:59'
   const memberLabel = orgSettings?.member_label || 'Member'
+  const dispatchSortMode: DispatchSortMode = normalizeDispatchSortMode(
+    orgSettings?.dispatch_sort_mode ??
+      (orgSettings?.default_rules_json as Record<string, unknown> | undefined)?.dispatch_sort_mode
+  )
   const cid = show?.rate_sheet_id || show?.contract_id
 
   const skillMap = useMemo(() => new Map(skills.map((s) => [Number(s.id), s.skill_name])), [skills])
@@ -1386,7 +1457,6 @@ function ShowDispatchInner() {
 
       pushActionLog('Confirmed All Assigned', summaryMsg, 'success')
       appToast(summaryMsg)
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -2024,7 +2094,6 @@ function ShowDispatchInner() {
         targetIds.forEach((id) => next.delete(String(id)))
         return next
       })
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -2178,6 +2247,12 @@ function ShowDispatchInner() {
 
       if (batchNotifyType === 'time_change') {
         const asgIds = recipientItems.map((r) => r.assignment.id)
+        const asgIdSet = new Set(asgIds.map((id) => String(id)))
+        setAssignments((prev) =>
+          prev.map((x) =>
+            asgIdSet.has(String(x.id)) ? { ...x, reconfirmation_sent_at: nowIso } : x
+          )
+        )
         await supabase
           .from('call_assignments')
           .update({ reconfirmation_sent_at: nowIso })
@@ -2210,7 +2285,6 @@ function ShowDispatchInner() {
       }
 
       setBatchNotifyModalOpen(false)
-      await load()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       setErrBanner(`Batch notify failed: ${msg}`)
@@ -2257,19 +2331,23 @@ function ShowDispatchInner() {
       const { data: insertedCalls, error } = await supabase
         .from('labor_calls')
         .insert(insertRows)
-        .select('id')
+        .select(
+          'id, show_id, position_id, required_skill_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, call_instructions, archived_position_title, cancelled_at'
+        )
       if (error) {
         setErrBanner(`Clone error: ${error.message}`)
         pushActionLog('Clone Failed', error.message, 'error')
         return
       }
 
+      const clonedCallRows = (insertedCalls || []) as LaborCallRecord[]
       let copiedCrewCount = 0
-      if (includeCrew && Array.isArray(insertedCalls) && insertedCalls.length === sourceCalls.length) {
+      let insertedAsgRows: CallAssignmentRecord[] = []
+      if (includeCrew && clonedCallRows.length === sourceCalls.length) {
         const nowIso = new Date().toISOString()
         const asgRows: Array<{ call_id: string | number; employee_id: string | number; status: string; offered_at: string }> = []
         sourceCalls.forEach((srcCall, idx) => {
-          const dstCall = insertedCalls[idx]
+          const dstCall = clonedCallRows[idx]
           if (!dstCall) return
           const active = assignments.filter(
             (a) => String(a.call_id) === String(srcCall.id) && isActiveAssignmentStatus(a.status)
@@ -2284,19 +2362,35 @@ function ShowDispatchInner() {
           })
         })
         if (asgRows.length) {
-          const { error: asgErr } = await supabase.from('call_assignments').insert(asgRows)
+          const { data: newAsgs, error: asgErr } = await supabase
+            .from('call_assignments')
+            .insert(asgRows)
+            .select('id, call_id, employee_id, status, offered_at')
           if (asgErr) {
             setErrBanner(`Cloned calls, but crew copy failed: ${asgErr.message}`)
           } else {
-            copiedCrewCount = asgRows.length
+            insertedAsgRows = (newAsgs || []) as CallAssignmentRecord[]
+            copiedCrewCount = insertedAsgRows.length
           }
         }
+      }
+
+      if (clonedCallRows.length > 0) {
+        setCalls((prev) =>
+          [...prev, ...clonedCallRows].sort((a, b) =>
+            String(a.call_start || '').localeCompare(String(b.call_start || ''))
+          )
+        )
+        setAllShowCalls((prev) => [...prev, ...clonedCallRows])
+      }
+      if (insertedAsgRows.length > 0) {
+        setAssignments((prev) => [...prev, ...insertedAsgRows])
+        setAllAssignments((prev) => [...prev, ...insertedAsgRows])
       }
 
       const summary = `Cloned ${insertRows.length} call${insertRows.length === 1 ? '' : 's'}${targetDateOverride ? ` to ${targetDateOverride}` : ' (+1 day)'}${copiedCrewCount ? ` with ${copiedCrewCount} crew offered` : ''}`
       pushActionLog('Cloned Calls', summary, 'success')
       appToast(summary)
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -2331,14 +2425,25 @@ function ShowDispatchInner() {
         : `Delete "${resolvePositionLabel(row)}" call?`
     if (!(await appConfirm(msg, 'Delete Call', 'Delete'))) return
     setErrBanner(null)
+    const idSet = new Set(ids.map((id) => String(id)))
+    setCalls((prev) => prev.filter((c) => !idSet.has(String(c.id))))
+    setAllShowCalls((prev) => prev.filter((c) => !idSet.has(String(c.id))))
+    setAssignments((prev) => prev.filter((a) => !idSet.has(String(a.call_id))))
+    setAllAssignments((prev) => prev.filter((a) => !idSet.has(String(a.call_id))))
+    setAfSelectedKeys((prev) => {
+      if (!prev.has(row._rowKey)) return prev
+      const next = new Set(prev)
+      next.delete(row._rowKey)
+      return next
+    })
     const { error } = await supabase.from('labor_calls').delete().in('id', ids)
     if (error) {
       setErrBanner(`Delete call error: ${error.message}`)
       pushActionLog('Delete Call Failed', error.message, 'error')
+      await load()
       return
     }
     pushActionLog('Deleted Call', `Removed ${ids.length} call(s) (${resolvePositionLabel(row)})`, 'warning')
-    await load()
   }
 
   async function handleSaveCallTime(next: { date: string; startTime: string; endTime: string }) {
@@ -2364,25 +2469,54 @@ function ShowDispatchInner() {
         return
       }
 
-      const idSet = new Set(timeEditTarget.callIds)
+      const idSet = new Set(timeEditTarget.callIds.map((id) => String(id)))
+      setCalls((prev) =>
+        prev.map((c) =>
+          idSet.has(String(c.id)) ? { ...c, call_start: callStartIso, call_end: callEndIso } : c
+        )
+      )
+      setAllShowCalls((prev) =>
+        prev.map((c) =>
+          idSet.has(String(c.id)) ? { ...c, call_start: callStartIso, call_end: callEndIso } : c
+        )
+      )
+
       const affectedAssignments = assignments.filter(
         (a) => idSet.has(String(a.call_id)) && isActiveAssignmentStatus(a.status)
       )
 
       if (affectedAssignments.length > 0) {
         const tag = `[Reconfirm: Updated to ${next.date} ${next.startTime}-${effectiveEndHHMM}]`
+        const updatedNotesById = new Map<string, string>()
+        affectedAssignments.forEach((a) => {
+          updatedNotesById.set(
+            String(a.id),
+            [String(a.notes || '').trim(), tag].filter(Boolean).join(' ')
+          )
+        })
+        setAssignments((prev) =>
+          prev.map((a) =>
+            updatedNotesById.has(String(a.id))
+              ? {
+                  ...a,
+                  needs_reconfirmation: true,
+                  reconfirmation_sent_at: null,
+                  notes: updatedNotesById.get(String(a.id)) || a.notes,
+                }
+              : a
+          )
+        )
         const results = await Promise.all(
-          affectedAssignments.map((a) => {
-            const nextNotes = [String(a.notes || '').trim(), tag].filter(Boolean).join(' ')
-            return supabase
+          affectedAssignments.map((a) =>
+            supabase
               .from('call_assignments')
               .update({
                 needs_reconfirmation: true,
                 reconfirmation_sent_at: null,
-                notes: nextNotes,
+                notes: updatedNotesById.get(String(a.id)) || a.notes,
               })
               .eq('id', a.id)
-          })
+          )
         )
         const firstErr = results.find((r) => r.error)?.error
         if (firstErr) {
@@ -2406,7 +2540,6 @@ function ShowDispatchInner() {
       }
 
       setTimeEditTarget(null)
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -2467,6 +2600,7 @@ function ShowDispatchInner() {
       }
 
       const asgIds = reconfirmQueue.map((a) => a.id)
+      const asgIdSet = new Set(asgIds.map((id) => String(id)))
       const { error: updErr } = await supabase
         .from('call_assignments')
         .update({ reconfirmation_sent_at: nowIso })
@@ -2477,6 +2611,12 @@ function ShowDispatchInner() {
         pushActionLog('Reconfirm Flag Update Error', updErr.message, 'error')
         return
       }
+
+      setAssignments((prev) =>
+        prev.map((x) =>
+          asgIdSet.has(String(x.id)) ? { ...x, reconfirmation_sent_at: nowIso } : x
+        )
+      )
 
       const channelSummary =
         notifyChannel === 'auto' ? 'preferred channels (Web Push / SMS / Email)' : notifyChannel.toUpperCase()
@@ -2490,7 +2630,6 @@ function ShowDispatchInner() {
       if (insertedNotifs?.length) {
         setNotifications((prev) => [...(insertedNotifs as DispatchNotificationRecord[]), ...prev])
       }
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -2571,15 +2710,32 @@ function ShowDispatchInner() {
         return
       }
 
-      const { error } = await supabase
+      const { data: upsertedRows, error } = await supabase
         .from('call_assignments')
         .upsert(pendingInserts, { onConflict: 'call_id,employee_id' })
+        .select('id, call_id, employee_id, status, response_code, offered_at, responded_at')
       if (error) {
         setErrBanner(`Autofill error: ${error.message}`)
         pushActionLog('Autofill Error', error.message, 'error')
         return
       }
 
+      const insertedAsgs = (upsertedRows || []) as CallAssignmentRecord[]
+      const incomingPairKeys = new Set(
+        insertedAsgs.map((x) => `${String(x.call_id)}|${String(x.employee_id)}`)
+      )
+      const incomingIds = new Set(insertedAsgs.map((x) => String(x.id)))
+      const mergeAsgs = (prev: CallAssignmentRecord[]) => [
+        ...prev.filter(
+          (x) =>
+            !incomingIds.has(String(x.id)) &&
+            !incomingPairKeys.has(`${String(x.call_id)}|${String(x.employee_id)}`)
+        ),
+        ...insertedAsgs,
+      ]
+      const nextAssignments = mergeAsgs(assignments)
+      setAssignments(nextAssignments)
+      setAllAssignments((prev) => mergeAsgs(prev))
       setAfSelectedKeys(new Set())
       if (afStatusMode === 'confirmed') {
         void syncConfirmedAssignmentsToSteward({
@@ -2588,24 +2744,16 @@ function ShowDispatchInner() {
           showStartDate: show?.start_date,
           rateSheetId: cid,
           calls,
-          assignments: [
-            ...assignments,
-            ...pendingInserts.map((p) => ({
-              id: `af-${p.call_id}-${p.employee_id}`,
-              call_id: p.call_id,
-              employee_id: p.employee_id,
-              status: 'confirmed',
-            })),
-          ],
+          assignments: nextAssignments,
           positions: posMap,
           overrides: posOverrides,
           levelRates,
+          targetAssignmentIds: insertedAsgs.map((x) => x.id),
         })
       }
       const summary = `Autofilled ${pendingInserts.length} qualified available crew as ${afStatusMode.toUpperCase()} across ${targetRows.length} row(s).`
       pushActionLog('Autofill Complete', summary, 'success')
       appToast(summary)
-      await load()
     } finally {
       setBusyAction(null)
     }
@@ -3662,16 +3810,20 @@ function ShowDispatchInner() {
 
       {/* Day Sections */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/95 px-3 py-2">
+        <div className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/40 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur">
           <div className="relative flex items-center">
-            <input ref={callSearchRef} type="text" value={callSearch} onChange={(e) => setCallSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setCallSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, phase, notes, or date across all days" className="w-60 rounded border border-cyan-700/60 bg-slate-950 px-2.5 py-1 pr-6 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
+            <input ref={callSearchRef} type="text" value={callSearch} onChange={(e) => setCallSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setCallSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, phase, or date across all days" className="w-60 rounded border border-cyan-700/60 bg-slate-900 px-2.5 py-1 pr-6 text-xs text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
             {callSearch && <button type="button" onClick={() => setCallSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
           </div>
-          {showDays.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {showDays.map((d, idx) => (
-                <button key={d} type="button" onClick={() => handleJumpToDay(d)} title={`Jump to Day ${idx + 1} (${d})`} className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold transition ${(jumpDay || activeDay) === d ? 'border-cyan-400 bg-cyan-500 text-slate-950' : 'border-cyan-700/50 bg-cyan-950/50 text-cyan-200 hover:bg-cyan-800/60'}`}>Day {idx + 1}</button>
-              ))}
+          {showDays.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                <span className="font-semibold text-cyan-300">Jump to Day:</span>
+                <select value={jumpDay || activeDay} onChange={(e) => { const v = e.target.value; if (!v) { setJumpDay(''); window.scrollTo({ top: 0, behavior: 'smooth' }) } else { handleJumpToDay(v) } }} className="h-7 rounded border border-cyan-600/60 bg-slate-900 px-2 font-mono text-xs text-cyan-100 focus:border-cyan-400 focus:outline-none">
+                  <option value="">All Days ({showDays.length}) — Top</option>
+                  {showDays.map((d, idx) => (<option key={d} value={d}>Day {idx + 1} • {d}</option>))}
+                </select>
+              </label>
             </div>
           )}
         </div>
@@ -3702,8 +3854,17 @@ function ShowDispatchInner() {
           const dayRows = dayStr === 'UNSCHEDULED' ? displayRows : (rowsByDayMemo.get(dayStr) ?? [])
           const dayLabel = dayStr === 'UNSCHEDULED' ? 'Unscheduled' : dayLabelFmt.format(new Date(dayStr + 'T12:00:00'))
           return (
-            <DispatchDayTable
-              key={dayStr}
+            <div key={dayStr} className="space-y-2">
+              {idx > 0 && (
+                <div className="flex items-center gap-3 py-1" aria-hidden="true">
+                  <div className="h-px flex-1 bg-slate-800/90" />
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                    Day {dayIdx + 1} &bull; {dayStr}
+                  </span>
+                  <div className="h-px flex-1 bg-slate-800/90" />
+                </div>
+              )}
+              <DispatchDayTable
               dayStr={dayStr}
               dayIdx={dayIdx}
               dayLabel={dayLabel}
@@ -3742,6 +3903,7 @@ function ShowDispatchInner() {
               onCloneRow={cloneSingleOrGroup}
               onDeleteRow={deleteCallRow}
             />
+            </div>
           )
         })}
         {hasMoreDays && (
@@ -3778,12 +3940,12 @@ function ShowDispatchInner() {
           onClick={() => setModalCallKey(null)}
         >
           <div className="w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
-            {poolLoading ? (
-              <div className="rounded-xl border border-cyan-500/40 bg-[#0B1220] p-8 text-center text-xs text-slate-300 shadow-2xl">
-                <div className="mx-auto mb-2 h-5 w-5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
-                Loading qualified crew pool &amp; availability...
+            {poolLoading && (
+              <div className="mb-1.5 flex items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-[#0B1220]/95 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 shadow-lg">
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
+                Syncing live conflicts &amp; availability in background...
               </div>
-            ) : (
+            )}
             <CallAssignDrawer
               call={modalCall}
               show={show}
@@ -3798,6 +3960,7 @@ function ShowDispatchInner() {
               unavailabilities={unavailabilities}
               defaultCallEndTime={defaultCallEndTime}
               memberLabel={memberLabel}
+              dispatchSortMode={dispatchSortMode}
               labelLists={labelLists}
               labelMembers={labelMembers}
               wishlistByCrewId={wishlistByCrewId}
@@ -3880,7 +4043,6 @@ function ShowDispatchInner() {
                 }
               }}
             />
-            )}
           </div>
         </div>
       )}

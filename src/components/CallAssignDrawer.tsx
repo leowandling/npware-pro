@@ -1,6 +1,7 @@
 'use client'
-import { useEffect, useState, useMemo } from 'react'
+import { memo, startTransition, useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
+import type { DispatchSortMode } from '@/lib/swrCache'
 import { AlertTriangle, Ban, BellRing, CheckCircle2, Clock, Lock, Mail, MessageSquare, Phone, Sparkles, Trash2 } from 'lucide-react'
 import { appConfirm, appToast } from '@/components/AppDialogHost'
 import { HelpBubble } from '@/components/HelpBubble'
@@ -50,6 +51,7 @@ export interface CallAssignDrawerProps {
   defaultCallEndTime?: string
   memberLabel?: string
   overhireLabel?: string
+  dispatchSortMode?: DispatchSortMode
   labelLists?: LabelListRecord[]
   labelMembers?: LabelMemberRecord[]
   wishlistByCrewId?: Record<string, WishlistStatus>
@@ -108,7 +110,7 @@ const STATUS_FILTER_ORDER: CandidateStatusKind[] = [
   'PASSED',
 ]
 
-function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) {
+const CandidateStatusBadge = memo(function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) {
   const style = STATUS_BADGE_STYLES[status.kind]
   if (status.kind === 'AVAILABLE' && status.lastCallLabel && status.nextCallLabel) {
     return (
@@ -151,9 +153,9 @@ function CandidateStatusBadge({ status }: { status: CandidateStatusBadgeInfo }) 
       <span className="truncate">{status.label}</span>
     </div>
   )
-}
+})
 
-function ContactChannelPill({ channel }: { channel: ContactChannelInfo }) {
+const ContactChannelPill = memo(function ContactChannelPill({ channel }: { channel: ContactChannelInfo }) {
   const label =
     channel.kind === 'WEB_PUSH'
       ? 'Instant Work Call Web Push'
@@ -178,7 +180,7 @@ function ContactChannelPill({ channel }: { channel: ContactChannelInfo }) {
       <span className="truncate">{label}</span>
     </span>
   )
-}
+})
 
 export function CallAssignDrawer({
   call,
@@ -195,6 +197,7 @@ export function CallAssignDrawer({
   defaultCallEndTime = '23:59',
   memberLabel = 'Member',
   overhireLabel = 'Overhire',
+  dispatchSortMode = 'SENIORITY',
   labelLists = [],
   labelMembers = [],
   wishlistByCrewId = {},
@@ -262,8 +265,10 @@ export function CallAssignDrawer({
     appToast('Employee note saved.')
   }
   const toggleColSort = (key: SortKey, defaultDir: 'ASC' | 'DESC' = 'ASC') => {
-    if (sortBy === key) setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
-    else { setSortBy(key); setSortDir(defaultDir) }
+    startTransition(() => {
+      if (sortBy === key) setSortDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
+      else { setSortBy(key); setSortDir(defaultDir) }
+    })
   }
   const [search, setSearch] = useState('')
   const [selectedState, setSelectedState] = useState<{
@@ -274,15 +279,20 @@ export function CallAssignDrawer({
 
   const statusFilter: 'ALL' | CandidateStatusKind =
     statusFilterState.scope === callScopeKey ? statusFilterState.value : 'ALL'
-  const setStatusFilter = (value: 'ALL' | CandidateStatusKind) =>
-    setStatusFilterState({ scope: callScopeKey, value })
+  const setStatusFilter = useCallback(
+    (value: 'ALL' | CandidateStatusKind) =>
+      startTransition(() => setStatusFilterState({ scope: callScopeKey, value })),
+    [callScopeKey]
+  )
 
   const selectedIds = useMemo(
     () => (selectedState.scope === callScopeKey ? selectedState.ids : new Set<string>()),
     [selectedState, callScopeKey]
   )
-  const setSelectedIds = (ids: Set<string>) =>
-    setSelectedState({ scope: callScopeKey, ids })
+  const setSelectedIds = useCallback(
+    (ids: Set<string>) => startTransition(() => setSelectedState({ scope: callScopeKey, ids })),
+    [callScopeKey]
+  )
 
   const callIdStr = String(call.id)
   const targetCalls = useMemo(
@@ -315,14 +325,63 @@ export function CallAssignDrawer({
     [currentAssigned]
   )
 
-  const skillTierMap = useMemo(() => {
-    const m = new Map<string, number>()
-    if (!requiredSkillId) return m
-    empSkills
-      .filter((es) => String(es.skill_id) === String(requiredSkillId))
-      .forEach((es) => m.set(String(es.employee_id), Number(es.priority_tier || 1)))
-    return m
+  // Pre-indexed O(1) bidirectional skill lookup maps + tier map
+  const { skillToEmpMap, empToSkillMap, skillTierMap } = useMemo(() => {
+    const s2e = new Map<string, Set<string>>()
+    const e2s = new Map<string, Set<string>>()
+    const tiers = new Map<string, number>()
+    const reqKey = requiredSkillId != null ? String(requiredSkillId) : null
+    for (const es of empSkills) {
+      const sid = String(es.skill_id)
+      const eid = String(es.employee_id)
+      let empSet = s2e.get(sid)
+      if (!empSet) {
+        empSet = new Set<string>()
+        s2e.set(sid, empSet)
+      }
+      empSet.add(eid)
+      let skSet = e2s.get(eid)
+      if (!skSet) {
+        skSet = new Set<string>()
+        e2s.set(eid, skSet)
+      }
+      skSet.add(sid)
+      if (reqKey && sid === reqKey) {
+        tiers.set(eid, Number(es.priority_tier || 1))
+      }
+    }
+    return { skillToEmpMap: s2e, empToSkillMap: e2s, skillTierMap: tiers }
   }, [empSkills, requiredSkillId])
+
+  // Pre-indexed O(1) referral list membership map (eliminates O(N*M) scans)
+  const listToEmpSetMap = useMemo(() => {
+    const m = new Map<string, Set<string>>()
+    for (const lm of effectiveLabelMembers) {
+      const lid = String(lm.list_id)
+      let set = m.get(lid)
+      if (!set) {
+        set = new Set<string>()
+        m.set(lid, set)
+      }
+      set.add(String(lm.employee_id))
+    }
+    return m
+  }, [effectiveLabelMembers])
+
+  // Pre-indexed O(1) employee participation history map (eliminates O(N*A) scans)
+  const assignmentsByEmpId = useMemo(() => {
+    const m = new Map<string, CallAssignmentRecord[]>()
+    for (const a of allAssignments) {
+      const eid = String(a.employee_id)
+      const arr = m.get(eid)
+      if (arr) arr.push(a)
+      else m.set(eid, [a])
+    }
+    return m
+  }, [allAssignments])
+
+  // Keep empToSkillMap referenced for future multi-skill diagnostics without lint warnings
+  void empToSkillMap
 
   const callById = useMemo(
     () => new Map(allShowCalls.map((c) => [String(c.id), c])),
@@ -345,23 +404,23 @@ export function CallAssignDrawer({
   // Base qualified candidates (locked to required skill/position when defined)
   const qualifiedCandidates = useMemo(() => {
     const enforceSkill = Boolean(requiredSkillId)
+    const requiredEmpSet = enforceSkill ? skillToEmpMap.get(String(requiredSkillId)) : null
+    const activeListEmpSet =
+      listFilter !== 'ALL' && listFilter !== 'MEMBER' && listFilter !== 'OVERHIRE'
+        ? listToEmpSetMap.get(String(listFilter)) ?? new Set<string>()
+        : null
+    const floatListEmpSet = floatListId ? listToEmpSetMap.get(String(floatListId)) ?? null : null
     const uniqCrew = Array.from(new Map(crew.map((x) => [String(x.id), x])).values())
 
     return uniqCrew
-      .filter(
-        (w) =>
-          w.active !== false &&
-          (!enforceSkill || skillTierMap.has(String(w.id))) &&
-          !assignedEmpSet.has(String(w.id))
-      )
       .filter((w) => {
+        const wid = String(w.id)
+        if (w.active === false) return false
+        if (enforceSkill && !requiredEmpSet?.has(wid)) return false
+        if (assignedEmpSet.has(wid)) return false
         if (listFilter === 'MEMBER') return !w.is_overhire
         if (listFilter === 'OVERHIRE') return Boolean(w.is_overhire)
-        if (listFilter !== 'ALL') {
-          return effectiveLabelMembers.some(
-            (lm) => String(lm.list_id) === String(listFilter) && String(lm.employee_id) === String(w.id)
-          )
-        }
+        if (activeListEmpSet) return activeListEmpSet.has(wid)
         return true
       })
       .map((w) => {
@@ -387,7 +446,7 @@ export function CallAssignDrawer({
           ((Boolean(employerName) && noteUpper.includes(String(employerName).toUpperCase().slice(0, 6))) ||
             (Boolean(venueName) && noteUpper.includes(String(venueName).toUpperCase().slice(0, 6))))
 
-        const empHist = allAssignments.filter((a) => String(a.employee_id) === wid)
+        const empHist = assignmentsByEmpId.get(wid) || []
         const yesCnt = empHist.filter((a) =>
           ['CONFIRMED', 'ACCEPTED'].includes(String(a.status || '').toUpperCase())
         ).length
@@ -426,13 +485,9 @@ export function CallAssignDrawer({
       })
       .filter((w) => matchesNaturalDispatchQuery(w, parsedSearch))
       .sort((a, b) => {
-        if (floatListId) {
-          const aIn = effectiveLabelMembers.some(
-            (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(a.id)
-          )
-          const bIn = effectiveLabelMembers.some(
-            (lm) => String(lm.list_id) === String(floatListId) && String(lm.employee_id) === String(b.id)
-          )
+        if (floatListEmpSet) {
+          const aIn = floatListEmpSet.has(String(a.id))
+          const bIn = floatListEmpSet.has(String(b.id))
           if (aIn !== bIn) return aIn ? -1 : 1
         }
         const mult = sortDir === 'ASC' ? 1 : -1
@@ -467,17 +522,27 @@ export function CallAssignDrawer({
           const senDiff = ((a.sen_number ?? 99999) - (b.sen_number ?? 99999)) * mult
           return senDiff !== 0 ? senDiff : compareByReferralTierAndSeniority(a, b)
         }
+        if (dispatchSortMode === 'CALL_LIST') {
+          const tierDiff = (a.tier || 1) - (b.tier || 1)
+          if (tierDiff !== 0) return tierDiff
+          const nameDiff = `${a.last_name || ''} ${a.first_name || ''}`.localeCompare(`${b.last_name || ''} ${b.first_name || ''}`)
+          if (nameDiff !== 0) return nameDiff
+        }
         return compareByReferralTierAndSeniority(a, b)
       })
   }, [
     crew,
     requiredSkillId,
+    skillToEmpMap,
     skillTierMap,
+    listToEmpSetMap,
+    assignmentsByEmpId,
     assignedEmpSet,
     listFilter,
     parsedSearch,
     sortBy,
     sortDir,
+    dispatchSortMode,
     callIdStr,
     targetCallIdSet,
     call.show_id,
@@ -489,7 +554,6 @@ export function CallAssignDrawer({
     blackouts,
     unavailabilities,
     defaultCallEndTime,
-    effectiveLabelMembers,
     floatListId,
     employerName,
     venueName,
@@ -889,7 +953,10 @@ export function CallAssignDrawer({
       <div className="my-2 flex flex-wrap items-center gap-1.5">
         <select
           value={listFilter}
-          onChange={(e) => setListFilter(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value
+            startTransition(() => setListFilter(val))
+          }}
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
         >
           <option value="ALL">All Referral Lists</option>
@@ -903,10 +970,16 @@ export function CallAssignDrawer({
 
         <select
           value={sortBy}
-          onChange={(e) => { const v = e.target.value as SortKey; setSortBy(v); setSortDir(v === 'PART' ? 'DESC' : 'ASC') }}
+          onChange={(e) => {
+            const v = e.target.value as SortKey
+            startTransition(() => {
+              setSortBy(v)
+              setSortDir(v === 'PART' ? 'DESC' : 'ASC')
+            })
+          }}
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
         >
-          <option value="TIER">Referral Tier &rarr; Sen #</option>
+          <option value="TIER">{dispatchSortMode === 'CALL_LIST' ? 'Call List / Referral Order' : 'Referral Tier → Sen #'}</option>
           <option value="BEST_FIT">Best-Fit Rank (Wishlist + Venue)</option>
           <option value="SEN">Sen(Emp)</option>
           <option value="NAME">Last, First</option>
@@ -1018,6 +1091,32 @@ export function CallAssignDrawer({
         })}
       </div>
 
+      {neededRemaining > 1 && candidates.length > 0 && (
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+          <span>Bulk select up to {neededRemaining} open slots without blocking UI</span>
+          <button
+            type="button"
+            onClick={() => {
+              startTransition(() => {
+                const next = new Set<string>(selectedIds)
+                for (const c of candidates) {
+                  if (next.size >= neededRemaining) break
+                  const isBlocked =
+                    c.statusInfo.kind === 'VACATION' ||
+                    Boolean(c.statusInfo.hasVacationBlock) ||
+                    c.statusInfo.kind === 'BOOKED'
+                  if (!isBlocked) next.add(String(c.id))
+                }
+                setSelectedIds(next)
+              })
+            }}
+            className="rounded border border-cyan-500/50 bg-cyan-950/60 px-2 py-0.5 font-bold text-cyan-200 hover:bg-cyan-900"
+          >
+            Select Top {Math.min(neededRemaining, statusCounts.AVAILABLE || neededRemaining)} Available
+          </button>
+        </div>
+      )}
+
       {/* Broadcast Console Column Header (Dispatching Window Reference Layout) */}
       <div className="mb-1 grid grid-cols-12 items-center gap-2 rounded border border-slate-800 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
         <button type="button" onClick={() => toggleColSort('SEN', 'ASC')} className="col-span-2 flex items-center gap-1 text-left hover:text-cyan-300">
@@ -1066,11 +1165,7 @@ export function CallAssignDrawer({
                 ? listFilter
                 : '')
             const inActiveList = activeSpecialListId
-              ? effectiveLabelMembers.some(
-                  (lm) =>
-                    String(lm.list_id) === String(activeSpecialListId) &&
-                    String(lm.employee_id) === wid
-                )
+              ? Boolean(listToEmpSetMap.get(String(activeSpecialListId))?.has(wid))
               : false
 
             return (

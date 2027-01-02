@@ -8,8 +8,8 @@ import { useUserPermissions } from '@/lib/useUserRole'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
 const StewardAuditPanel = dynamic(() => import('@/components/StewardAuditPanel').then((m) => m.StewardAuditPanel), { ssr: false })
 import React from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
-import { Suspense, useEffect, useState, useCallback, useMemo, useRef, useTransition } from 'react'
+import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { Suspense, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -30,19 +30,25 @@ import { normalizeClauses, type MasterContractRecord } from '@/lib/masterContrac
 import { calculateShiftPayroll, resolveContractRules } from '@/lib/payrollMath'
 import { normalizeConsecutiveDayScope } from '@/lib/rateSheetRules'
 import { auditStewardPayroll, computeMultiVenueExposureRadar } from '@/lib/stewardAudit'
-import { extractCallStartHHMM, formatCompactDateMMDDYY, normalizeCompactTimeInput, resolveStewardRowTimes } from '@/lib/stewardTime'
-import { gridCellProps, handleTableArrowKey } from '@/lib/tableNav'
-import { fetchAllCrew } from '@/lib/fetchCrew'
+import { extractCallStartHHMM, normalizeCompactTimeInput, resolveStewardRowTimes } from '@/lib/stewardTime'
+import { handleTableArrowKey } from '@/lib/tableNav'
+import { fetchAllCrew, fetchCrewByIds } from '@/lib/fetchCrew'
+import {
+  getSwrCached,
+  normalizeDispatchSortMode,
+  setSwrCache,
+  SWR_KEYS,
+  type DispatchSortMode,
+} from '@/lib/swrCache'
 import { appAlert } from '@/components/AppDialogHost'
 import { formatDbError } from '@/lib/friendlyErrors'
-import {
-  AddSplitShiftButton,
-  StewardSplitShiftRows,
-  type SplitShiftItem,
-} from '@/components/StewardSplitShiftRows'
+import { type SplitShiftItem } from '@/components/StewardSplitShiftRows'
+import { StewardGridRowItem, type StewardRowAnomaly } from '@/components/StewardGridRowItem'
 import type { Database } from '@/types/database'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
+const EMPTY_SPLITS: SplitShiftItem[] = []
+const EMPTY_ROW_FLAGS: StewardRowAnomaly[] = []
 
 function LblEdit({
   k,
@@ -309,8 +315,9 @@ function StewardReconciliationInner() {
   const [entries, setEntries] = useState<StewardTimeEntryRecord[]>([])
   const [employer, setEmployer] = useState<StewardEmployerRecord | null>(null)
   const [hdrMult, setHdrMult] = useState<number>(2.5)
+  const [dispatchSortMode, setDispatchSortMode] = useState<DispatchSortMode>('SENIORITY')
   const [activeTab, setActiveTab] = useState<'GRID' | 'ABI'>('GRID')
-  const [viewMode, setViewMode] = useState<'POSITION' | 'SKILL' | 'DATE' | 'AZ'>('AZ')
+  const [viewMode, setViewMode] = useState<'POSITION' | 'SEN' | 'SKILL' | 'DATE' | 'AZ'>('AZ')
   const [groupBySkill, setGroupBySkill] = useState(false)
   const [showExtraRatesOverride, setShowExtraRatesOverride] = useState<boolean | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
@@ -330,6 +337,7 @@ function StewardReconciliationInner() {
   const autoDayPickedRef = useRef(false)
   const [showArchived, setShowArchived] = useState(false)
   const [gridSearch, setGridSearch] = useState('')
+  const [stewardJumpDay, setStewardJumpDay] = useState('')
   const gridSearchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -407,24 +415,11 @@ function StewardReconciliationInner() {
   const ensureFullCrew = useCallback(async () => {
     if (fullCrewLoaded) return;
     setFullCrewLoaded(true);
-    try {
-      const cached = sessionStorage.getItem('np_crew_v3');
-      if (cached) {
-        const parsed = JSON.parse(cached) as unknown;
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const parsedRows = parsed as StewardCrewRecord[];
-          setCrew((prev) => {
-            const m = new Map(prev.map((x) => [String(x.id), x]));
-            parsedRows.forEach((x) => m.set(String(x.id), x));
-            return Array.from(m.values());
-          });
-          return;
-        }
-      }
-    } catch {}
-    const rows = await fetchAllCrew<StewardCrewRecord>(supabase, 'id, first_name, last_name, sen_number, phone, last4_ssn');
+    const rows = await getSwrCached<StewardCrewRecord[]>(
+      SWR_KEYS.CREW,
+      () => fetchAllCrew<StewardCrewRecord>(supabase, 'id, first_name, last_name, sen_number, phone, last4_ssn')
+    );
     if (rows.length > 0) {
-      try { sessionStorage.setItem('np_crew_v3', JSON.stringify(rows)); } catch {}
       setCrew((prev) => {
         const m = new Map(prev.map((x) => [String(x.id), x]));
         rows.forEach((x) => m.set(String(x.id), x));
@@ -434,43 +429,78 @@ function StewardReconciliationInner() {
   }, [fullCrewLoaded]);
 
   const load = useCallback(async () => {
-    const getCached = async <T,>(key: string, fetcher: () => Promise<T>): Promise<T> => {
-      try {
-        const raw = sessionStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && (!Array.isArray(parsed) || parsed.length > 0)) return parsed as T;
-        }
-      } catch {}
-      const fresh = await fetcher();
-      try {
-        if (fresh && (!Array.isArray(fresh) || fresh.length > 0)) {
-          sessionStorage.setItem(key, JSON.stringify(fresh));
-        }
-      } catch {}
-      return fresh;
+    const t0 = performance.now();
+    const bundleRes = await supabase.rpc('get_steward_show_bundle', { p_show_id: showId });
+    type StewardOrgData = {
+      hdr_multiplier?: number | null;
+      dispatch_sort_mode?: string | null;
+      default_rules_json?: Record<string, unknown> | null;
+    } | null;
+    type StewardBundle = {
+      show?: unknown;
+      time_entries?: unknown[];
+      labor_calls?: unknown[];
+      shift_splits?: unknown[];
+      contracts?: StewardContractRecord[];
+      positions?: StewardPositionRecord[];
+      skills?: Array<{ id: number; skill_name: string; skill_code?: string | null; level_number?: number | null }>;
+      org_settings?: StewardOrgData;
     };
+    const bundle = (!bundleRes.error ? (bundleRes.data as StewardBundle | null) : null);
 
-    const [bundleRes, ctRows, posRows, orgData] = await Promise.all([
-      supabase.rpc('get_steward_show_bundle', { p_show_id: showId }),
-      getCached<StewardContractRecord[]>('np_contracts_v4', async () => ((await supabase.from('contracts').select('id, parent_contract_id, contract_name, is_active, contract_end_date, vac_plan_rate, flex_plan_rate, ret_plan_rate, dues_rate, meal_penalty_trigger_hours, turnaround_window_hours, rules_json, parsing_rules, notes').order('contract_name')).data || []) as StewardContractRecord[]),
-      getCached<StewardPositionRecord[]>('np_positions_v2', async () => ((await supabase.from('positions').select('id, position_title, level_number').order('position_title')).data || []) as StewardPositionRecord[]),
-      getCached<{ hdr_multiplier?: number | null } | null>('np_steward_org_v1', async () => ((await supabase.from('org_settings').select('hdr_multiplier').limit(1).maybeSingle()).data as { hdr_multiplier?: number | null } | null) || null),
-    ]);
-    type StewardBundle = { show?: unknown; time_entries?: unknown[]; labor_calls?: unknown[]; shift_splits?: unknown[] };
-    const bundle = (bundleRes.error ? undefined : bundleRes.data) as StewardBundle;
     let sh: { data: unknown } = { data: bundle?.show ?? null };
     let ent: { data: unknown[] } = { data: bundle?.time_entries ?? [] };
     let lc: { data: unknown[] } = { data: bundle?.labor_calls ?? [] };
     let splitsRes: { data: unknown[] } = { data: bundle?.shift_splits ?? [] };
-    if (bundleRes.error ? true : !bundle?.show) {
-      const [shFb, entFb, lcFb, spFb] = await Promise.all([
+    let ctRows: StewardContractRecord[] = Array.isArray(bundle?.contracts) ? bundle.contracts : [];
+    let posRows: StewardPositionRecord[] = Array.isArray(bundle?.positions) ? bundle.positions : [];
+    let orgData: StewardOrgData = bundle?.org_settings ?? null;
+
+    if (bundleRes.error || !bundle?.show) {
+      const [shFb, entFb, lcFb, spFb, ctFb, posFb, orgFb] = await Promise.all([
         supabase.from('shows').select('id, project_name, event_series, job_number, status, start_date, end_date, employer_id, venue_id, master_contract_id, rate_sheet_id, contract_id, report_col_labels, payroll_periods, pay_start_1, pay_end_1, event_id_p1, pay_start_2, pay_end_2, event_id_p2, venues(venue_name), employers!shows_employer_id_fkey(id, legal_name), rate_sheet:contracts!shows_rate_sheet_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate)), contract:contracts!shows_contract_id_fkey(contract_level_rates(contract_id, level_number, base_pay_rate, show_call_rate), rate_sheet_position_overrides(rate_sheet_id, position_id, override_level, override_hourly_rate))').eq('id', showId).single(),
         supabase.from('steward_time_entries').select('id, show_id, employee_id, position_id, date_worked, start_time, end_time, level_number, base_rate, show_call_rate, st_hours, ot_hours, dt_hours, meals, hdr_hours, mp_hours, num_show_calls, num_ext_shows, attendance_status, late_minutes, special_rate, special_rate_hours, sp_sho1_hours, sp_sho1_rate, sp_sho2_hours, sp_sho2_rate, special_rate2, special_rate2_hours, ta_rate1, ta_rate1_hours, ta_rate_spec, crew_members!steward_time_entries_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn)').eq('show_id', showId),
         supabase.from('labor_calls').select('id, show_id, position_id, call_phase, call_start, call_end, headcount_needed, resolved_level, base_pay_rate, archived_position_title, call_assignments(id, call_id, employee_id, status, crew_members!call_assignments_employee_id_fkey(id, first_name, last_name, full_name, sen_number, phone, last4_ssn))').eq('show_id', showId).is('cancelled_at', null).order('call_start'),
         supabase.from('steward_shift_splits').select('id, row_key, show_id, employee_id, date_worked, entry_id, position_id, split_index, start_time, end_time, meals, st_hours, ot_hours, dt_hours, hdr_hours, mp_hours, num_show_calls, show_call_rate, num_ext_shows, base_rate').eq('show_id', showId).order('split_index', { ascending: true }),
+        getSwrCached<StewardContractRecord[]>(SWR_KEYS.CONTRACTS, async () => ((await supabase.from('contracts').select('id, parent_contract_id, contract_name, is_active, contract_end_date, vac_plan_rate, flex_plan_rate, ret_plan_rate, dues_rate, meal_penalty_trigger_hours, turnaround_window_hours, rules_json, parsing_rules, notes').order('contract_name')).data || []) as StewardContractRecord[]),
+        getSwrCached<StewardPositionRecord[]>(SWR_KEYS.POSITIONS, async () => ((await supabase.from('positions').select('id, position_title, level_number').order('position_title')).data || []) as StewardPositionRecord[]),
+        getSwrCached<StewardOrgData>(SWR_KEYS.ORG_SETTINGS, async () => {
+          const r = await supabase.from('org_settings').select('hdr_multiplier, dispatch_sort_mode, default_rules_json').limit(1).maybeSingle();
+          if (!r.error) return (r.data as StewardOrgData) || null;
+          const r2 = await supabase.from('org_settings').select('hdr_multiplier, default_rules_json').limit(1).maybeSingle();
+          return (r2.data as StewardOrgData) || null;
+        }),
       ]);
       sh = { data: shFb.data ?? null }; ent = { data: entFb.data ?? [] }; lc = { data: lcFb.data ?? [] }; splitsRes = { data: spFb.data ?? [] };
+      ctRows = ctFb; posRows = posFb; orgData = orgFb;
+    } else {
+      // Older RPC bundle shape compatibility: hydrate missing metadata from SWR cache
+      if (ctRows.length === 0 || posRows.length === 0 || !orgData) {
+        const [ctFb, posFb, orgFb] = await Promise.all([
+          ctRows.length > 0
+            ? Promise.resolve(ctRows)
+            : getSwrCached<StewardContractRecord[]>(SWR_KEYS.CONTRACTS, async () => ((await supabase.from('contracts').select('id, parent_contract_id, contract_name, is_active, contract_end_date, vac_plan_rate, flex_plan_rate, ret_plan_rate, dues_rate, meal_penalty_trigger_hours, turnaround_window_hours, rules_json, parsing_rules, notes').order('contract_name')).data || []) as StewardContractRecord[]),
+          posRows.length > 0
+            ? Promise.resolve(posRows)
+            : getSwrCached<StewardPositionRecord[]>(SWR_KEYS.POSITIONS, async () => ((await supabase.from('positions').select('id, position_title, level_number').order('position_title')).data || []) as StewardPositionRecord[]),
+          orgData
+            ? Promise.resolve(orgData)
+            : getSwrCached<StewardOrgData>(SWR_KEYS.ORG_SETTINGS, async () => {
+                const r = await supabase.from('org_settings').select('hdr_multiplier, dispatch_sort_mode, default_rules_json').limit(1).maybeSingle();
+                if (!r.error) return (r.data as StewardOrgData) || null;
+                const r2 = await supabase.from('org_settings').select('hdr_multiplier, default_rules_json').limit(1).maybeSingle();
+                return (r2.data as StewardOrgData) || null;
+              }),
+        ]);
+        ctRows = ctFb; posRows = posFb; orgData = orgFb;
+      } else {
+        setSwrCache(SWR_KEYS.CONTRACTS, ctRows);
+        setSwrCache(SWR_KEYS.POSITIONS, posRows);
+        if (orgData) setSwrCache(SWR_KEYS.ORG_SETTINGS, orgData);
+        if (Array.isArray(bundle.skills) && bundle.skills.length > 0) {
+          setSwrCache(SWR_KEYS.SKILLS, bundle.skills);
+        }
+      }
     }
 
     const showData: StewardShowRecord | null = (sh.data as StewardShowRecord | null) || null;
@@ -489,16 +519,41 @@ function StewardReconciliationInner() {
     const lcRows: StewardLaborCallRecord[] = (lc.data || []) as StewardLaborCallRecord[];
     const flatAsg: StewardAssignmentRecord[] = lcRows.flatMap((x) => x.call_assignments || []);
 
-    // Extract only the crew_members assigned to this show's calls or time entries (zero full-table scan!)
+    // Extract assigned crew_members from bundle; only fetchCrewByIds if any assigned cm.sen_number === undefined
     const scopedCrew = new Map<string, StewardCrewRecord>();
+    const missingStewardEmpIds: string[] = [];
     for (const e of entRows) {
       const cm = Array.isArray(e.crew_members) ? e.crew_members[0] : e.crew_members;
       if (cm?.id != null) scopedCrew.set(String(cm.id), cm);
+      if (e.employee_id && (!cm || cm.sen_number === undefined)) {
+        missingStewardEmpIds.push(String(e.employee_id));
+      }
     }
     for (const a of flatAsg) {
       const cm = Array.isArray(a.crew_members) ? a.crew_members[0] : a.crew_members;
       if (cm?.id != null) scopedCrew.set(String(cm.id), cm);
+      if (a.employee_id && (!cm || cm.sen_number === undefined)) {
+        missingStewardEmpIds.push(String(a.employee_id));
+      }
     }
+    if (missingStewardEmpIds.length > 0) {
+      const uniqueMissing = Array.from(new Set(missingStewardEmpIds));
+      const freshCrew = await fetchCrewByIds<StewardCrewRecord>(supabase, uniqueMissing, 'id, first_name, last_name, full_name, sen_number, phone, last4_ssn');
+      for (const cm of freshCrew) {
+        if (cm?.id != null) scopedCrew.set(String(cm.id), cm);
+      }
+    }
+
+    if (orgData) {
+      if (orgData.hdr_multiplier != null) setHdrMult(Number(orgData.hdr_multiplier) || 2.5);
+      setDispatchSortMode(
+        normalizeDispatchSortMode(
+          orgData.dispatch_sort_mode ??
+            (orgData.default_rules_json as Record<string, unknown> | undefined)?.dispatch_sort_mode
+        )
+      );
+    }
+    console.info(`[Steward Load] show=${showId} loaded in ${(performance.now() - t0).toFixed(1)}ms (calls: ${lcRows.length}, entries: ${entRows.length}, missingCrewRefetched: ${missingStewardEmpIds.length})`);
 
     setShow(showData);
     setEmployer(empObj);
@@ -686,7 +741,7 @@ function StewardReconciliationInner() {
     const showRate = Number(lr?.show_call_rate ?? lr?.sho_rate ?? 0);
     return { lvl, base, showRate, isOverride: Boolean(hasExplicitLvl || ov) };
   }, [posMap, posOverrides, levelRates, contractId]);
-  const gridRows: StewardGridRow[] = useMemo(() => {
+  const baseGridRows: StewardGridRow[] = useMemo(() => {
     const usedEntryIds = new Set<string>()
     const slotRows: StewardGridRow[] = calls.flatMap((c) => {
       const qty = Math.max(1, Number(c.headcount_needed) || 1)
@@ -769,7 +824,7 @@ function StewardReconciliationInner() {
         ta_rate_spec: e.ta_rate_spec ?? 0,
       }
     })
-    const rawAll: StewardGridRow[] = [...slotRows, ...walkIns].map((r) => ({ ...r, ...(drafts[r.rowKey] || {}) } as StewardGridRow))
+    const rawAll: StewardGridRow[] = [...slotRows, ...walkIns]
     const activePp = getActivePayrollPeriod(payrollPeriods)
     const byDate = dateFilter === 'ALL' ? rawAll : rawAll.filter((r) => String(r.date_worked || '').slice(0, 10) === dateFilter)
     const ppFiltered = !activePp ? byDate : byDate.filter((r) => isDateInPayrollPeriod(r.date_worked, activePp))
@@ -787,24 +842,49 @@ function StewardReconciliationInner() {
       return (wa.last_name || '').localeCompare(wb.last_name || '') || (wa.first_name || '').localeCompare(wb.first_name || '')
     }
     const getSkillName = (r: StewardGridRow) => posMap.get(Number(r.position_id))?.position_title || r.archived_position_title || 'Unassigned Skill'
+    const cmpSeniority = (a: StewardGridRow, b: StewardGridRow) => {
+      const wa = a.employee_id ? crewMap.get(String(a.employee_id)) : null
+      const wb = b.employee_id ? crewMap.get(String(b.employee_id)) : null
+      if (!wa && !wb) return 0; if (!wa) return 1; if (!wb) return -1
+      const sa = wa.sen_number != null && wa.sen_number !== '' && Number.isFinite(Number(wa.sen_number)) ? Number(wa.sen_number) : Number.POSITIVE_INFINITY
+      const sb = wb.sen_number != null && wb.sen_number !== '' && Number.isFinite(Number(wb.sen_number)) ? Number(wb.sen_number) : Number.POSITIVE_INFINITY
+      if (sa !== sb) return sa - sb
+      return cmpLastName(a, b)
+    }
+    const cmpDispatchOrder = (a: StewardGridRow, b: StewardGridRow) => {
+      if (dispatchSortMode === 'CALL_LIST') {
+        return (
+          String(a.date_worked || '').localeCompare(String(b.date_worked || '')) ||
+          String(a.start_time || '').localeCompare(String(b.start_time || '')) ||
+          cmpLastName(a, b)
+        )
+      }
+      return cmpSeniority(a, b)
+    }
     const innerSort = (a: StewardGridRow, b: StewardGridRow) => {
-      if (viewMode === 'DATE') return String(a.date_worked || '').localeCompare(String(b.date_worked || '')) || cmpLastName(a, b)
+      if (viewMode === 'DATE') return String(a.date_worked || '').localeCompare(String(b.date_worked || '')) || cmpDispatchOrder(a, b)
+      if (viewMode === 'SEN') return cmpDispatchOrder(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || ''))
       if (viewMode === 'AZ' || viewMode === 'SKILL') return cmpLastName(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || ''))
       return 0
     }
     if (groupBySkill) {
       const skillOrder = Array.from(new Set(all.map(getSkillName)))
-      if (viewMode !== 'POSITION') skillOrder.sort((a, b) => a.localeCompare(b))
+      skillOrder.sort((a, b) => a.localeCompare(b))
       return [...all].sort((a, b) => (skillOrder.indexOf(getSkillName(a)) - skillOrder.indexOf(getSkillName(b))) || innerSort(a, b))
     }
     if (viewMode === 'SKILL') {
-      return [...all].sort((a, b) => getSkillName(a).localeCompare(getSkillName(b)) || cmpLastName(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || '')))
+      return [...all].sort((a, b) => getSkillName(a).localeCompare(getSkillName(b)) || cmpDispatchOrder(a, b) || String(a.date_worked || '').localeCompare(String(b.date_worked || '')))
     }
-    if (viewMode === 'DATE' || viewMode === 'AZ') {
+    if (viewMode === 'DATE' || viewMode === 'AZ' || viewMode === 'SEN') {
       return [...all].sort(innerSort)
     }
     return all
-  }, [calls, assignments, entries, show, posMap, levelRates, contractId, viewMode, groupBySkill, dateFilter, gridSearch, payrollPeriods, crewMap, drafts, resolvePosRate])
+  }, [calls, assignments, entries, show, posMap, levelRates, contractId, viewMode, dispatchSortMode, groupBySkill, dateFilter, gridSearch, payrollPeriods, crewMap, resolvePosRate])
+
+  const gridRows: StewardGridRow[] = useMemo(() => {
+    if (Object.keys(drafts).length === 0) return baseGridRows
+    return baseGridRows.map((r) => (drafts[r.rowKey] ? ({ ...r, ...drafts[r.rowKey] } as StewardGridRow) : r))
+  }, [baseGridRows, drafts])
 
   const extraRowsCount = useMemo(() => gridRows.filter((e) => Number(e.sp_sho1_hours || 0) || Number(e.sp_sho1_rate || 0) || Number(e.sp_sho2_hours || 0) || Number(e.sp_sho2_rate || 0) || Number(e.special_rate || 0) || Number(e.special_rate_hours || 0) || Number(e.special_rate2 || 0) || Number(e.special_rate2_hours || 0) || Number(e.ta_rate1 || 0) || Number(e.ta_rate1_hours || 0) || Number(e.ta_rate_spec || 0)).length, [gridRows])
   const showExtraRates = showExtraRatesOverride ?? extraRowsCount > 0
@@ -1290,12 +1370,31 @@ function StewardReconciliationInner() {
   )
 
   const stewardScrollRef = useRef<HTMLDivElement | null>(null)
-  const shouldVirtualizeSteward = gridRows.length > 50
-  const stewardRowVirtualizer = useVirtualizer({
-    count: shouldVirtualizeSteward ? gridRows.length : 0,
-    getScrollElement: () => stewardScrollRef.current,
+  const [stewardScrollMargin, setStewardScrollMargin] = useState(0)
+  const shouldVirtualizeSteward = baseGridRows.length > 25
+  const levelOptions = useMemo(() => Array.from({ length: 30 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>L{n}</option>), [])
+  useLayoutEffect(() => {
+    if (!shouldVirtualizeSteward || !stewardScrollRef.current) return
+    const updateMargin = () => {
+      if (!stewardScrollRef.current) return
+      const rect = stewardScrollRef.current.getBoundingClientRect()
+      const next = Math.round(rect.top + window.scrollY)
+      setStewardScrollMargin((prev) => (Math.abs(prev - next) > 1 ? next : prev))
+    }
+    updateMargin()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMargin) : null
+    if (ro) ro.observe(document.body)
+    window.addEventListener('resize', updateMargin)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', updateMargin)
+    }
+  }, [shouldVirtualizeSteward, baseGridRows.length, activeTab])
+  const stewardRowVirtualizer = useWindowVirtualizer({
+    count: shouldVirtualizeSteward ? baseGridRows.length : 0,
     estimateSize: () => 46,
-    overscan: 14,
+    overscan: 25,
+    scrollMargin: stewardScrollMargin,
   })
   const groupStats = useMemo(() => {
     const map = new Map<string, { count: number; assigned: number; sub: number; vac: number; gross: number; lvl: number }>()
@@ -1328,9 +1427,82 @@ function StewardReconciliationInner() {
     }
   }
 
-  function onGridKey(ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) {
+  const onGridKey = useCallback((ev: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) => {
     handleTableArrowKey(ev, 'cell', r, c)
-  }
+  }, [])
+
+  const handleToggleAdp = useCallback((rowKey: string) => {
+    setAdpDone((prev) => {
+      const n = new Set(prev)
+      if (n.has(rowKey)) n.delete(rowKey)
+      else n.add(rowKey)
+      return n
+    })
+  }, [])
+
+  const handleUpdateDraftField = useCallback((rowKey: string, field: string, value: string | number | null) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [rowKey]: { ...(prev[rowKey] || {}), [field]: value },
+    }))
+  }, [])
+
+  const handleUpdateDraftPatch = useCallback((rowKey: string, patch: StewardDraftPatch) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [rowKey]: { ...(prev[rowKey] || {}), ...patch },
+    }))
+  }, [])
+
+  const handleDeleteDraftField = useCallback((rowKey: string, field: string) => {
+    setDrafts((prev) => {
+      if (!prev[rowKey]) return prev
+      const next = { ...prev }
+      const rowDraft = { ...next[rowKey] }
+      delete rowDraft[field]
+      if (Object.keys(rowDraft).length) next[rowKey] = rowDraft
+      else delete next[rowKey]
+      return next
+    })
+  }, [])
+
+  const handleDeleteWalkIn = useCallback(async (row: StewardGridRow) => {
+    if (!row.entryId) return
+    const hasHrs =
+      Number(row.st_hours || 0) +
+        Number(row.ot_hours || 0) +
+        Number(row.dt_hours || 0) +
+        Number(row.hdr_hours || 0) +
+        Number(row.num_show_calls || 0) >
+      0
+    if (hasHrs && !window.confirm('Delete this Walk-In row with entered hours?')) return
+    setEntries((prev) => prev.filter((x) => String(x.id) !== String(row.entryId)))
+    await supabase.from('steward_time_entries').delete().eq('id', row.entryId)
+  }, [])
+
+  const handleOpenQuickView = useCallback(
+    (employee: StewardCrewRecord, anchorDate: string | null, streakBanner?: EmployeeJobHistoryStreakBanner | null) => {
+      setQuickViewState({ employee, anchorDate, streakBanner: streakBanner ?? null })
+    },
+    []
+  )
+
+  const handleOpenInfraction = useCallback(
+    (empId: string, dateWorked: string) => {
+      void ensureFullCrew()
+      setInfModal({ empId, date: dateWorked })
+    },
+    [ensureFullCrew]
+  )
+
+  const saveRowPatchRef = useRef(saveRowPatch)
+  saveRowPatchRef.current = saveRowPatch
+  const stableSaveRowPatch = useCallback(
+    (row: StewardGridRow, patch: StewardDraftPatch, skipReload?: boolean) => {
+      void saveRowPatchRef.current(row, patch, skipReload)
+    },
+    []
+  )
 
   const saveColLabel = async (key: string, val: string) => {
     const next = { ...colLabels, [key]: val.trim() };
@@ -1391,6 +1563,51 @@ function StewardReconciliationInner() {
     [gridRows, crewMap, posMap, activePayrollPeriod, calcRow]
   )
 
+  // Sticky column geometry (contiguous sticky-left Employee/Position + always-visible sticky-right SubTot & Vac)
+  const adpW = 34
+  const posW = showExtraRates ? 136 : 176
+  const dateW = 74
+  const techW = 380
+  const subTotW = 78
+  const vacW = 76
+  const posLeft = adpW
+  const dateLeft = adpW + posW
+  const techLeft = adpW + posW + dateW
+  const stickyLeftTotalW = techLeft + techW
+  const stickyRightTotalW = subTotW + vacW
+
+  const stickyStyles = useMemo(
+    () => ({
+      stickyAdpHead: { position: 'sticky' as const, left: 0, zIndex: 30, width: adpW, minWidth: adpW, maxWidth: adpW },
+      stickyPosHead: { position: 'sticky' as const, left: posLeft, zIndex: 30, width: posW, minWidth: posW, maxWidth: posW },
+      stickyDateHead: { position: 'sticky' as const, left: dateLeft, zIndex: 30, width: dateW, minWidth: dateW, maxWidth: dateW },
+      stickyTechHead: { position: 'sticky' as const, left: techLeft, zIndex: 30, width: techW, minWidth: techW, maxWidth: techW },
+      stickyAdpCell: { position: 'sticky' as const, left: 0, zIndex: 20, width: adpW, minWidth: adpW, maxWidth: adpW },
+      stickyPosCell: { position: 'sticky' as const, left: posLeft, zIndex: 20, width: posW, minWidth: posW, maxWidth: posW },
+      stickyDateCell: { position: 'sticky' as const, left: dateLeft, zIndex: 20, width: dateW, minWidth: dateW, maxWidth: dateW },
+      stickyTechCell: { position: 'sticky' as const, left: techLeft, zIndex: 20, width: techW, minWidth: techW, maxWidth: techW },
+      stickySubTotHead: { position: 'sticky' as const, right: vacW, zIndex: 30, width: subTotW, minWidth: subTotW, maxWidth: subTotW },
+      stickyVacHead: { position: 'sticky' as const, right: 0, zIndex: 30, width: vacW, minWidth: vacW, maxWidth: vacW },
+      stickySubTotCell: { position: 'sticky' as const, right: vacW, zIndex: 20, width: subTotW, minWidth: subTotW, maxWidth: subTotW },
+      stickyVacCell: { position: 'sticky' as const, right: 0, zIndex: 20, width: vacW, minWidth: vacW, maxWidth: vacW },
+    }),
+    [adpW, posLeft, posW, dateLeft, dateW, techLeft, techW, subTotW, vacW]
+  )
+  const {
+    stickyAdpHead,
+    stickyPosHead,
+    stickyDateHead,
+    stickyTechHead,
+    stickyAdpCell,
+    stickyPosCell,
+    stickyDateCell,
+    stickyTechCell,
+    stickySubTotHead,
+    stickyVacHead,
+    stickySubTotCell,
+    stickyVacCell,
+  } = stickyStyles
+
   if (!show) {
     return (
       <div className="min-w-0 max-w-full space-y-3 text-xs text-white animate-pulse">
@@ -1420,36 +1637,9 @@ function StewardReconciliationInner() {
   const isContractExpired = Boolean(activeContract?.contract_end_date && (show?.start_date || new Date().toISOString().slice(0, 10)) > String(activeContract.contract_end_date).slice(0, 10));
   const totals = gridRows.reduce((acc, e) => { const c = calcRow(e); return { sub: acc.sub + c.sub, vac: acc.vac + c.vac, gross: acc.gross + c.gross, flex: acc.flex + c.flex, ret: acc.ret + c.ret, dues: acc.dues + c.dues } }, { sub: 0, vac: 0, gross: 0, flex: 0, ret: 0, dues: 0 })
 
-  // Sticky column geometry (contiguous sticky-left Employee/Position + always-visible sticky-right SubTot & Vac)
-  const adpW = 34
-  const posW = showExtraRates ? 136 : 176
-  const dateW = 74
-  const techW = showExtraRates ? 380 : 380
-  const subTotW = 78
-  const vacW = 76
-  const posLeft = adpW
-  const dateLeft = adpW + posW
-  const techLeft = adpW + posW + dateW
-  const stickyLeftTotalW = techLeft + techW
-  const stickyRightTotalW = subTotW + vacW
-
-  const stickyAdpHead: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 30, width: adpW, minWidth: adpW, maxWidth: adpW }
-  const stickyPosHead: React.CSSProperties = { position: 'sticky', left: posLeft, zIndex: 30, width: posW, minWidth: posW, maxWidth: posW }
-  const stickyDateHead: React.CSSProperties = { position: 'sticky', left: dateLeft, zIndex: 30, width: dateW, minWidth: dateW, maxWidth: dateW }
-  const stickyTechHead: React.CSSProperties = { position: 'sticky', left: techLeft, zIndex: 30, width: techW, minWidth: techW, maxWidth: techW }
-
-  const stickyAdpCell: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 20, width: adpW, minWidth: adpW, maxWidth: adpW }
-  const stickyPosCell: React.CSSProperties = { position: 'sticky', left: posLeft, zIndex: 20, width: posW, minWidth: posW, maxWidth: posW }
-  const stickyDateCell: React.CSSProperties = { position: 'sticky', left: dateLeft, zIndex: 20, width: dateW, minWidth: dateW, maxWidth: dateW }
-  const stickyTechCell: React.CSSProperties = { position: 'sticky', left: techLeft, zIndex: 20, width: techW, minWidth: techW, maxWidth: techW }
-
-  const stickySubTotHead: React.CSSProperties = { position: 'sticky', right: vacW, zIndex: 30, width: subTotW, minWidth: subTotW, maxWidth: subTotW }
-  const stickyVacHead: React.CSSProperties = { position: 'sticky', right: 0, zIndex: 30, width: vacW, minWidth: vacW, maxWidth: vacW }
-  const stickySubTotCell: React.CSSProperties = { position: 'sticky', right: vacW, zIndex: 20, width: subTotW, minWidth: subTotW, maxWidth: subTotW }
-  const stickyVacCell: React.CSSProperties = { position: 'sticky', right: 0, zIndex: 20, width: vacW, minWidth: vacW, maxWidth: vacW }
-
   const rightDividerCls = 'border-l-2 border-cyan-500/60 shadow-[-6px_0_12px_-4px_rgba(0,0,0,0.8)]'
   const leftDividerCls = 'border-r-2 border-slate-700 shadow-[6px_0_12px_-4px_rgba(0,0,0,0.75)]'
+  const hourIncrement = Number(activeContract?.parsing_rules?.hour_increment || 1)
 
   return (
     <div className="min-w-0 max-w-full space-y-3 text-xs text-white">
@@ -1518,12 +1708,12 @@ function StewardReconciliationInner() {
                 <span>Ask CBA</span>
               </button>
             )}
-            <button type="button" onClick={commitAllPayroll} disabled={saving} className={`rounded px-3 py-1.5 font-bold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
+            <button type="button" onClick={commitAllPayroll} disabled={saving} title="Commit all pending time, rate, and attendance edits to the database" className={`rounded px-3 py-1.5 font-bold transition-colors ${saving ? 'bg-red-700 text-white cursor-wait' : Object.keys(drafts).length ? 'bg-red-600 text-white hover:bg-red-500 animate-pulse' : savedFlash ? 'bg-emerald-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}>{saving ? 'Saving...' : Object.keys(drafts).length ? `Save (${Object.keys(drafts).length})` : savedFlash ? 'Saved' : 'Save'}</button>
             <button type="button" onClick={async () => { await commitAllPayroll(); setActiveTab('ABI') }} disabled={saving} className="rounded border border-emerald-400/70 bg-emerald-950/70 px-3 py-1.5 font-bold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40" title="Commit all reconciled hours and open the A–Z ABI Quick-Entry view">Sign Off &rarr; ABI</button>
-            <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Export CSV</button>
+            <button type="button" onClick={async () => { await commitAllPayroll(); exportCsv() }} title="Commit all reconciled hours and download a payroll CSV spreadsheet" className="rounded bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-emerald-400">Export CSV</button>
             {/* Compact Grouped PARA Controls (Dates & Rate Sheet) for PDF Packet & Reports */}
             <div className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/80 px-2 py-1 text-xs">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA Dates:</span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">PARA Dates:<HelpTip title="PARA Report Date Filter">Scopes the PDF Packet and Employer reports to shifts worked between these Start and End dates without changing saved hours in the grid.</HelpTip></span>
               <input
                 type="date"
                 value={pdfDateFrom}
@@ -1631,7 +1821,7 @@ function StewardReconciliationInner() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">
-          <span className="font-bold text-cyan-300">Payroll Blocks:</span>
+          <span className="inline-flex items-center gap-1 font-bold text-cyan-300">Payroll Blocks:<HelpTip title="Payroll Period Blocks">Check a Payroll Block to filter Grid totals, Vacation, Benefits, and ABI Quick-Entry strictly to that date range and Event/ABI ID. Uncheck to view all show dates.</HelpTip></span>
           {payrollPeriods.map((pp) => (
             <div
               key={pp.id}
@@ -1723,6 +1913,7 @@ function StewardReconciliationInner() {
               ]
               void persistPayrollPeriods(next)
             }}
+            title="Add an additional payroll period block with separate start/end dates and Event/ABI ID"
             className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-semibold text-cyan-300 hover:bg-slate-700"
           >
             + Add Payroll
@@ -1738,11 +1929,11 @@ function StewardReconciliationInner() {
           )}
         </div>
         <form onSubmit={addWalkIn} className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5">
-          <span className="font-bold text-amber-300">+ Add Walk-In:</span>
-          <select value={addEmpId} onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="min-w-[200px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A–Z)...' : 'Click to load full crew (A–Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} (#{w.sen_number ?? '—'})</option>)}</select>
-          <select value={addPosId} onChange={(e) => setAddPosId(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
-          <input type="date" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
-          <button type="submit" className="rounded bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500">+ Add Row</button>
+          <span className="inline-flex items-center gap-1 font-bold text-amber-300">+ Add Walk-In:<HelpTip title="Add Walk-In Crew Member">Add an unscheduled crew member who worked on site. Select the employee, their Position/Level (sets their rate), and the date worked, then click + Add Row.</HelpTip></span>
+          <select value={addEmpId} title="Select walk-in employee (A–Z)" onFocus={() => void ensureFullCrew()} onMouseDown={() => void ensureFullCrew()} onChange={(e) => setAddEmpId(e.target.value)} className="min-w-[200px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"><option value="">{fullCrewLoaded ? 'Select Employee (A–Z)...' : 'Click to load full crew (A–Z)...'}</option>{sortedCrew.map((w) => <option key={w.id} value={w.id}>{w.last_name}, {w.first_name} (#{w.sen_number ?? '—'})</option>)}</select>
+          <select value={addPosId} title="Select position and pay level for this walk-in shift" onChange={(e) => setAddPosId(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="">Position / Level...</option>{positions.map((p) => <option key={p.id} value={p.id}>{p.position_title} (L{p.level_number})</option>)}</select>
+          <input type="date" title="Date worked for this walk-in shift" value={addDate} onChange={(e) => setAddDate(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
+          <button type="submit" title="Insert this walk-in shift into the Steward Grid" className="rounded bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500">+ Add Row</button>
         </form>
       </div>
       <StewardAuditPanel
@@ -1775,61 +1966,57 @@ function StewardReconciliationInner() {
       />
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg border border-b-0 border-slate-800 bg-slate-900/95 px-3 py-2">
           {/* Mode Switcher: Reconciliation Grid vs A-Z ABI Quick-Entry */}
-          <div className="flex rounded-lg border border-cyan-500/50 bg-slate-950 p-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('GRID')}
-              className={`rounded-md px-3 py-1 font-bold transition ${
-                activeTab === 'GRID'
-                  ? 'bg-cyan-500 text-slate-950 shadow'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Steward Grid
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('ABI')}
-              className={`rounded-md px-3 py-1 font-bold transition ${
-                activeTab === 'ABI'
-                  ? 'bg-emerald-400 text-slate-950 shadow'
-                  : 'text-emerald-300 hover:text-emerald-200'
-              }`}
-            >
-              ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
-            </button>
+          <div className="flex items-center gap-1.5">
+            <div className="flex rounded-lg border border-cyan-500/50 bg-slate-950 p-0.5">
+              <button
+                type="button"
+                title="Day-by-day Steward timecard and rate reconciliation grid"
+                onClick={() => setActiveTab('GRID')}
+                className={`rounded-md px-3 py-1 font-bold transition ${
+                  activeTab === 'GRID'
+                    ? 'bg-cyan-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Steward Grid
+              </button>
+              <button
+                type="button"
+                title="Alphabetical (A–Z) employee summary view for fast ABI payroll entry"
+                onClick={() => setActiveTab('ABI')}
+                className={`rounded-md px-3 py-1 font-bold transition ${
+                  activeTab === 'ABI'
+                    ? 'bg-emerald-400 text-slate-950 shadow'
+                    : 'text-emerald-300 hover:text-emerald-200'
+                }`}
+              >
+                ABI Quick-Entry (A&ndash;Z &middot; {abiQuickRows.length})
+              </button>
+            </div>
+            <HelpTip title="Steward Grid vs. ABI Quick-Entry">Steward Grid shows every shift row for daily time, meals, and rate edits. ABI Quick-Entry rolls up each worker A–Z with copy-ready totals for ABI payroll entry.</HelpTip>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 rounded border border-slate-700 bg-slate-950/70 px-2 py-1">
             <div className="relative flex items-center">
               <input ref={gridSearchRef} type="text" value={gridSearch} onChange={(e) => setGridSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setGridSearch(''); e.currentTarget.blur() } }} placeholder="Search here (/ or Ctrl+F)..." title="Search crew, sen#, skill, or date across all rows" className="w-48 rounded border border-cyan-700/60 bg-slate-900 px-2 py-1 pr-6 text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none" />
               {gridSearch && <button type="button" onClick={() => setGridSearch('')} title="Clear search" className="absolute right-1.5 text-xs font-bold text-slate-400 hover:text-white">&times;</button>}
             </div>
-            {(() => {
-              const showDays = Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort()
-              return showDays.length > 1 ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  {showDays.map((d, idx) => (
-                    <button key={d} type="button" onClick={() => { if (dateFilter !== 'ALL') applyDateFilter('ALL'); setTimeout(() => { const rowIdx = gridRows.findIndex((r) => String(r.date_worked || '').slice(0, 10) === d); if (shouldVirtualizeSteward && rowIdx >= 0) { stewardRowVirtualizer.scrollToIndex(rowIdx, { align: 'start', behavior: 'smooth' }) } else { document.getElementById(`day-${d}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) } }, 40) }} title={`Jump to Day ${idx + 1} (${d})`} className="rounded border border-cyan-700/50 bg-cyan-950/50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-200 hover:bg-cyan-800/60">Day {idx + 1}</button>
-                  ))}
-                </div>
-              ) : null
-            })()}
             <span className="font-bold text-slate-400">Date:</span>
-            <select value={dateFilter} onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
+            <select value={dateFilter} title="Filter grid rows by scheduled show date" onChange={(e) => applyDateFilter(e.target.value)} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-cyan-200"><option value="ALL">All Dates</option>{Array.from(new Set(calls.map((x) => x.call_start ? new Date(x.call_start).toLocaleDateString('en-CA') : '').filter(Boolean))).sort().map((d) => <option key={d} value={d}>{d}</option>)}</select>
             <input type="date" value={dateFilter === 'ALL' ? '' : dateFilter} onChange={(e) => applyDateFilter(e.target.value || 'ALL')} title="Filter by specific date" className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white [color-scheme:dark]" />
-            <button type="button" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
+            <button type="button" title="Reset date filter to show all dates" onClick={() => applyDateFilter('ALL')} disabled={dateFilter === 'ALL'} className="rounded bg-slate-800 px-2 py-1 font-semibold text-amber-300 hover:bg-slate-700 disabled:opacity-30">All</button>
           </div>
           {activeTab === 'GRID' && (
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded border border-slate-700 bg-slate-900 p-0.5">
-                <button type="button" onClick={() => setViewMode('POSITION')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
-                <button type="button" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
-                <button type="button" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
-                <button type="button" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
+                <button type="button" title={dispatchSortMode === 'CALL_LIST' ? 'Dispatch Order: sorts crew by Call List / Referral List order (configured in Admin -> Rules)' : 'Dispatch Order: sorts crew by Union Seniority Rank (#Sen ascending, overhires after numbered members)'} onClick={() => setViewMode('SEN')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SEN' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Dispatch Order</button>
+                <button type="button" title="Sort crew alphabetically by Last Name (A–Z)" onClick={() => setViewMode('AZ')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'AZ' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}>Last Name (A&ndash;Z)</button>
+                <button type="button" title="Sort rows alphabetically by Skill / Position (A–Z), then by seniority" onClick={() => setViewMode('SKILL')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'SKILL' ? 'bg-violet-500 text-white' : 'text-slate-300'}`}>By Skill (A&ndash;Z)</button>
+                <button type="button" title="Sort rows chronologically by Date Worked, then by seniority" onClick={() => setViewMode('DATE')} className={`rounded px-2.5 py-1 font-bold ${viewMode === 'DATE' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}>By Date</button>
               </div>
-              <button type="button" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
+              <button type="button" title="Toggle collapsible department/skill group headers on or off" onClick={() => { setGroupBySkill((g) => !g); setCollapsedGroups(new Set()) }} className={`rounded border px-2.5 py-1 font-bold transition ${groupBySkill ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`}>
                 {groupBySkill ? '\u25BE Grouped by Skill' : '\u25B8 Group by Skill'}
               </button>
+              <HelpTip title="Grid Sorting & Department Grouping">Dispatch Order sorts by Union Seniority (#Sen) ascending with overhires at the bottom. Use Last Name, By Skill, or By Date to re-order rows, and toggle Group by Skill to collapse or expand departments.</HelpTip>
             </div>
           )}
         </div>
@@ -1846,7 +2033,7 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className={`w-full max-w-full rounded-b-lg border border-slate-800 bg-[#0F172A] ${shouldVirtualizeSteward ? "max-h-[75vh] overflow-auto" : "overflow-x-auto"}`}>
+      <div ref={stewardScrollRef} className="w-full max-w-full overflow-x-auto rounded-b-lg border border-slate-800 bg-[#0F172A]">
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
@@ -1914,298 +2101,110 @@ function StewardReconciliationInner() {
           </thead>
           <tbody>{(() => {
             const vItems = shouldVirtualizeSteward ? stewardRowVirtualizer.getVirtualItems() : []
-            const padTop = shouldVirtualizeSteward && vItems.length > 0 ? vItems[0].start : 0
-            const padBot = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, stewardRowVirtualizer.getTotalSize() - vItems[vItems.length - 1].end) : 0
-            const indices = shouldVirtualizeSteward ? vItems.map((vi) => vi.index) : gridRows.map((_, i) => i)
+            const padTop = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, vItems[0].start - stewardScrollMargin) : 0
+            const padBot = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, stewardRowVirtualizer.getTotalSize() - (vItems[vItems.length - 1].end - stewardScrollMargin)) : 0
+            const indices = shouldVirtualizeSteward ? vItems.map((vi) => vi.index) : baseGridRows.map((_, i) => i)
+            const allowEvtBadge = activeConsecutiveScope === 'NAMED_EVENT' || activeConsecutiveScope === 'BOTH'
+            const allowEmpBadge = activeConsecutiveScope === 'EMPLOYER' || activeConsecutiveScope === 'BOTH'
             return (<>
               {padTop > 0 && <tr><td colSpan={showExtraRates ? 33 : 22} style={{ height: `${padTop}px` }} /></tr>}
               {indices.map((rIdx) => {
-                const e = gridRows[rIdx]
-              const gName = posMap.get(Number(e.position_id))?.position_title || e.archived_position_title || 'Unassigned Skill'
-              const prevRow = rIdx > 0 ? gridRows[rIdx - 1] : null
-              const prevGName = prevRow ? (posMap.get(Number(prevRow.position_id))?.position_title || prevRow.archived_position_title || 'Unassigned Skill') : ''
-              const showGroupHdr = groupBySkill && (rIdx === 0 || gName !== prevGName)
-              const isCollapsed = groupBySkill && collapsedGroups.has(gName)
-              const st = groupStats.get(gName)
-            const w = e.employee_id ? crewMap.get(String(e.employee_id)) : null; const c = calcRow(e); const isAdp = adpDone.has(e.rowKey)
-            const solidRowBg = !w ? 'bg-[#0a101f]' : isAdp ? 'bg-[#0c261f]' : rIdx % 2 === 1 ? 'bg-[#131d31]' : 'bg-[#0F172A]'
-            return (<React.Fragment key={e.rowKey}>
-              {showGroupHdr && st && (
-                <tr onClick={() => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(gName)) n.delete(gName); else n.add(gName); return n })} className="cursor-pointer bg-slate-800 hover:bg-slate-700 select-none">
-                  <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-slate-800 border-y border-cyan-500/30 px-2 py-1.5 font-bold text-cyan-200 ${leftDividerCls}`}>
-                    <span className="mr-1.5 inline-block w-3 text-amber-300">{isCollapsed ? '\u25B8' : '\u25BE'}</span>
-                    <span>{gName}</span>
-                    <span className="ml-2 rounded border border-amber-500/30 bg-amber-950/50 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">L{st.lvl}</span>
-                    <span className="ml-2 font-mono text-[11px] font-normal text-slate-300">({st.assigned}/{st.count} crew)</span>
-                  </td>
-                  <td colSpan={showExtraRates ? 23 : 12} className="bg-slate-800 border-y border-cyan-500/30" />
-                  <td style={stickySubTotCell} className={`sticky right-[76px] z-20 bg-slate-800 border-y border-cyan-500/30 ${rightDividerCls} px-2 py-1.5 text-right font-mono text-[11px] font-bold text-emerald-300`}>${st.sub.toFixed(2)}</td>
-                  <td style={stickyVacCell} className="sticky right-0 z-20 bg-[#0d2d44] border-y border-cyan-500/30 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1.5 text-right font-mono text-[11px] font-bold text-cyan-200">${st.vac.toFixed(2)}</td>
-                  <td className="bg-slate-800 border-y border-cyan-500/30 px-2 py-1.5 text-right font-mono text-[11px] font-bold text-amber-300">${st.gross.toFixed(2)}</td>
-                  <td colSpan={3} className="bg-slate-800 border-y border-cyan-500/30" />
-                </tr>
-              )}
-              {!isCollapsed && (<tr id={rIdx === 0 || String(gridRows[rIdx - 1]?.date_worked || "").slice(0, 10) !== String(e.date_worked || "").slice(0, 10) ? `day-${String(e.date_worked || "").slice(0, 10)}` : undefined} className={`scroll-mt-12 group ${solidRowBg} ${!w ? 'text-slate-400' : ''}`}>
-              <td style={stickyAdpCell} className={`sticky left-0 z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 px-1 py-1 text-center`}><input type="checkbox" checked={isAdp} onChange={() => { const n = new Set(adpDone); if (isAdp) n.delete(e.rowKey); else n.add(e.rowKey); setAdpDone(n) }} /></td>
-              <td style={stickyPosCell} className={`sticky z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${showExtraRates ? "px-1.5 py-1" : "px-2 py-1.5"} whitespace-nowrap overflow-hidden`}><select title={posMap.get(Number(e.position_id))?.position_title || e.archived_position_title || "Archived"} value={e.position_id || ''} onChange={(ev) => { const pid = Number(ev.target.value); const { lvl, base, showRate } = resolvePosRate(pid, e.level_number || 1); const patch = { position_id: pid || null, level_number: lvl, base_rate: base || e.base_rate, show_call_rate: showRate || e.show_call_rate }; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), ...patch } })); saveRowPatch(e, patch) }} className={`mr-1 truncate rounded bg-slate-800 text-cyan-200 ${showExtraRates ? "w-[70px] px-1 py-0.5 text-[11px]" : "w-[108px] max-w-[108px] px-1.5 py-1 text-xs font-semibold"}`}><option value="">{e.archived_position_title || "Archived"}</option>{posOptions}</select><select aria-label="Steward Row Pay Level Override" title="Pay Level (1–30) — change to override this row's rate from the active Rate Sheet" value={Number(e.level_number || 1)} disabled={!e.employee_id} onChange={(ev) => { const nextLvl = Number(ev.target.value); const { base, showRate } = resolvePosRate(e.position_id, nextLvl, nextLvl); const patch = { level_number: nextLvl, base_rate: base, show_call_rate: showRate }; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), ...patch } })); void saveRowPatch(e, patch) }} className={`mr-1 inline-block rounded border border-amber-500/40 bg-amber-950/60 font-mono font-bold text-amber-300 [color-scheme:dark] disabled:opacity-50 ${showExtraRates ? "px-0.5 py-0.5 text-[9px]" : "px-1 py-0.5 text-[11px]"}`}>{Array.from({ length: 30 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>L{n}</option>)}</select><span className="font-mono text-[9px] text-slate-400">{e.slotLabel}</span>{e.asgStatus === 'WALK-IN' && e.entryId && <button type="button" title="Remove Walk-In row" onClick={async () => { const hasHrs = (Number(e.st_hours||0)+Number(e.ot_hours||0)+Number(e.dt_hours||0)+Number(e.hdr_hours||0)+Number(e.num_show_calls||0)) > 0; if (hasHrs && !window.confirm('Delete this Walk-In row with entered hours?')) return; await supabase.from('steward_time_entries').delete().eq('id', e.entryId); load(); }} className="ml-1 rounded bg-rose-950/80 border border-rose-500/40 px-1 text-[9px] font-bold text-rose-300 hover:bg-rose-800">&times;</button>}</td>
-              <td style={stickyDateCell} title={String(e.date_worked || '').slice(0, 10)} className={`sticky z-20 w-[74px] ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 font-mono text-xs whitespace-nowrap ${showExtraRates ? "px-1 py-1" : "px-1.5 py-1.5 font-medium"}`}>{formatCompactDateMMDDYY(e.date_worked)}</td>
-              <td style={stickyTechCell} className={`sticky z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${leftDividerCls} px-1.5 py-1 overflow-hidden`}>{w ? (() => {
-                const cellExp = exposureRadar.byEmpDate.get(`${e.employee_id}_${String(e.date_worked || '').slice(0, 10)}`)
+                const e = baseGridRows[rIdx]
+                if (!e) return null
+                const gName = posMap.get(Number(e.position_id))?.position_title || e.archived_position_title || 'Unassigned Skill'
+                const prevRow = rIdx > 0 ? baseGridRows[rIdx - 1] : null
+                const prevGName = prevRow ? (posMap.get(Number(prevRow.position_id))?.position_title || prevRow.archived_position_title || 'Unassigned Skill') : ''
+                const showGroupHdr = groupBySkill && (rIdx === 0 || gName !== prevGName)
+                const isCollapsed = groupBySkill && collapsedGroups.has(gName)
+                const st = groupStats.get(gName)
+                const w = e.employee_id ? (crewMap.get(String(e.employee_id)) ?? null) : null
+                const isAdp = adpDone.has(e.rowKey)
+                const curDateStr = String(e.date_worked || '').slice(0, 10)
+                const prevDateStr = prevRow ? String(prevRow.date_worked || '').slice(0, 10) : ''
+                const isNewDateBorder = rIdx > 0 && prevDateStr !== curDateStr
+                const isNewDayBoundary = viewMode === 'DATE' && !groupBySkill && rIdx > 0 && curDateStr !== '' && curDateStr !== prevDateStr
+                const splitMeta = getSplitShowMeta(e)
+                const cellExp = e.employee_id ? exposureRadar.byEmpDate.get(`${e.employee_id}_${curDateStr}`) : undefined
                 const evtStreak = cellExp?.eventStreak || 0
                 const empStreak = cellExp?.employerStreak || 0
-                const allowEvtBadge =
-                  activeConsecutiveScope === 'NAMED_EVENT' || activeConsecutiveScope === 'BOTH'
-                const allowEmpBadge =
-                  activeConsecutiveScope === 'EMPLOYER' || activeConsecutiveScope === 'BOTH'
-                const showEvt =
-                  allowEvtBadge &&
-                  ((evtStreak === 6 && effectiveRules.alert_6th_day !== false) ||
-                    (evtStreak >= 7 && effectiveRules.alert_7th_day !== false))
-                const showEmp =
-                  allowEmpBadge &&
-                  !showEvt &&
-                  ((empStreak === 6 && effectiveRules.alert_6th_day !== false) ||
-                    (empStreak >= 7 && effectiveRules.alert_7th_day !== false))
-                const rowFlags = (prePayrollAudit.rowAnomalies.get(e.rowKey) || []).filter((fl) => fl.code !== 'MISSING_MEAL_REVIEW')
-                return (
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="inline-flex items-center gap-1 font-bold text-white min-w-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuickViewState({
-                            employee: w,
-                            anchorDate: String(e.date_worked || '').slice(0, 10) || null,
-                          })
-                        }
-                        title="Click to open Employee Quick View & Job History"
-                        className="truncate text-left underline decoration-cyan-500/50 underline-offset-2 hover:text-cyan-300"
-                      >
-                        {w.last_name}, {w.first_name}
-                      </button>
-                      <span className="shrink-0 font-mono text-[10px] text-amber-400">#{w.sen_number ?? '—'}</span>
-                      <span title={`Dispatch Status: ${e.asgStatus || 'CONFIRMED'}`} className={`cursor-help shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'}`}>{(e.asgStatus || '').toUpperCase() === 'CONFIRMED' ? 'Conf' : 'Pend'}</span>
-                      <span className="shrink-0 inline-flex items-center gap-0.5">
-                        <button type="button" onClick={() => { void ensureFullCrew(); setInfModal({ empId: String(e.employee_id), date: e.date_worked }) }} className="rounded border border-rose-500/50 bg-rose-950/80 px-1 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-800">! Inf</button>
-                        <HelpTip title="Job Infraction">Log or view attendance, late, no-show, or conduct infractions for this technician on this job.</HelpTip>
-                        <AddSplitShiftButton
-                          rowKey={e.rowKey}
-                          disabled={!e.employee_id}
-                          splitCount={(splitsByRowKey[e.rowKey] || []).length}
-                          onAdd={handleAddSplitShift}
-                        />
-                      </span>
-                    </span>
-                    {(showEvt || showEmp || rowFlags.length > 0) && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        {showEvt && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setQuickViewState({
-                                employee: w,
-                                anchorDate: String(e.date_worked || '').slice(0, 10),
-                                streakBanner: {
-                                  kind: 'EVENT',
-                                  streak: evtStreak,
-                                  targetDate: String(e.date_worked || '').slice(0, 10),
-                                },
-                              })
-                            }
-                            title="Matching / Similar Event Names — click to verify 6th/7th consecutive day job history"
-                            className="cursor-pointer rounded bg-amber-400 px-1 py-0.2 text-[9px] font-black uppercase text-slate-950 animate-pulse shadow transition hover:ring-2 hover:ring-amber-200 focus:outline-none focus:ring-2 focus:ring-cyan-300"
-                          >
-                            EVT DAY {evtStreak}
-                          </button>
-                        )}
-                        {showEmp && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setQuickViewState({
-                                employee: w,
-                                anchorDate: String(e.date_worked || '').slice(0, 10),
-                                streakBanner: {
-                                  kind: 'EMPLOYER',
-                                  streak: empStreak,
-                                  targetDate: String(e.date_worked || '').slice(0, 10),
-                                },
-                              })
-                            }
-                            title="Employer-Wide consecutive days — click to verify 6th/7th consecutive day job history"
-                            className="cursor-pointer rounded border border-slate-500 bg-slate-800 px-1 py-0.2 text-[9px] font-semibold uppercase text-amber-200/90 transition hover:ring-2 hover:ring-cyan-400/70 focus:outline-none focus:ring-2 focus:ring-cyan-300"
-                          >
-                            EMP DAY {empStreak}
-                          </button>
-                        )}
-                        {rowFlags.slice(0, 3).map((fl) => (
-                          <span
-                            key={fl.id}
-                            title={fl.message}
-                            className={`rounded px-1 py-0.2 text-[9px] font-bold ${
-                              fl.severity === 'critical'
-                                ? 'bg-rose-600 text-white'
-                                : 'border border-amber-500/50 bg-amber-950/80 text-amber-200'
-                            }`}
-                          >
-                            {fl.badge}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })() : <span className="rounded border border-dashed border-slate-700 px-2 py-0.5 text-[10px] italic text-slate-500">OPEN &mdash; Unassigned</span>}</td>
-              {(['start_time', 'end_time'] as const).map((fld, tIdx) => {
-                const hasDraftTime = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, fld);
-                const timeDisplay = hasDraftTime ? String(drafts[e.rowKey]?.[fld] ?? '') : String(e[fld] ?? '');
-                const navProps = gridCellProps('cell', rIdx, tIdx);
-                return (
-                  <td key={fld} style={{ width: 52, minWidth: 52 }} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1" : "px-1 py-1.5"} text-center`}>
-                    <input
-                      {...navProps}
-                      type="text"
-                      inputMode="text"
-                      maxLength={10}
-                      placeholder="HH:MM"
-                      value={timeDisplay}
-                      onFocus={(ev) => ev.currentTarget.select()}
-                      onMouseUp={(ev) => ev.preventDefault()}
-                      onKeyDown={(ev) => onGridKey(ev, rIdx, tIdx)}
-                      onChange={(ev) => {
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value },
-                        }));
-                      }}
-                      disabled={!e.employee_id}
-                      title={
-                        !e.employee_id
-                          ? 'Assign tech in Dispatch or add as Walk-In first'
-                          : fld === 'start_time'
-                            ? 'Start time - type 7, 07, 0700, 7a, 7am, or 07:00'
-                            : 'End time - type 5p, 5pm, 17, 1700, 2230, or 17:00'
-                      }
-                      onBlur={(ev) => {
-                        const res = normalizeCompactTimeInput(ev.target.value);
-                        const prevSaved = e[fld] ? String(e[fld]) : null;
-                        if (!res.valid) {
-                          setDrafts((prev) => {
-                            const next = { ...prev };
-                            if (next[e.rowKey]) {
-                              const rowDraft = { ...next[e.rowKey] };
-                              delete rowDraft[fld];
-                              if (Object.keys(rowDraft).length) next[e.rowKey] = rowDraft;
-                              else delete next[e.rowKey];
-                            }
-                            return next;
-                          });
-                          return;
-                        }
-                        const nextDisplay = res.normalized ?? '';
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: nextDisplay },
-                        }));
-                        if (res.normalized !== prevSaved) {
-                          saveRowPatch(e, { [fld]: res.normalized }, true);
-                        }
-                      }}
-                      style={{ width: 46, minWidth: 46, maxWidth: 46, scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
-                      className={`w-[46px] !min-w-0 rounded border border-cyan-700/50 bg-slate-900/90 ${showExtraRates ? "px-0.5 py-0.5 text-[10px]" : "px-0.5 py-1 text-xs"} text-center font-mono text-cyan-100 placeholder-slate-600 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
+                const showEvt = allowEvtBadge && ((evtStreak === 6 && effectiveRules.alert_6th_day !== false) || (evtStreak >= 7 && effectiveRules.alert_7th_day !== false))
+                const showEmp = allowEmpBadge && !showEvt && ((empStreak === 6 && effectiveRules.alert_6th_day !== false) || (empStreak >= 7 && effectiveRules.alert_7th_day !== false))
+                const rawFlags = prePayrollAudit.rowAnomalies.get(e.rowKey)
+                const rowFlags = rawFlags ? rawFlags.filter((fl) => fl.code !== 'MISSING_MEAL_REVIEW') : EMPTY_ROW_FLAGS
+                return (<React.Fragment key={e.rowKey}>
+                  {isNewDayBoundary && (
+                    <tr id={`day-${curDateStr}`} className="scroll-mt-12 bg-cyan-900 select-none">
+                      <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-cyan-900 border-y-2 border-cyan-400/75 px-3 py-1.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white ${leftDividerCls}`}>
+                        &#128197; {new Date(curDateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ({curDateStr})
+                      </td>
+                      <td colSpan={showExtraRates ? 29 : 18} className="bg-cyan-900 border-y-2 border-cyan-400/75" />
+                    </tr>
+                  )}
+                  {showGroupHdr && st && (
+                    <tr onClick={() => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(gName)) n.delete(gName); else n.add(gName); return n })} className="cursor-pointer bg-slate-800 hover:bg-slate-700 select-none">
+                      <td colSpan={4} style={{ position: 'sticky', left: 0, zIndex: 20 }} className={`bg-slate-800 border-y border-cyan-500/30 px-2 py-1.5 font-bold text-cyan-200 ${leftDividerCls}`}>
+                        <span className="mr-1.5 inline-block w-3 text-amber-300">{isCollapsed ? '\u25B8' : '\u25BE'}</span>
+                        <span>{gName}</span>
+                        <span className="ml-2 rounded border border-amber-500/30 bg-amber-950/50 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">L{st.lvl}</span>
+                        <span className="ml-2 font-mono text-[11px] font-normal text-slate-300">({st.assigned}/{st.count} crew)</span>
+                      </td>
+                      <td colSpan={showExtraRates ? 23 : 12} className="bg-slate-800 border-y border-cyan-500/30" />
+                      <td style={stickySubTotCell} className={`sticky right-[76px] z-20 bg-slate-800 border-y border-cyan-500/30 ${rightDividerCls} px-2 py-1.5 text-right font-mono text-[11px] font-bold text-emerald-300`}>${st.sub.toFixed(2)}</td>
+                      <td style={stickyVacCell} className="sticky right-0 z-20 bg-[#0d2d44] border-y border-cyan-500/30 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1.5 text-right font-mono text-[11px] font-bold text-cyan-200">${st.vac.toFixed(2)}</td>
+                      <td className="bg-slate-800 border-y border-cyan-500/30 px-2 py-1.5 text-right font-mono text-[11px] font-bold text-amber-300">${st.gross.toFixed(2)}</td>
+                      <td colSpan={3} className="bg-slate-800 border-y border-cyan-500/30" />
+                    </tr>
+                  )}
+                  {!isCollapsed && (
+                    <StewardGridRowItem
+                      baseRow={e}
+                      rowDraft={drafts[e.rowKey]}
+                      rIdx={rIdx}
+                      worker={w}
+                      isAdp={isAdp}
+                      isNewDateBorder={isNewDateBorder}
+                      showExtraRates={showExtraRates}
+                      hourIncrement={hourIncrement}
+                      positionTitle={gName}
+                      positions={positions}
+                      posOptions={posOptions}
+                      levelOptions={levelOptions}
+                      splits={splitsByRowKey[e.rowKey] || EMPTY_SPLITS}
+                      hasSplitRateDiff={splitMeta.hasSplitRateDiff}
+                      autoSpSho1Rate={splitMeta.autoSpSho1Rate}
+                      autoSpSho2Rate={splitMeta.autoSpSho2Rate}
+                      evtStreak={evtStreak}
+                      empStreak={empStreak}
+                      showEvt={showEvt}
+                      showEmp={showEmp}
+                      rowFlags={rowFlags}
+                      calcRow={calcRow}
+                      resolvePosRate={resolvePosRate}
+                      stickyAdpCell={stickyAdpCell}
+                      stickyPosCell={stickyPosCell}
+                      stickyDateCell={stickyDateCell}
+                      stickyTechCell={stickyTechCell}
+                      stickySubTotCell={stickySubTotCell}
+                      stickyVacCell={stickyVacCell}
+                      stickyLeftTotalW={stickyLeftTotalW}
+                      stickyRightTotalW={stickyRightTotalW}
+                      leftDividerCls={leftDividerCls}
+                      rightDividerCls={rightDividerCls}
+                      onToggleAdp={handleToggleAdp}
+                      onUpdateDraftField={handleUpdateDraftField}
+                      onUpdateDraftPatch={handleUpdateDraftPatch}
+                      onDeleteDraftField={handleDeleteDraftField}
+                      onSaveRowPatch={stableSaveRowPatch}
+                      onDeleteWalkIn={handleDeleteWalkIn}
+                      onOpenQuickView={handleOpenQuickView}
+                      onOpenInfraction={handleOpenInfraction}
+                      onAddSplitShift={handleAddSplitShift}
+                      onRemoveSplitShift={handleRemoveSplitShift}
+                      onUpdateSplitShift={handleUpdateSplitShift}
+                      onGridKey={onGridKey}
                     />
-                  </td>
-                );
-              })}
-              <td className={`border-b border-slate-700/80 font-mono text-emerald-300 ${showExtraRates ? "px-1 py-1 text-[10px]" : "px-2 py-1.5 text-xs font-semibold"}`}>${Number(e.base_rate).toFixed(2)}</td>
-              {((['st_hours', 'ot_hours', 'dt_hours', 'meals', 'hdr_hours', 'mp_hours', 'num_show_calls', 'show_call_rate', 'num_ext_shows', ...(showExtraRates ? (['sp_sho1_hours', 'sp_sho1_rate', 'sp_sho2_hours', 'sp_sho2_rate', 'special_rate_hours', 'special_rate', 'special_rate2_hours', 'special_rate2', 'ta_rate1', 'ta_rate1_hours', 'ta_rate_spec'] as const) : [])] as const)).map((fld, mIdx) => {
-                const cIdx = mIdx + 2;
-                const grpBg = fld.startsWith('sp_sho1') ? 'bg-teal-950/25' : fld.startsWith('sp_sho2') ? 'bg-sky-950/25' : (fld === 'special_rate' || fld === 'special_rate_hours') ? 'bg-violet-950/25' : fld.startsWith('special_rate2') ? 'bg-fuchsia-950/25' : fld.startsWith('ta_') ? 'bg-amber-950/20' : '';
-                if (fld === 'show_call_rate') { const { hasSplitRateDiff } = getSplitShowMeta(e); const shoAmt = Number(e.show_call_rate || 0); return (<td key={fld} title={hasSplitRateDiff ? "Split shift uses a different skill show rate — verify Sho# vs SpSho1" : "Locked to Rate Sheet (use SpSho1 / SpSho2 for custom show rates)"} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0 py-0.5" : "px-1 py-1.5"} text-center`}><span style={{ width: showExtraRates ? 54 : 42, minWidth: showExtraRates ? 54 : 42, maxWidth: showExtraRates ? 54 : 42 }} className={`inline-flex items-center justify-center rounded border font-mono select-none ${hasSplitRateDiff ? "border-amber-400 ring-1 ring-amber-400/70 bg-amber-950/50 text-amber-200 font-bold" : "border-emerald-500/30 bg-emerald-950/30 text-emerald-300/90"} ${showExtraRates ? "py-0.5 text-[11px] font-semibold" : "py-1 text-xs"}`}>{shoAmt > 0 ? shoAmt : ""}</span></td>); }
-                if (fld === 'meals') {
-                  const hasDraftMeals = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'meals');
-                  const mealsDisplay = hasDraftMeals ? (drafts[e.rowKey]?.meals ?? '') : (e.meals == null ? '' : String(e.meals));
-                  const navProps = gridCellProps('cell', rIdx, cIdx);
-                  const mealsBoxW = showExtraRates ? (String(mealsDisplay).includes('.') ? 34 : 22) : 34;
-                  const mealsCellW = showExtraRates ? 28 : 40;
-                  return (
-                    <td key={fld} style={{ width: mealsCellW, minWidth: mealsCellW, maxWidth: mealsCellW }} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1" : "px-0.5 py-1.5"} text-center`}>
-                      <div className="relative inline-flex items-center justify-center">
-                        <input
-                          {...navProps}
-                          type="text"
-                          inputMode="decimal"
-                          value={mealsDisplay}
-                          onFocus={(ev) => ev.currentTarget.select()}
-                          onMouseUp={(ev) => ev.preventDefault()}
-                          onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)}
-                          onChange={(ev) => {
-                            const nextStr = ev.target.value;
-                            if (nextStr !== '' && !/^\d*\.?\d*$/.test(nextStr)) return;
-                            setDrafts((prev) => ({
-                              ...prev,
-                              [e.rowKey]: { ...(prev[e.rowKey] || {}), meals: nextStr },
-                            }));
-                          }}
-                          disabled={!e.employee_id}
-                          title={!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : 'Number of Meals (count only — blank by default, separate from paid MP hours)'}
-                          onBlur={(ev) => {
-                            const trimmed = ev.target.value.trim();
-                            const nextVal = trimmed === '' ? null : Number(trimmed);
-                            if (nextVal !== null && (!Number.isFinite(nextVal) || nextVal < 0)) return;
-                            const prevVal = e.meals == null || e.meals === '' ? null : Number(e.meals);
-                            if (nextVal !== prevVal) saveRowPatch(e, { meals: nextVal }, true);
-                          }}
-                          style={{ width: mealsBoxW, minWidth: mealsBoxW, maxWidth: mealsBoxW, scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }}
-                          className={`${showExtraRates ? "px-0 py-0.5 text-[10px]" : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border border-sky-700/60 bg-slate-900/90 text-center font-mono text-sky-200 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-35`}
-                        />
-                      </div>
-                    </td>
-                  );
-                }
-                const { autoSpSho1Rate, autoSpSho2Rate } = getSplitShowMeta(e); const hasDraftFld = Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, fld); const baseNumeric = Number(e[fld] ?? 0) || (fld === 'sp_sho1_rate' ? autoSpSho1Rate : fld === 'sp_sho2_rate' ? autoSpSho2Rate : 0); const rawVal = hasDraftFld ? (drafts[e.rowKey]?.[fld] ?? '') : (baseNumeric === 0 ? '' : baseNumeric);
-                const strVal = String(rawVal);
-                const isRateFld = (fld.includes('rate') || fld === 'ta_rate_spec') && !fld.endsWith('_hours'); const isHalfHrContract = Number(activeContract?.parsing_rules?.hour_increment || 1) === 0.5; const isHourFld = ['st_hours', 'ot_hours', 'dt_hours', 'hdr_hours', 'special_rate_hours', 'special_rate2_hours', 'ta_rate1_hours'].includes(fld);
-                const dotIdx = strVal.indexOf('.');
-                const hasDec = (isRateFld || isHourFld) && dotIdx >= 0;
-                const isCoreHourCol = fld === 'st_hours' || fld === 'ot_hours' || fld === 'dt_hours';
-                const boxW = showExtraRates ? (isRateFld ? 50 : (isHourFld && (isHalfHrContract || dotIdx >= 0) ? 34 : 22)) : 34;
-                const cellStyle = showExtraRates
-                  ? { width: isRateFld ? 54 : 28, minWidth: isRateFld ? 54 : 28, ...(isCoreHourCol ? { maxWidth: 28 } : {}) }
-                  : isCoreHourCol
-                    ? { width: 40, minWidth: 40, maxWidth: 40 }
-                    : undefined;
-                return (<td key={fld} style={cellStyle} className={`border-b border-slate-700/80 ${showExtraRates ? "px-0.5 py-1 text-center" : isCoreHourCol ? "px-0.5 py-1.5 text-center" : "px-1 py-1.5 text-center"} ${grpBg}`}><div className="relative inline-flex items-center justify-center">{hasDec && (<div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-[11px] tracking-tight"><span className="font-bold text-amber-200">{strVal.slice(0, dotIdx)}</span><span className="font-semibold text-cyan-300">{strVal.slice(dotIdx)}</span></div>)}<input {...gridCellProps('cell', rIdx, cIdx)} type="text" inputMode="decimal" step={fld === 'mp_hours' || fld === 'num_show_calls' || fld === 'num_ext_shows' || fld === 'sp_sho1_hours' || fld === 'sp_sho2_hours' ? '1' : String(Number(activeContract?.parsing_rules?.hour_increment || 1))} min="0" value={rawVal} onFocus={(ev) => { ev.currentTarget.style.color = ''; ev.currentTarget.select(); }} onMouseUp={(ev) => ev.preventDefault()} onKeyDown={(ev) => onGridKey(ev, rIdx, cIdx)} onChange={(ev) => { ev.currentTarget.style.color = ''; setDrafts((prev) => ({ ...prev, [e.rowKey]: { ...(prev[e.rowKey] || {}), [fld]: ev.target.value.replace(/^0+(?=\d)/, '') } })); }} disabled={!e.employee_id} title={fld === 'ta_rate1' ? 'Manual Entry: Enter Turn Around hourly dollar rate ($) per contract rules' : (!e.employee_id ? 'Assign tech in Dispatch or add as Walk-In first' : '')} onBlur={(ev) => { const val = Number(ev.target.value || 0); if (String(val).includes('.')) ev.currentTarget.style.color = 'transparent'; const extraPatch: StewardDraftPatch = { [fld]: val }; if (fld === 'sp_sho1_hours' && val > 0 && Number(e.sp_sho1_rate ?? 0) === 0 && autoSpSho1Rate > 0 && !Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'sp_sho1_rate')) extraPatch.sp_sho1_rate = autoSpSho1Rate; if (fld === 'sp_sho2_hours' && val > 0 && Number(e.sp_sho2_rate ?? 0) === 0 && autoSpSho2Rate > 0 && !Object.prototype.hasOwnProperty.call(drafts[e.rowKey] || {}, 'sp_sho2_rate')) extraPatch.sp_sho2_rate = autoSpSho2Rate; if (val !== Number(e[fld] ?? 0) || Object.keys(extraPatch).length > 1) saveRowPatch(e, extraPatch, true); }} style={{ width: boxW, minWidth: boxW, maxWidth: boxW, color: hasDec ? 'transparent' : undefined, caretColor: '#fde68a', scrollMarginLeft: stickyLeftTotalW + 16, scrollMarginRight: stickyRightTotalW + 16 }} className={`${showExtraRates ? (isRateFld ? "px-0.5 py-0.5 text-[11px] font-semibold text-amber-200" : "px-0 py-0.5 text-[10px]") : "w-[34px] px-0.5 py-1 text-xs"} !min-w-0 rounded border text-center font-mono focus:border-cyan-400 focus:outline-none border-slate-700/80 bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-35`} /></div></td>);
-              })}
-              <td style={stickySubTotCell} className={`sticky right-[76px] z-20 ${solidRowBg} group-hover:bg-slate-800 border-b border-slate-700/80 ${rightDividerCls} px-2 py-1 text-right font-mono font-bold text-emerald-300 ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.sub.toFixed(2)}</td>
-              <td style={stickyVacCell} className={`sticky right-0 z-20 bg-[#0b2538] group-hover:bg-[#0f334d] border-b border-slate-700/80 border-l border-cyan-500/40 border-r border-slate-700 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-[13px]"} font-bold text-cyan-300 tracking-tight`}>${c.vac.toFixed(2)}</td>
-              <td className={`border-b border-slate-700/80 border-r border-slate-700 px-2 py-1 text-right font-mono font-bold text-amber-300 ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.gross.toFixed(2)}</td>
-              <td className={`border-b border-slate-700/80 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.flex.toFixed(2)}</td>
-              <td className={`border-b border-slate-700/80 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.ret.toFixed(2)}</td>
-              <td className={`border-b border-slate-700/80 px-2 py-1 text-right font-mono ${showExtraRates ? "text-[11px]" : "text-xs"}`}>${c.dues.toFixed(2)}</td>
-            </tr>)}
-            {!isCollapsed && (
-              <StewardSplitShiftRows
-                rowKey={e.rowKey}
-                mainRowIdx={rIdx}
-                splits={splitsByRowKey[e.rowKey] || []}
-                positions={positions}
-                resolvePosRate={resolvePosRate}
-                onAddSplit={handleAddSplitShift}
-                onRemoveSplit={handleRemoveSplitShift}
-                onUpdateSplit={handleUpdateSplitShift}
-                showExtraRates={showExtraRates}
-                stickyAdpCell={stickyAdpCell}
-                stickyPosCell={stickyPosCell}
-                stickyDateCell={stickyDateCell}
-                stickyTechCell={stickyTechCell}
-                stickySubTotCell={stickySubTotCell}
-                stickyVacCell={stickyVacCell}
-                leftDividerCls={leftDividerCls}
-                rightDividerCls={rightDividerCls}
-              />
-            )}
-            </React.Fragment>)
+                  )}
+                </React.Fragment>)
               })}
               {padBot > 0 && <tr><td colSpan={showExtraRates ? 33 : 22} style={{ height: `${padBot}px` }} /></tr>}
             </>)

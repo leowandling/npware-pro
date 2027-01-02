@@ -12,6 +12,18 @@ import { appAlert } from '@/components/AppDialogHost'
 
 export type { EmployeeEditorRecord, EmployeeSkillOption }
 
+function clearCrewSessionCaches() {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem('np_crew_v3')
+    for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+      const k = window.sessionStorage.key(i)
+      if (k && (k.startsWith('np_dispatch_snap_') || k.startsWith('np_steward_snap_') || k.startsWith('np_crew'))) {
+        window.sessionStorage.removeItem(k)
+      }
+    }
+  } catch {}
+}
 export interface EmployeeEditorProps {
   emp: EmployeeEditorRecord
   allSkills: EmployeeSkillOption[]
@@ -46,6 +58,7 @@ export function EmployeeEditor({
 
   async function handleSaved() {
     setSaveErr(null)
+    clearCrewSessionCaches()
     onSaved()
   }
 
@@ -120,6 +133,7 @@ export function EmployeeEditorDrawer({
           canViewRates={canViewRates}
           showHeader={false}
           onSave={() => {
+            clearCrewSessionCaches()
             onSaved()
             onClose()
           }}
