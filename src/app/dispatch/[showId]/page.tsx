@@ -254,9 +254,11 @@ function ShowDispatchInner() {
   const [addingCall, setAddingCall] = useState(false)
   const [configureJobOpen, setConfigureJobOpen] = useState(false)
   const [modalCallKey, setModalCallKey] = useState<string | null>(null)
-  const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION'>(() => {
-    if (typeof window === 'undefined') return 'DATE'
-    return new URLSearchParams(window.location.search).get('group') === 'POSITION' ? 'POSITION' : 'DATE'
+  const [groupMode, setGroupMode] = useState<'DATE' | 'POSITION' | 'DISPATCH'>(() => {
+    if (typeof window === 'undefined') return 'DISPATCH'
+    const g = new URLSearchParams(window.location.search).get('group')
+    if (g === 'POSITION' || g === 'DATE' || g === 'DISPATCH') return g
+    return 'DISPATCH'
   })
   const [fillMode, setFillMode] = useState<'INDIVIDUAL' | 'GROUPED'>(() => {
     if (typeof window === 'undefined') return 'INDIVIDUAL'
@@ -296,7 +298,7 @@ function ShowDispatchInner() {
     else url.searchParams.delete('day')
     if (fillMode !== 'INDIVIDUAL') url.searchParams.set('mode', fillMode)
     else url.searchParams.delete('mode')
-    if (groupMode !== 'DATE') url.searchParams.set('group', groupMode)
+    if (groupMode !== 'DISPATCH') url.searchParams.set('group', groupMode)
     else url.searchParams.delete('group')
     window.history.replaceState(window.history.state, '', url.toString())
   }, [jumpDay, fillMode, groupMode])
@@ -1141,12 +1143,28 @@ function ShowDispatchInner() {
         assignmentsByCallId
       )
     }
+    const getCallMinSen = (c: LaborCallRecord) => {
+      const list = assignmentsByCallId.get(String(c.id)) ?? []
+      let min = Number.POSITIVE_INFINITY
+      for (const asg of list) {
+        const emp = asg.employee_id ? crewMap.get(String(asg.employee_id)) : null
+        const s = emp?.sen_number != null && Number.isFinite(Number(emp.sen_number)) ? Number(emp.sen_number) : Number.POSITIVE_INFINITY
+        if (s < min) min = s
+      }
+      return min
+    }
     const sorted = [...calls].sort((a, b) => {
       const aL = resolvePositionLabel(a)
       const bL = resolvePositionLabel(b)
-      return groupMode === 'POSITION'
-        ? aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
-        : String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
+      if (groupMode === 'POSITION') {
+        return aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
+      }
+      if (groupMode === 'DISPATCH' && dispatchSortMode !== 'CALL_LIST') {
+        const sa = getCallMinSen(a)
+        const sb = getCallMinSen(b)
+        if (sa !== sb) return sa - sb
+      }
+      return String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
     })
     return sorted.flatMap((c): IndividualSlotRow[] => {
       const qty = Math.max(1, Number(c.headcount_needed) || 1)
@@ -1165,7 +1183,7 @@ function ShowDispatchInner() {
         _groupedCallIds: [String(c.id)],
       }))
         })
-  }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, resolvePositionLabel, defaultCallEndTime])
+  }, [calls, assignments, assignmentsByCallId, fillMode, groupMode, dispatchSortMode, crewMap, resolvePositionLabel, defaultCallEndTime])
   const filteredDisplayRows = useMemo(() => {
     const q = callSearch.trim().toLowerCase()
     if (!q) return displayRows

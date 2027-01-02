@@ -682,7 +682,7 @@ export function buildConsolidatedCallGroups(
   calls: LaborCallRecord[],
   assignments: CallAssignmentRecord[],
   resolvePositionLabel: (c: LaborCallRecord) => string,
-  sortMode: 'DATE' | 'POSITION',
+  sortMode: 'DATE' | 'POSITION' | 'DISPATCH',
   defaultCallEndTime = '23:59',
   assignmentsByCallId?: Map<string, CallAssignmentRecord[]>
 ): ConsolidatedCallGroup[] {
@@ -758,11 +758,23 @@ export function buildConsolidatedCallGroups(
     })
   }
 
+  const getAsgSen = (asg: CallAssignmentRecord) => {
+    const rawCm = (asg as { crew_members?: { sen_number?: number | string | null } | Array<{ sen_number?: number | string | null }> | null }).crew_members; const cm = Array.isArray(rawCm) ? rawCm[0] : rawCm
+    return cm?.sen_number != null && Number.isFinite(Number(cm.sen_number)) ? Number(cm.sen_number) : Number.POSITIVE_INFINITY
+  }
+  if (sortMode === 'DISPATCH') {
+    for (const g of out) g._activeAssignments.sort((a, b) => getAsgSen(a) - getAsgSen(b))
+  }
   return out.sort((a, b) => {
     const aL = resolvePositionLabel(a)
     const bL = resolvePositionLabel(b)
     if (sortMode === 'POSITION') {
       return aL.localeCompare(bL) || String(a.call_start || '').localeCompare(String(b.call_start || ''))
+    }
+    if (sortMode === 'DISPATCH') {
+      const sa = a._activeAssignments.length > 0 ? getAsgSen(a._activeAssignments[0]) : Number.POSITIVE_INFINITY
+      const sb = b._activeAssignments.length > 0 ? getAsgSen(b._activeAssignments[0]) : Number.POSITIVE_INFINITY
+      if (sa !== sb) return sa - sb
     }
     return String(a.call_start || '').localeCompare(String(b.call_start || '')) || aL.localeCompare(bL)
   })

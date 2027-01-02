@@ -43,11 +43,11 @@ export interface DispatchDayTableProps {
   dayLabel: string
   dayRows: DispatchDisplayRow[]
   fillMode: 'INDIVIDUAL' | 'GROUPED'
-  groupMode: 'DATE' | 'POSITION'
+  groupMode: 'DATE' | 'POSITION' | 'DISPATCH'
   showDays: string[]
   jumpDay: string
   onChangeFillMode: (m: 'INDIVIDUAL' | 'GROUPED') => void
-  onChangeGroupMode: (m: 'DATE' | 'POSITION') => void
+  onChangeGroupMode: (m: 'DATE' | 'POSITION' | 'DISPATCH') => void
   onJumpDay: (d: string) => void
   checkedEmpIds: string[]
   onNotifyChecked: () => void
@@ -319,6 +319,7 @@ export const DispatchDayTable = memo(function DispatchDayTable(props: DispatchDa
             <button type="button" onClick={() => props.onChangeFillMode('GROUPED')} className={`h-6 rounded px-2 font-semibold transition ${fillMode === 'GROUPED' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Bulk</button>
           </div>
           <div className="inline-flex h-7 items-center rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+            <button type="button" title="Sort calls & assigned crew in Dispatch Order (Union Seniority #Sen or Call List order configured in Admin -> Rules)" onClick={() => props.onChangeGroupMode('DISPATCH')} className={`h-6 rounded px-2 font-bold transition ${props.groupMode === 'DISPATCH' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>Dispatch Order</button>
             <button type="button" onClick={() => props.onChangeGroupMode('DATE')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'DATE' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Time</button>
             <button type="button" onClick={() => props.onChangeGroupMode('POSITION')} className={`h-6 rounded px-2 font-semibold transition ${props.groupMode === 'POSITION' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}`}>By Position</button>
           </div>

@@ -8,7 +8,7 @@ import { useUserPermissions } from '@/lib/useUserRole'
 import { ShowPresenceBadges } from '@/components/ShowPresenceBadges'
 const StewardAuditPanel = dynamic(() => import('@/components/StewardAuditPanel').then((m) => m.StewardAuditPanel), { ssr: false })
 import React from 'react'
-import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Suspense, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -1390,11 +1390,17 @@ function StewardReconciliationInner() {
       window.removeEventListener('resize', updateMargin)
     }
   }, [shouldVirtualizeSteward, baseGridRows.length, activeTab])
-  const stewardRowVirtualizer = useWindowVirtualizer({
+  const stewardRowVirtualizer = useVirtualizer({
+    getScrollElement: () => stewardScrollRef.current,
     count: shouldVirtualizeSteward ? baseGridRows.length : 0,
-    estimateSize: () => 46,
-    overscan: 25,
-    scrollMargin: stewardScrollMargin,
+    estimateSize: (idx) => {
+      const r = baseGridRows[idx]
+      const prev = idx > 0 ? baseGridRows[idx - 1] : null
+      const hasDay = !groupBySkill && r && (!prev || String(r.date_worked || '').slice(0, 10) !== String(prev.date_worked || '').slice(0, 10))
+      const splitsLen = r ? (splitsByRowKey[r.rowKey]?.length || 0) : 0
+      return 46 + (hasDay ? 34 : 0) + splitsLen * 38
+    },
+    overscan: 60,
   })
   const groupStats = useMemo(() => {
     const map = new Map<string, { count: number; assigned: number; sub: number; vac: number; gross: number; lvl: number }>()
@@ -2033,7 +2039,7 @@ function StewardReconciliationInner() {
           onWarnBeforeExport={confirmBeforeExport}
         />
       ) : (
-      <div ref={stewardScrollRef} className="w-full max-w-full overflow-x-auto rounded-b-lg border border-slate-800 bg-[#0F172A]">
+      <div ref={stewardScrollRef} className="w-full max-w-full max-h-[calc(100vh-130px)] overflow-auto rounded-b-lg border border-slate-800 bg-[#0F172A]">
         <table className={`w-max min-w-full border-separate border-spacing-0 text-left ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
           <thead className={`sticky top-0 z-30 bg-slate-900 text-slate-400 select-none ${showExtraRates ? "text-[11px]" : "text-xs"}`}>
             <tr className="border-b border-slate-800/70">
@@ -2101,8 +2107,8 @@ function StewardReconciliationInner() {
           </thead>
           <tbody>{(() => {
             const vItems = shouldVirtualizeSteward ? stewardRowVirtualizer.getVirtualItems() : []
-            const padTop = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, vItems[0].start - stewardScrollMargin) : 0
-            const padBot = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, stewardRowVirtualizer.getTotalSize() - (vItems[vItems.length - 1].end - stewardScrollMargin)) : 0
+            const padTop = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, vItems[0].start) : 0
+            const padBot = shouldVirtualizeSteward && vItems.length > 0 ? Math.max(0, stewardRowVirtualizer.getTotalSize() - vItems[vItems.length - 1].end) : 0
             const indices = shouldVirtualizeSteward ? vItems.map((vi) => vi.index) : baseGridRows.map((_, i) => i)
             const allowEvtBadge = activeConsecutiveScope === 'NAMED_EVENT' || activeConsecutiveScope === 'BOTH'
             const allowEmpBadge = activeConsecutiveScope === 'EMPLOYER' || activeConsecutiveScope === 'BOTH'
@@ -2122,7 +2128,8 @@ function StewardReconciliationInner() {
                 const curDateStr = String(e.date_worked || '').slice(0, 10)
                 const prevDateStr = prevRow ? String(prevRow.date_worked || '').slice(0, 10) : ''
                 const isNewDateBorder = rIdx > 0 && prevDateStr !== curDateStr
-                const isNewDayBoundary = viewMode === 'DATE' && !groupBySkill && rIdx > 0 && curDateStr !== '' && curDateStr !== prevDateStr
+                const isChronologicalMode = viewMode === 'DATE' || (viewMode === 'SEN' && dispatchSortMode === 'CALL_LIST')
+                const isNewDayBoundary = isChronologicalMode && !groupBySkill && curDateStr !== '' && (rIdx === 0 || curDateStr !== prevDateStr)
                 const splitMeta = getSplitShowMeta(e)
                 const cellExp = e.employee_id ? exposureRadar.byEmpDate.get(`${e.employee_id}_${curDateStr}`) : undefined
                 const evtStreak = cellExp?.eventStreak || 0

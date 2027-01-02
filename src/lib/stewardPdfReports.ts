@@ -624,7 +624,7 @@ export function renderHoursSheet(
   const orgRec = (org || {}) as unknown as Record<string, unknown>; const orgName = String(orgRec.union_name || orgRec.company_name || orgRec.name || 'LOCAL UNION').toUpperCase()
   const showRec = (show || {}) as unknown as Record<string, unknown>; const showTitle = String(showRec.show_name || showRec.project_name || showRec.name || '')
   const jobNum = String(show?.job_number || '')
-  const venue = String(showRec.venue_name || showRec.venue || '')
+  const venue = String(data.venue?.venue_name || showRec.venue_name || showRec.venue || '')
   const vendorName = String(employer?.legal_name || '')
   const payrollName = String(payrollCo?.legal_name || employer?.legal_name || '')
   const stewardName = String((data as unknown as Record<string, unknown>).stewardName || showRec.steward_name || showRec.owner_steward_name || showRec.steward || (data as unknown as Record<string, unknown>).steward || '').trim()
@@ -636,7 +636,7 @@ export function renderHoursSheet(
     shifts: PayrollReportRow[]
     stH: number; otH: number; dtH: number
     stPay: number; otPay: number; dtPay: number
-    mpTot: number; taTot: number; hdtTot: number; spHrs: number; spRate: number; taHrs: number; extShows: number; shoCalls: number; shoTot: number
+    mpTot: number; taTot: number; hdtTot: number; spShoTot: number; spRateTot: number; spHrs: number; spRate: number; taHrs: number; extShows: number; extTot: number; shoCalls: number; shoTot: number
     sub: number; vac: number; flex: number; ret: number; dues: number; training: number; gross: number
   }
 
@@ -654,7 +654,7 @@ export function renderHoursSheet(
       groupMap.set(empId, {
         key: empId, name: fullName, idLabel: idStr, shifts: [],
         stH: 0, otH: 0, dtH: 0, stPay: 0, otPay: 0, dtPay: 0,
-        mpTot: 0, taTot: 0, hdtTot: 0, spHrs: 0, spRate: 0, taHrs: 0, extShows: 0, shoCalls: 0, shoTot: 0,
+        mpTot: 0, taTot: 0, hdtTot: 0, spShoTot: 0, spRateTot: 0, spHrs: 0, spRate: 0, taHrs: 0, extShows: 0, extTot: 0, shoCalls: 0, shoTot: 0,
         sub: 0, vac: 0, flex: 0, ret: 0, dues: 0, training: 0, gross: 0,
       })
     }
@@ -685,8 +685,10 @@ export function renderHoursSheet(
     g.hdtTot += hdtH * base * hdrMult
     g.taHrs += taH
     g.taTot += taH * taR + taSpec
+    g.spShoTot += Number(rec.sp_sho1_hours || 0) * Number(rec.sp_sho1_rate || 0) + Number(rec.sp_sho2_hours || 0) * Number(rec.sp_sho2_rate || 0)
+    g.spRateTot += Number(rec.sp_rate1_hours || 0) * Number(rec.sp_rate1_rate || 0) + Number(rec.sp_rate2_hours || 0) * Number(rec.sp_rate2_rate || 0) + Number(rec.special_rate_hours || 0) * Number(rec.special_rate || 0) + Number(rec.special_rate2_hours || 0) * Number(rec.special_rate2 || 0)
     g.spHrs += spH
-    if (spR > g.spRate) g.spRate = spR; g.extShows += extShows; g.shoCalls += shoCalls; g.shoTot += shoCalls * shoRate
+    if (spR > g.spRate) g.spRate = spR; g.extShows += extShows; g.extTot += extShows * base * 1.5; g.shoCalls += shoCalls; g.shoTot += shoCalls * shoRate
     g.sub += Number(r.sub || 0)
     g.vac += Number(r.vac || 0)
     g.flex += Number(r.flex || 0)
@@ -750,8 +752,8 @@ export function renderHoursSheet(
     doc.setFont('Helvetica-Bold', 9.5)
     doc.text(g.name, margin + 6, y + 10.5)
     doc.setFont('Helvetica', 8)
-    if (g.idLabel) doc.text(g.idLabel, margin + 150, y + 10.5)
-    if (stewardName) doc.text(`Steward: ${stewardName}`, margin + 260, y + 10.5)
+    const nameOffset = Math.min(145, Math.max(85, g.name.length * 5.2 + 16)); if (g.idLabel && g.idLabel.replace(/[-\s*]/g, '').length > 0) doc.text(g.idLabel, margin + nameOffset, y + 10.5)
+    if (stewardName) doc.text(`Steward: ${stewardName}`, pageW / 2, y + 10.5, { align: 'center' })
     doc.text(`Job# ${jobNum}`, pageW - margin - 6, y + 10.5, { align: 'right' })
 
     doc.setFont('Helvetica', 7.2)
@@ -831,11 +833,7 @@ export function renderHoursSheet(
     if (hasExtras) {
       const exParts: string[] = []
       if (g.mpTot > 0) exParts.push(`MP TOT ${fmtMoney(g.mpTot)}`)
-      if (g.spHrs > 0) exParts.push(`SP HRS ${g.spHrs}`)
-      if (g.spRate > 0) exParts.push(`SP RATE ${fmtMoney(g.spRate)}`)
-      if (g.taHrs > 0) exParts.push(`TA HRS ${g.taHrs}`)
-      if (g.taTot > 0) exParts.push(`TA TOT ${fmtMoney(g.taTot)}`)
-      if (g.hdtTot > 0) exParts.push(`HDT TOT ${fmtMoney(g.hdtTot)}`); if (g.extShows > 0) exParts.push(`EXT ${g.extShows}`); if (g.shoCalls > 0) exParts.push(`SHO ${g.shoCalls}`); if (g.shoTot > 0) exParts.push(`SHO TOT ${fmtMoney(g.shoTot)}`)
+      if (g.spShoTot > 0) exParts.push(`SP SHO TOT ${fmtMoney(g.spShoTot)}`); if (g.spRateTot > 0) exParts.push(`SP RATE TOT ${fmtMoney(g.spRateTot)}`); if (g.taTot > 0) exParts.push(`TA TOT ${fmtMoney(g.taTot)}`); if (g.hdtTot > 0) exParts.push(`HDT TOT ${fmtMoney(g.hdtTot)}`); if (g.extTot > 0) exParts.push(`EXT (${g.extShows}) ${fmtMoney(g.extTot)}`); if (g.shoTot > 0) exParts.push(`SHO (${g.shoCalls}) ${fmtMoney(g.shoTot)}`)
       doc.setFillColor(250, 251, 253)
       doc.rect(margin, y, usableW, 20, 'DF')
       doc.setFont('Helvetica-Bold', 7.2)
